@@ -1,0 +1,37 @@
+/ {
+	model = "ANTSDR T355 Zynq UltraScale+";
+	compatible = "xlnx,zynqmp", "xlnx,zynqmp-2019.1";
+
+	aliases {
+		mmc0 = &sdhci0;
+		mmc1 = &sdhci1;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs = "console=ttyPS0,115200 earlycon=cdns,mmio,0xff010000 root=/dev/ram0 rw clk_ignore_unused";
+	};
+};
+
+/*
+ * 这里保留板级扩展入口:
+ * 1. 自定义 PS 外设状态, 例如 &uart0 / &sdhci0 / &qspi
+ * 2. JESD/AXI DMA/RF 器件节点
+ * 3. SPI NOR 分区
+ *
+ * 当前先只放最小可启动配置, 避免在不了解你板卡 PS 管脚启用情况时
+ * 直接写死节点导致 DTS 编译失败。
+ */
+
+&sdhci1 {
+	/*
+	 * 当前 XSA 只启用了 SD1(0xff170000) 作为启动 SD 卡口。
+	 * psu_init 显示该口为 3.3V, 4-bit, 非 eMMC 模式，所以禁止 1.8V/UHS
+	 * 相关协商，避免 Linux 阶段反复 tuning 失败。
+	 */
+	status = "okay";
+	bus-width = <4>;
+	no-1-8-v;
+	disable-wp;
+	max-frequency = <50000000>;
+};

@@ -1,0 +1,807 @@
+$date
+        2024-Aug-21 19:42:30
+$end
+$version
+        Vivado v2019.1 (64-bit)
+$end
+$timescale
+        1ps
+$end
+$scope module dut $end
+$var reg 1 " orx_valid $end
+$var reg 16 # orx_q_s1 [15:0] $end
+$var reg 16 3 orx_i_s1 [15:0] $end
+$var reg 16 C orx_q_s0 [15:0] $end
+$var reg 16 S orx_i_s0 [15:0] $end
+$var reg 1 c rx_valid $end
+$var reg 16 d rx_q1 [15:0] $end
+$var reg 16 t rx_i1 [15:0] $end
+$var reg 16 &" rx_q0 [15:0] $end
+$var reg 16 6" rx_i0 [15:0] $end
+$var reg 1 F" orx_sync $end
+$var reg 1 G" rx_sync $end
+$var reg 1 H" tx_sync $end
+$var reg 1 I" sysref $end
+$var reg 1 J" test_reset_b $end
+$var reg 1 K" test_test $end
+$var reg 1 L" test_rx2_enable $end
+$var reg 1 M" test_rx1_enable $end
+$var reg 1 N" test_tx2_enable $end
+$var reg 1 O" test_tx1_enable $end
+$var reg 1 P" test_sysref_req $end
+$var reg 1 Q" <const0>_1 $end
+$var reg 1 R" <const0>_2 $end
+$var reg 1 S" <const0>_3 $end
+$var reg 1 T" <const0>_4 $end
+$var reg 1 U" <const0>_5 $end
+$var reg 1 V" <const0>_6 $end
+$var reg 1 W" <const0>_7 $end
+$var reg 1 X" <const0>_8 $end
+$var reg 1 Y" <const0>_9 $end
+$var reg 1 Z" <const0>_10 $end
+$var reg 1 [" <const0>_11 $end
+$var reg 1 \" <const0>_12 $end
+$var reg 1 ]" <const0>_13 $end
+$var reg 1 ^" <const0>_14 $end
+$var reg 1 _" <const0>_15 $end
+$var reg 1 `" <const0>_16 $end
+$var reg 1 a" <const0>_17 $end
+$var reg 1 b" <const0>_18 $end
+$var reg 1 c" <const0>_19 $end
+$var reg 1 d" <const0>_20 $end
+$var reg 1 e" <const0>_21 $end
+$var reg 1 f" <const0>_22 $end
+$var reg 1 g" <const0>_23 $end
+$var reg 1 h" <const0>_24 $end
+$var reg 1 i" <const0>_25 $end
+$var reg 1 j" <const0>_26 $end
+$var reg 1 k" <const0>_27 $end
+$var reg 1 l" <const0>_28 $end
+$var reg 1 m" <const0>_29 $end
+$var reg 1 n" <const0>_30 $end
+$var reg 1 o" <const0>_31 $end
+$var reg 1 p" <const0>_32 $end
+$var reg 1 q" <const0>_33 $end
+$var reg 1 r" <const0>_34 $end
+$var reg 1 s" <const0>_35 $end
+$var reg 1 t" <const0>_36 $end
+$var reg 1 u" <const0>_37 $end
+$var reg 1 v" <const0>_38 $end
+$var reg 1 w" <const0>_39 $end
+$var reg 1 x" <const0>_40 $end
+$var reg 1 y" <const0>_41 $end
+$var reg 1 z" <const0>_42 $end
+$var reg 1 {" <const0>_43 $end
+$var reg 1 |" <const0>_44 $end
+$var reg 1 }" <const0>_45 $end
+$var reg 1 ~" <const0>_46 $end
+$var reg 1 !# <const0>_47 $end
+$var reg 1 "# <const0>_48 $end
+$var reg 1 ## <const0>_49 $end
+$var reg 1 $# <const0>_50 $end
+$var reg 1 %# <const0>_51 $end
+$var reg 1 &# <const0>_52 $end
+$var reg 1 '# <const0>_53 $end
+$var reg 1 (# <const0>_54 $end
+$var reg 1 )# <const0>_55 $end
+$var reg 1 *# <const0>_56 $end
+$var reg 1 +# <const0>_57 $end
+$var reg 1 ,# <const0>_58 $end
+$var reg 1 -# <const0>_59 $end
+$var reg 1 .# <const0>_60 $end
+$var reg 1 /# <const0>_61 $end
+$var reg 1 0# <const0>_62 $end
+$var reg 1 1# <const0>_63 $end
+$var reg 1 2# <const0>_64 $end
+$var reg 1 3# <const0>_65 $end
+$var reg 1 4# <const0>_66 $end
+$var reg 1 5# <const0>_67 $end
+$var reg 1 6# <const0>_68 $end
+$var reg 1 7# <const0>_69 $end
+$var reg 1 8# <const0>_70 $end
+$var reg 1 9# <const0>_71 $end
+$var reg 1 :# <const0>_72 $end
+$var reg 1 ;# <const0>_73 $end
+$var reg 1 <# <const0>_74 $end
+$var reg 1 =# <const0>_75 $end
+$var reg 1 ># <const0>_76 $end
+$var reg 1 ?# <const0>_77 $end
+$var reg 1 @# <const0>_78 $end
+$var reg 1 A# <const0>_79 $end
+$var reg 1 B# <const0>_80 $end
+$var reg 1 C# <const0>_81 $end
+$var reg 1 D# <const0>_82 $end
+$var reg 1 E# <const0>_83 $end
+$var reg 1 F# <const0>_84 $end
+$var reg 1 G# <const0>_85 $end
+$var reg 1 H# <const0>_86 $end
+$var reg 1 I# <const0>_87 $end
+$var reg 1 J# <const0>_88 $end
+$var reg 1 K# <const0>_89 $end
+$var reg 1 L# <const0>_90 $end
+$var reg 1 M# <const0>_91 $end
+$var reg 1 N# <const0>_92 $end
+$var reg 1 O# <const0>_93 $end
+$var reg 1 P# <const0>_94 $end
+$var reg 1 Q# <const0>_95 $end
+$var reg 1 R# <const0>_96 $end
+$var reg 1 S# <const0>_97 $end
+$var reg 1 T# <const0>_98 $end
+$var reg 1 U# <const0>_99 $end
+$var reg 1 V# <const0>_100 $end
+$var reg 1 W# <const0>_101 $end
+$var reg 1 X# <const0>_102 $end
+$var reg 1 Y# <const0>_103 $end
+$var reg 1 Z# <const0>_104 $end
+$var reg 1 [# <const0>_105 $end
+$var reg 1 \# <const0>_106 $end
+$var reg 1 ]# <const0>_107 $end
+$var reg 1 ^# <const0>_108 $end
+$var reg 1 _# <const0>_109 $end
+$var reg 1 `# <const0>_110 $end
+$var reg 1 a# <const0>_111 $end
+$var reg 1 b# <const0>_112 $end
+$var reg 1 c# <const0>_113 $end
+$var reg 1 d# <const0>_114 $end
+$var reg 1 e# <const0>_115 $end
+$var reg 1 f# <const0>_116 $end
+$var reg 1 g# <const0>_117 $end
+$var reg 1 h# <const0>_118 $end
+$var reg 1 i# <const0>_119 $end
+$var reg 1 j# <const0>_120 $end
+$var reg 1 k# <const0>_121 $end
+$var reg 1 l# <const0>_122 $end
+$var reg 1 m# <const0>_123 $end
+$var reg 1 n# <const0>_124 $end
+$var reg 1 o# <const0>_125 $end
+$var reg 1 p# <const0>_126 $end
+$var reg 1 q# <const0>_127 $end
+$var reg 1 r# <const0>_128 $end
+$var reg 1 s# <const0>_129 $end
+$var reg 1 t# <const0>_130 $end
+$var reg 1 u# <const0>_131 $end
+$var reg 1 v# <const0>_132 $end
+$var reg 1 w# <const0>_133 $end
+$var reg 1 x# <const0>_134 $end
+$var reg 1 y# <const0>_135 $end
+$var reg 1 z# <const0>_136 $end
+$var reg 1 {# <const0>_137 $end
+$var reg 1 |# <const0>_138 $end
+$var reg 1 }# <const0>_139 $end
+$var reg 1 ~# <const0>_140 $end
+$var reg 1 !$ <const0>_141 $end
+$var reg 1 "$ <const0>_142 $end
+$var reg 1 #$ <const0>_143 $end
+$var reg 1 $$ <const0>_144 $end
+$var reg 1 %$ <const0>_145 $end
+$var reg 1 &$ <const0>_146 $end
+$var reg 1 '$ <const0>_147 $end
+$var reg 1 ($ <const0>_148 $end
+$var reg 1 )$ <const0>_149 $end
+$var reg 1 *$ <const0>_150 $end
+$var reg 1 +$ <const0>_151 $end
+$var reg 1 ,$ <const0>_152 $end
+$var reg 1 -$ <const0>_153 $end
+$var reg 1 .$ <const0>_154 $end
+$var reg 1 /$ <const0>_155 $end
+$var reg 1 0$ <const0>_156 $end
+$var reg 1 1$ <const0>_157 $end
+$var reg 1 2$ <const0>_158 $end
+$var reg 1 3$ <const0>_159 $end
+$var reg 1 4$ <const0>_160 $end
+$var reg 1 5$ <const0>_161 $end
+$var reg 1 6$ <const0>_162 $end
+$var reg 1 7$ <const0>_163 $end
+$var reg 1 8$ <const0>_164 $end
+$var reg 1 9$ <const0>_165 $end
+$var reg 1 :$ <const0>_166 $end
+$var reg 1 ;$ <const0>_167 $end
+$var reg 1 <$ <const0>_168 $end
+$var reg 1 =$ <const0>_169 $end
+$var reg 1 >$ <const0>_170 $end
+$var reg 1 ?$ <const0>_171 $end
+$var reg 1 @$ <const0>_172 $end
+$var reg 1 A$ <const0>_173 $end
+$var reg 1 B$ <const0>_174 $end
+$var reg 1 C$ <const0>_175 $end
+$var reg 1 D$ <const0>_176 $end
+$var reg 1 E$ <const0>_177 $end
+$var reg 1 F$ <const0>_178 $end
+$var reg 1 G$ <const0>_179 $end
+$var reg 1 H$ <const0>_180 $end
+$var reg 1 I$ <const0>_181 $end
+$var reg 1 J$ <const0>_182 $end
+$var reg 1 K$ <const0>_183 $end
+$var reg 1 L$ <const0>_184 $end
+$var reg 1 M$ <const0>_185 $end
+$var reg 1 N$ <const0>_186 $end
+$var reg 1 O$ <const0>_187 $end
+$var reg 1 P$ <const0>_188 $end
+$var reg 1 Q$ <const0>_189 $end
+$var reg 1 R$ <const0>_190 $end
+$var reg 1 S$ <const0>_191 $end
+$var reg 1 T$ <const0>_192 $end
+$var reg 1 U$ <const0>_193 $end
+$var reg 1 V$ <const0>_194 $end
+$var reg 1 W$ <const0>_195 $end
+$var reg 1 X$ <const0>_196 $end
+$var reg 1 Y$ <const0>_197 $end
+$var reg 1 Z$ <const0>_198 $end
+$var reg 1 [$ <const0>_199 $end
+$var reg 1 \$ <const0>_200 $end
+$var reg 1 ]$ <const0>_201 $end
+$var reg 1 ^$ <const0>_202 $end
+$var reg 1 _$ <const0>_203 $end
+$var reg 1 `$ <const0>_204 $end
+$var reg 1 a$ <const0>_205 $end
+$var reg 1 b$ <const0>_206 $end
+$var reg 1 c$ <const0>_207 $end
+$var reg 1 d$ <const0>_208 $end
+$var reg 1 e$ <const0>_209 $end
+$var reg 1 f$ <const0>_210 $end
+$var reg 1 g$ <const0>_211 $end
+$var reg 1 h$ <const0>_212 $end
+$var reg 1 i$ <const0>_213 $end
+$var reg 1 j$ <const0>_214 $end
+$var reg 1 k$ <const0>_215 $end
+$var reg 1 l$ <const0>_216 $end
+$var reg 1 m$ <const0>_217 $end
+$var reg 1 n$ <const0>_218 $end
+$var reg 1 o$ <const0>_219 $end
+$var reg 1 p$ <const0>_220 $end
+$var reg 1 q$ <const0>_221 $end
+$var reg 1 r$ <const0>_222 $end
+$var reg 1 s$ <const0>_223 $end
+$var reg 1 t$ <const0>_224 $end
+$var reg 1 u$ <const0>_225 $end
+$var reg 1 v$ <const0>_226 $end
+$var reg 1 w$ <const0>_227 $end
+$var reg 1 x$ <const0>_228 $end
+$var reg 1 y$ <const0>_229 $end
+$var reg 1 z$ <const0>_230 $end
+$var reg 1 {$ <const0>_231 $end
+$var reg 1 |$ <const0>_232 $end
+$var reg 1 }$ <const0>_233 $end
+$var reg 1 ~$ <const0>_234 $end
+$var reg 1 !% <const0>_235 $end
+$var reg 1 "% <const0>_236 $end
+$var reg 1 #% <const0>_237 $end
+$var reg 1 $% <const0>_238 $end
+$var reg 1 %% <const0>_239 $end
+$var reg 1 &% <const0>_240 $end
+$var reg 1 '% <const0>_241 $end
+$var reg 1 (% <const0>_242 $end
+$var reg 1 )% <const0>_243 $end
+$var reg 1 *% <const0>_244 $end
+$var reg 1 +% <const0>_245 $end
+$var reg 1 ,% <const0>_246 $end
+$var reg 1 -% <const0>_247 $end
+$var reg 1 .% <const0>_248 $end
+$var reg 1 /% <const0>_249 $end
+$var reg 1 0% <const0>_250 $end
+$var reg 1 1% <const0>_251 $end
+$var reg 1 2% <const0>_252 $end
+$var reg 1 3% <const0>_253 $end
+$var reg 1 4% <const0>_254 $end
+$var reg 1 5% <const0>_255 $end
+$var reg 1 6% <const0>_256 $end
+$var reg 1 7% <const0>_257 $end
+$var reg 1 8% <const0>_258 $end
+$var reg 1 9% <const0>_259 $end
+$var reg 1 :% <const0>_260 $end
+$var reg 1 ;% <const0>_261 $end
+$var reg 1 <% <const0>_262 $end
+$var reg 1 =% <const0>_263 $end
+$var reg 1 >% <const0>_264 $end
+$var reg 1 ?% <const0>_265 $end
+$var reg 1 @% <const0>_266 $end
+$var reg 1 A% <const0>_267 $end
+$var reg 1 B% <const0>_268 $end
+$var reg 1 C% <const0>_269 $end
+$var reg 1 D% <const0>_270 $end
+$var reg 1 E% <const0>_271 $end
+$var reg 1 F% <const0>_272 $end
+$var reg 1 G% <const0>_273 $end
+$var reg 1 H% <const0>_274 $end
+$var reg 1 I% <const0>_275 $end
+$var reg 1 J% <const0>_276 $end
+$var reg 1 K% <const0>_277 $end
+$var reg 1 L% <const0>_278 $end
+$var reg 1 M% <const0>_279 $end
+$var reg 1 N% <const0>_280 $end
+$var reg 1 O% <const0>_281 $end
+$var reg 1 P% <const0>_282 $end
+$var reg 1 Q% <const0>_283 $end
+$var reg 1 R% <const0>_284 $end
+$var reg 1 S% <const0>_285 $end
+$var reg 1 T% <const0>_286 $end
+$var reg 1 U% <const0>_287 $end
+$var reg 1 V% <const0>_288 $end
+$var reg 1 W% <const0>_289 $end
+$var reg 1 X% <const0>_290 $end
+$var reg 1 Y% <const0>_291 $end
+$var reg 1 Z% <const0>_292 $end
+$var reg 1 [% <const0>_293 $end
+$var reg 1 \% <const0>_294 $end
+$var reg 1 ]% <const0>_295 $end
+$var reg 1 ^% <const0>_296 $end
+$var reg 1 _% <const0>_297 $end
+$var reg 1 `% <const0>_298 $end
+$var reg 1 a% <const0>_299 $end
+$var reg 1 b% <const0>_300 $end
+$var reg 1 c% <const0>_301 $end
+$var reg 1 d% <const0>_302 $end
+$var reg 1 e% <const0>_303 $end
+$var reg 1 f% <const0>_304 $end
+$var reg 1 g% <const0>_305 $end
+$var reg 1 h% <const0>_306 $end
+$var reg 1 i% <const0>_307 $end
+$var reg 1 j% <const0>_308 $end
+$var reg 1 k% <const0>_309 $end
+$var reg 1 l% <const0>_310 $end
+$var reg 1 m% <const0>_311 $end
+$var reg 1 n% <const0>_312 $end
+$var reg 1 o% <const0>_313 $end
+$var reg 1 p% <const0>_314 $end
+$var reg 1 q% <const0>_315 $end
+$var reg 1 r% <const0>_316 $end
+$var reg 1 s% <const0>_317 $end
+$var reg 1 t% <const0>_318 $end
+$var reg 1 u% <const0>_319 $end
+$var reg 1 v% <const0>_320 $end
+$var reg 1 w% <const0>_321 $end
+$var reg 1 x% <const0>_322 $end
+$var reg 1 y% <const0>_323 $end
+$var reg 1 z% <const0>_324 $end
+$var reg 1 {% <const0>_325 $end
+$var reg 1 |% <const0>_326 $end
+$var reg 1 }% <const0>_327 $end
+$var reg 1 ~% <const0>_328 $end
+$var reg 1 !& <const0>_329 $end
+$var reg 1 "& <const0>_330 $end
+$var reg 1 #& <const0>_331 $end
+$var reg 1 $& <const0>_332 $end
+$var reg 1 %& <const0>_333 $end
+$var reg 1 && <const0>_334 $end
+$var reg 1 '& <const0>_335 $end
+$var reg 1 (& <const0>_336 $end
+$var reg 1 )& <const0>_337 $end
+$var reg 1 *& <const0>_338 $end
+$var reg 1 +& <const0>_339 $end
+$var reg 1 ,& <const0>_340 $end
+$var reg 1 -& <const0>_341 $end
+$var reg 1 .& <const0>_342 $end
+$var reg 1 /& <const0>_343 $end
+$var reg 1 0& <const0>_344 $end
+$var reg 1 1& <const0>_345 $end
+$var reg 1 2& <const0>_346 $end
+$var reg 1 3& <const0>_347 $end
+$var reg 1 4& <const0>_348 $end
+$var reg 1 5& <const0>_349 $end
+$var reg 1 6& <const0>_350 $end
+$var reg 1 7& <const0>_351 $end
+$var reg 1 8& <const0>_352 $end
+$var reg 1 9& <const0>_353 $end
+$var reg 1 :& <const0>_354 $end
+$var reg 1 ;& <const0>_355 $end
+$var reg 1 <& <const0>_356 $end
+$var reg 1 =& <const0>_357 $end
+$var reg 1 >& <const0>_358 $end
+$var reg 1 ?& <const0>_359 $end
+$var reg 1 @& <const0>_360 $end
+$var reg 1 A& <const0>_361 $end
+$var reg 1 B& <const0>_362 $end
+$var reg 1 C& <const0>_363 $end
+$var reg 1 D& <const0>_364 $end
+$var reg 1 E& <const0>_365 $end
+$var reg 1 F& <const0>_366 $end
+$var reg 1 G& <const0>_367 $end
+$var reg 1 H& <const0>_368 $end
+$var reg 1 I& <const0>_369 $end
+$var reg 1 J& <const0>_370 $end
+$var reg 1 K& <const0> $end
+$var reg 1 L& _TRIGGER $end
+$var reg 1 M& _WINDOW $end
+$var reg 1 N& _GAP $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+0"
+b0 #
+b0 3
+b0 C
+b0 S
+1c
+b0 d
+b0 t
+b0 &"
+b0 6"
+0F"
+1G"
+1H"
+0I"
+1J"
+0K"
+0L"
+0M"
+0N"
+0O"
+0P"
+0Q"
+0R"
+0S"
+0T"
+0U"
+0V"
+0W"
+0X"
+0Y"
+0Z"
+0["
+0\"
+0]"
+0^"
+0_"
+0`"
+0a"
+0b"
+0c"
+0d"
+0e"
+0f"
+0g"
+0h"
+0i"
+0j"
+0k"
+0l"
+0m"
+0n"
+0o"
+0p"
+0q"
+0r"
+0s"
+0t"
+0u"
+0v"
+0w"
+0x"
+0y"
+0z"
+0{"
+0|"
+0}"
+0~"
+0!#
+0"#
+0##
+0$#
+0%#
+0&#
+0'#
+0(#
+0)#
+0*#
+0+#
+0,#
+0-#
+0.#
+0/#
+00#
+01#
+02#
+03#
+04#
+05#
+06#
+07#
+08#
+09#
+0:#
+0;#
+0<#
+0=#
+0>#
+0?#
+0@#
+0A#
+0B#
+0C#
+0D#
+0E#
+0F#
+0G#
+0H#
+0I#
+0J#
+0K#
+0L#
+0M#
+0N#
+0O#
+0P#
+0Q#
+0R#
+0S#
+0T#
+0U#
+0V#
+0W#
+0X#
+0Y#
+0Z#
+0[#
+0\#
+0]#
+0^#
+0_#
+0`#
+0a#
+0b#
+0c#
+0d#
+0e#
+0f#
+0g#
+0h#
+0i#
+0j#
+0k#
+0l#
+0m#
+0n#
+0o#
+0p#
+0q#
+0r#
+0s#
+0t#
+0u#
+0v#
+0w#
+0x#
+0y#
+0z#
+0{#
+0|#
+0}#
+0~#
+0!$
+0"$
+0#$
+0$$
+0%$
+0&$
+0'$
+0($
+0)$
+0*$
+0+$
+0,$
+0-$
+0.$
+0/$
+00$
+01$
+02$
+03$
+04$
+05$
+06$
+07$
+08$
+09$
+0:$
+0;$
+0<$
+0=$
+0>$
+0?$
+0@$
+0A$
+0B$
+0C$
+0D$
+0E$
+0F$
+0G$
+0H$
+0I$
+0J$
+0K$
+0L$
+0M$
+0N$
+0O$
+0P$
+0Q$
+0R$
+0S$
+0T$
+0U$
+0V$
+0W$
+0X$
+0Y$
+0Z$
+0[$
+0\$
+0]$
+0^$
+0_$
+0`$
+0a$
+0b$
+0c$
+0d$
+0e$
+0f$
+0g$
+0h$
+0i$
+0j$
+0k$
+0l$
+0m$
+0n$
+0o$
+0p$
+0q$
+0r$
+0s$
+0t$
+0u$
+0v$
+0w$
+0x$
+0y$
+0z$
+0{$
+0|$
+0}$
+0~$
+0!%
+0"%
+0#%
+0$%
+0%%
+0&%
+0'%
+0(%
+0)%
+0*%
+0+%
+0,%
+0-%
+0.%
+0/%
+00%
+01%
+02%
+03%
+04%
+05%
+06%
+07%
+08%
+09%
+0:%
+0;%
+0<%
+0=%
+0>%
+0?%
+0@%
+0A%
+0B%
+0C%
+0D%
+0E%
+0F%
+0G%
+0H%
+0I%
+0J%
+0K%
+0L%
+0M%
+0N%
+0O%
+0P%
+0Q%
+0R%
+0S%
+0T%
+0U%
+0V%
+0W%
+0X%
+0Y%
+0Z%
+0[%
+0\%
+0]%
+0^%
+0_%
+0`%
+0a%
+0b%
+0c%
+0d%
+0e%
+0f%
+0g%
+0h%
+0i%
+0j%
+0k%
+0l%
+0m%
+0n%
+0o%
+0p%
+0q%
+0r%
+0s%
+0t%
+0u%
+0v%
+0w%
+0x%
+0y%
+0z%
+0{%
+0|%
+0}%
+0~%
+0!&
+0"&
+0#&
+0$&
+0%&
+0&&
+0'&
+0(&
+0)&
+0*&
+0+&
+0,&
+0-&
+0.&
+0/&
+00&
+01&
+02&
+03&
+04&
+05&
+06&
+07&
+08&
+09&
+0:&
+0;&
+0<&
+0=&
+0>&
+0?&
+0@&
+0A&
+0B&
+0C&
+0D&
+0E&
+0F&
+0G&
+0H&
+0I&
+0J&
+0K&
+0L&
+1M&
+0N&
+$end
+#512
+1L&

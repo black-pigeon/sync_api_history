@@ -1,0 +1,16 @@
+/ {
+	model = "@BOARD_DESC@";
+	compatible = "xlnx,zynqmp", "xlnx,zynqmp-2019.1";
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs = "console=ttyPS0,115200 earlycon=cdns,mmio,0xff000000 root=/dev/ram0 rw clk_ignore_unused";
+	};
+};
+
+/*
+ * 板级设备树扩展入口:
+ * 1. 使能板上实际使用的 PS 外设
+ * 2. 增加 PL 外设和 RF/JESD/DMA 节点
+ * 3. 修正 mmc alias、flash 分区和时钟/复位属性
+ */

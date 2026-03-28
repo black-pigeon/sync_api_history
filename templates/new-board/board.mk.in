@@ -1,0 +1,12 @@
+BOARD_NAME := @BOARD@
+BOARD_DESC := @BOARD_DESC@
+
+HW_PROJECT_DIR := $(CURDIR)/hdl/@BOARD@
+HW_FILE := $(HW_PROJECT_DIR)/system_top.xsa
+HW_BIT := $(HW_PROJECT_DIR)/system_top.bit
+
+LINUX_DEFCONFIG := xilinx_zynqmp_defconfig
+UBOOT_DEFCONFIG := xilinx_zynqmp_zcu102_revA_defconfig
+
+BOOTGEN_ARCH := zynqmp
+ATF_MAKE_FLAGS := ZYNQMP_CONSOLE=cadence0

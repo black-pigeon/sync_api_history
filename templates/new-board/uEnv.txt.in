@@ -1,0 +1,8 @@
+bootargs=console=ttyPS0,115200 earlycon=cdns,mmio,0xff000000 root=/dev/ram0 rw clk_ignore_unused
+kernel_image=Image
+devicetree_image=devicetree.dtb
+ramdisk_image=uramdisk.image.gz
+kernel_load_address=0x02000000
+ramdisk_load_address=0x04000000
+devicetree_load_address=0x10000000
+uenvcmd=if fatload mmc 0:1 ${kernel_load_address} ${kernel_image}; then if fatload mmc 0:1 ${ramdisk_load_address} ${ramdisk_image}; then setenv ramdisk_size ${filesize}; if fatload mmc 0:1 ${devicetree_load_address} ${devicetree_image}; then booti ${kernel_load_address} ${ramdisk_load_address}:${ramdisk_size} ${devicetree_load_address}; fi; fi; fi

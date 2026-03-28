@@ -1,0 +1,3 @@
+Minimal Buildroot rootfs for ANTSDR T355.
+Kernel, bootloader, FPGA and rootfs are built independently.
+

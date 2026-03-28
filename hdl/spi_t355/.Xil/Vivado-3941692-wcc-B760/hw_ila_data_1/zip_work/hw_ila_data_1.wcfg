@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<wave_config>
+   <wave_state>
+   </wave_state>
+   <db_ref_list>
+      <db_ref path="/home/wcc/mp_demo/SDR/ANTSDR-T355/demo/spi_t355/spi_t355/spi_t350.hw/hw_1/wave/hw_ila_data_1/hw_ila_data_1.wdb" id="1">
+         <top_modules>
+         </top_modules>
+      </db_ref>
+   </db_ref_list>
+   <zoom_setting>
+      <ZoomStartTime time="0fs"></ZoomStartTime>
+      <ZoomEndTime time="1024001fs"></ZoomEndTime>
+      <Cursor1Time time="893000fs"></Cursor1Time>
+   </zoom_setting>
+   <column_width_setting>
+      <NameColumnWidth column_width="298"></NameColumnWidth>
+      <ValueColumnWidth column_width="83"></ValueColumnWidth>
+   </column_width_setting>
+   <WVObjectSize size="27" />
+   <wave_markers>
+   </wave_markers>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_0_JESD204_RX_BUS_rxcharisk_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_0_JESD204_RX_BUS_rxcharisk_1[3:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_0_JESD204_RX_BUS_rxcharisk_1[3:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_0_JESD204_RX_BUS_rxdata_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_0_JESD204_RX_BUS_rxdata_1[31:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_0_JESD204_RX_BUS_rxdata_1[31:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_0_JESD204_RX_BUS_rxdisperr_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_0_JESD204_RX_BUS_rxdisperr_1[3:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_0_JESD204_RX_BUS_rxdisperr_1[3:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_0_JESD204_RX_BUS_rxnotintable_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_0_JESD204_RX_BUS_rxnotintable_1[3:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_0_JESD204_RX_BUS_rxnotintable_1[3:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_1_JESD204_RX_BUS_rxcharisk_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_1_JESD204_RX_BUS_rxcharisk_1[3:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_1_JESD204_RX_BUS_rxcharisk_1[3:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_1_JESD204_RX_BUS_rxdata_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_1_JESD204_RX_BUS_rxdata_1[31:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_1_JESD204_RX_BUS_rxdata_1[31:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_1_JESD204_RX_BUS_rxdisperr_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_1_JESD204_RX_BUS_rxdisperr_1[3:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_1_JESD204_RX_BUS_rxdisperr_1[3:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_1_JESD204_RX_BUS_rxnotintable_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_1_JESD204_RX_BUS_rxnotintable_1[3:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_1_JESD204_RX_BUS_rxnotintable_1[3:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_2_JESD204_RX_BUS_rxcharisk_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_2_JESD204_RX_BUS_rxcharisk_1[3:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_2_JESD204_RX_BUS_rxcharisk_1[3:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_2_JESD204_RX_BUS_rxdata_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_2_JESD204_RX_BUS_rxdata_1[31:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_2_JESD204_RX_BUS_rxdata_1[31:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_2_JESD204_RX_BUS_rxdisperr_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_2_JESD204_RX_BUS_rxdisperr_1[3:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_2_JESD204_RX_BUS_rxdisperr_1[3:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_2_JESD204_RX_BUS_rxnotintable_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_2_JESD204_RX_BUS_rxnotintable_1[3:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_2_JESD204_RX_BUS_rxnotintable_1[3:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_3_JESD204_RX_BUS_rxcharisk_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_3_JESD204_RX_BUS_rxcharisk_1[3:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_3_JESD204_RX_BUS_rxcharisk_1[3:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_3_JESD204_RX_BUS_rxdata_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_3_JESD204_RX_BUS_rxdata_1[31:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_3_JESD204_RX_BUS_rxdata_1[31:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_3_JESD204_RX_BUS_rxdisperr_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_3_JESD204_RX_BUS_rxdisperr_1[3:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_3_JESD204_RX_BUS_rxdisperr_1[3:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="array" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_3_JESD204_RX_BUS_rxnotintable_1">
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/SLOT_3_JESD204_RX_BUS_rxnotintable_1[3:0]</obj_property>
+      <obj_property name="ObjectShortName">SLOT_3_JESD204_RX_BUS_rxnotintable_1[3:0]</obj_property>
+      <obj_property name="Radix">HEXRADIX</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="logic" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/probe3_1">
+      <obj_property name="DisplayName">label</obj_property>
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/probe3_1</obj_property>
+      <obj_property name="ObjectShortName">probe3_1</obj_property>
+      <obj_property name="label">jesd204_orx_rxencommaalign_out</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="logic" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/probe0_1">
+      <obj_property name="DisplayName">label</obj_property>
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/probe0_1</obj_property>
+      <obj_property name="ObjectShortName">probe0_1</obj_property>
+      <obj_property name="label">jesd204_rx_rxencommaalign_out</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="logic" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/probe5_1">
+      <obj_property name="DisplayName">label</obj_property>
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/probe5_1</obj_property>
+      <obj_property name="ObjectShortName">probe5_1</obj_property>
+      <obj_property name="label">orx_sync</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="logic" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/probe4_1">
+      <obj_property name="DisplayName">label</obj_property>
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/probe4_1</obj_property>
+      <obj_property name="ObjectShortName">probe4_1</obj_property>
+      <obj_property name="label">jesd204_orx_rx_reset_gt</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="logic" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/probe1_1">
+      <obj_property name="DisplayName">label</obj_property>
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/probe1_1</obj_property>
+      <obj_property name="ObjectShortName">probe1_1</obj_property>
+      <obj_property name="label">jesd204_rx_rx_reset_gt</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="logic" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/probe2_1">
+      <obj_property name="DisplayName">label</obj_property>
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/probe2_1</obj_property>
+      <obj_property name="ObjectShortName">probe2_1</obj_property>
+      <obj_property name="label">rx_sync</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="logic" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/probe6_1">
+      <obj_property name="DisplayName">label</obj_property>
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/probe6_1</obj_property>
+      <obj_property name="ObjectShortName">probe6_1</obj_property>
+      <obj_property name="label">jesd204_phy_2_tx_reset_done</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="logic" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/probe7_1">
+      <obj_property name="DisplayName">label</obj_property>
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/probe7_1</obj_property>
+      <obj_property name="ObjectShortName">probe7_1</obj_property>
+      <obj_property name="label">jesd204_reset</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="logic" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/probe6_1">
+      <obj_property name="DisplayName">label</obj_property>
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/probe6_1</obj_property>
+      <obj_property name="ObjectShortName">probe6_1</obj_property>
+      <obj_property name="label">jesd204_phy_2_tx_reset_done</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="logic" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/probe9_1">
+      <obj_property name="DisplayName">label</obj_property>
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/probe9_1</obj_property>
+      <obj_property name="ObjectShortName">probe9_1</obj_property>
+      <obj_property name="label">jesd204_phy_2_rx_reset_done</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+   <wvobject type="logic" fp_name="u_design_1_wrapper/design_1_i/system_ila_0/inst/probe8_1">
+      <obj_property name="DisplayName">label</obj_property>
+      <obj_property name="ElementShortName">u_design_1_wrapper/design_1_i/system_ila_0/inst/probe8_1</obj_property>
+      <obj_property name="ObjectShortName">probe8_1</obj_property>
+      <obj_property name="label">jesd204_phy_1_tx_reset_done</obj_property>
+      <obj_property name="LABELRADIX">true</obj_property>
+      <obj_property name="WaveformStyle">STYLE_DIGITAL</obj_property>
+   </wvobject>
+</wave_config>
