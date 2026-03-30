@@ -5,6 +5,10 @@ TARGET_DIR="$1"
 
 mkdir -p "${TARGET_DIR}/etc"
 
+sed -i \
+	-e 's|^ttyPS[01]::respawn:.*$|ttyPS0::respawn:/sbin/getty -L ttyPS0 115200 vt100|' \
+	"${TARGET_DIR}/etc/inittab"
+
 if ! grep -q '^ttyPS0::respawn:' "${TARGET_DIR}/etc/inittab"; then
 	printf 'ttyPS0::respawn:/sbin/getty -L ttyPS0 115200 vt100\n' >> "${TARGET_DIR}/etc/inittab"
 fi

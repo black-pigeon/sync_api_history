@@ -53,3 +53,20 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# Workspace state and editor files
+.Xil/
+.source-stamps/
+.vscode/
+scripts/__pycache__/
+
+# Build outputs
+build/
+
+# Upstream trees fetched by `make fetch`
+arm-trusted-firmware/
+buildroot/
+device-tree-xlnx/
+embeddedsw/
+linux-xlnx/
+u-boot-xlnx/

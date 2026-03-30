@@ -1,2 +1,7 @@
-comment "No custom Buildroot packages are defined for MPSOC_IMAGE_BUILDER"
+menu "MPSOC Image Builder packages"
 
+source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/libmetal/Config.in"
+source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/librfdc/Config.in"
+source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/rootfs-fixups/Config.in"
+
+endmenu

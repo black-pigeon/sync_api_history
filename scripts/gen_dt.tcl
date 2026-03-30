@@ -20,23 +20,12 @@ set design [hsi::create_sw_design device-tree -os device_tree -proc $proc_name]
 ::hsi::generate_bsp -dir $out_dir
 
 set dts_file [file join $out_dir system-top.dts]
-if {[file exists $dts_file]} {
-	set fd [open $dts_file r]
-	set dts_data [read $fd]
-	close $fd
-
-	regsub -all {#include "([^"]+)"} $dts_data {/include/ "\1"} dts_data
-
-	set fd [open $dts_file w]
-	puts -nonewline $fd $dts_data
-	close $fd
-}
 
 if {$user_dtsi ne "" && [file exists $user_dtsi]} {
 	file copy -force $user_dtsi [file join $out_dir system-user.dtsi]
 	set fd [open $dts_file a]
 	puts $fd ""
-	puts $fd "/include/ \"system-user.dtsi\""
+	puts $fd "#include \"system-user.dtsi\""
 	close $fd
 }
 

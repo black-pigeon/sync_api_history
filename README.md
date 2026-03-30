@@ -22,13 +22,13 @@
 
 ## 版本策略
 
-你的现有 HDL 工程是 `Vivado 2019.1`，所以 Xilinx 侧仓库默认使用这些 `tag/branch`:
+当前这条分支按 `Vivado/Vitis 2022.2` 组织，所以 Xilinx 侧仓库默认使用这些 `tag/branch`:
 
-- `linux-xlnx`: `xilinx-v2019.1`
-- `u-boot-xlnx`: `xilinx-v2019.1`
-- `embeddedsw`: `xilinx-v2019.1`
-- `device-tree-xlnx`: `xilinx-v2019.1`
-- `arm-trusted-firmware`: `xilinx-v2019.1`
+- `linux-xlnx`: `xilinx-v2022.2`
+- `u-boot-xlnx`: `xilinx-v2022.2`
+- `embeddedsw`: `xilinx_v2022.2`
+- `device-tree-xlnx`: `xilinx_v2022.2`
+- `arm-trusted-firmware`: `xilinx-v2022.2`
 
 Buildroot 默认使用 `2022.02.12`。
 
@@ -46,6 +46,7 @@ Buildroot 默认使用 `2022.02.12`。
 - `board/<board>/buildroot/defconfig`: 板级 Buildroot 配置
 - `board/<board>/buildroot/post-build.sh`: Buildroot post-build 脚本
 - `board/<board>/buildroot/rootfs-overlay/`: 板级 rootfs overlay
+- `build/<board>/console-uart<0|1>/`: 构建时生成的控制台联动配置
 - `buildroot-external/`: Buildroot 外部树
 - `scripts/`: 拉取、XSCT、FIT、QSPI 组包脚本
 - `templates/new-board/`: 新板脚手架模板
@@ -67,7 +68,7 @@ Buildroot 默认使用 `2022.02.12`。
 - `python3`
 - `device-tree-compiler`
 
-另外必须安装 `Vivado/SDK 2019.1` 或者至少保证以下工具可用:
+另外必须安装 `Vivado/Vitis 2022.2` 或者至少保证以下工具可用:
 
 - `xsct`
 - `bootgen`
@@ -75,7 +76,7 @@ Buildroot 默认使用 `2022.02.12`。
 通常这样设置:
 
 ```bash
-export VIVADO_SETTINGS=/opt/Xilinx/Vivado/2019.1/settings64.sh
+export VIVADO_SETTINGS=/opt/Xilinx/Vivado/2022.2/settings64.sh
 ```
 
 ## 最小流程
@@ -83,8 +84,14 @@ export VIVADO_SETTINGS=/opt/Xilinx/Vivado/2019.1/settings64.sh
 最简单的用法只有两步:
 
 ```bash
-export VIVADO_SETTINGS=/opt/Xilinx/Vivado/2019.1/settings64.sh
+export VIVADO_SETTINGS=/opt/Xilinx/Vivado/2022.2/settings64.sh
 make BOARD=antsdr_t355
+```
+
+如果你要显式指定控制台走哪个 `PS UART`，可以直接传:
+
+```bash
+make BOARD=antsdr_t355 CONSOLE_UART=1
 ```
 
 第一次构建如果本地还没有外部源码，`make` 会自动进入缺失组件的构建链；如果你希望先显式把源码拉齐，也可以先跑:
@@ -135,6 +142,12 @@ make list-boards
 make show-config BOARD=antsdr_t355
 ```
 
+查看切到另一个 `PS UART` 之后的解析结果:
+
+```bash
+make show-config BOARD=t510-ai CONSOLE_UART=0
+```
+
 只构建某个组件:
 
 ```bash
@@ -153,6 +166,46 @@ make imageub
 make BOARD=antsdr_t355 sd
 ls build/antsdr_t355/sd
 ```
+
+## 串口控制台联动
+
+当前工程把启动日志串口统一收敛到一个变量:
+
+- `CONSOLE_UART=0` 表示使用 `PS UART0`
+- `CONSOLE_UART=1` 表示使用 `PS UART1`
+
+它会联动这些阶段:
+
+- `FSBL`
+- `PMUFW`
+- `ATF`
+- `U-Boot` early/debug UART
+- `U-Boot` DTS `stdout-path`
+- Linux DTS `stdout-path`
+- Linux `bootargs` 里的 `earlycon`
+- Buildroot `getty`
+- SD 启动目录里的 `uEnv.txt`
+
+典型用法:
+
+```bash
+make BOARD=t510-ai CONSOLE_UART=1 all
+make BOARD=t510-ai CONSOLE_UART=0 all
+```
+
+注意两点:
+
+- `CONSOLE_UART` 选的是物理 `PS UART`，不是 Linux 里的 `ttyPSx` 编号
+- Linux 和 `getty` 侧固定使用 `ttyPS0`，因为构建时会把选中的物理 UART 重映射成设备树里的 `serial0`
+
+构建时会生成一套联动后的配置文件，放在:
+
+```bash
+build/<board>/console-uart0/
+build/<board>/console-uart1/
+```
+
+这些生成文件会被主构建流程实际使用，而不是直接拿板级源码里写死的串口参数。
 
 ## 现有硬件输入
 
@@ -184,17 +237,27 @@ make scaffold-board NAME=my_rfsoc DESC="My RFSoC Board"
 新增板子后通常只需要改这几个地方:
 
 1. `board/<board>/board.mk`
-   填板子的 `HW_FILE`、`HW_BIT`、U-Boot defconfig、ATF console、QSPI 布局
+   填板子的 `HW_FILE`、`HW_BIT`、U-Boot defconfig、`CONSOLE_UART`、QSPI 布局
 2. `board/<board>/linux/system-user.dtsi`
    填 PS 外设、PL/RF/JESD/DMA 节点、mmc alias、flash 分区
 3. `board/<board>/boot/uEnv.txt`
-   填控制台和启动参数
+   只保留板级启动参数模板；控制台相关字段会在构建时自动联动改写
 4. `board/<board>/u-boot/fragment.config`
-   填早期串口、默认设备树、启动命令
+   填默认设备树、启动命令；早期 UART 基地址会在构建时自动联动改写
 5. `board/<board>/buildroot/defconfig`
-   填 toolchain 路径、hostname、getty、overlay/post-build 路径
+   填 toolchain 路径、hostname、overlay/post-build 路径；`getty` 会在构建时自动联动改写
 
 对于大多数 ZynqMP/RFSoC 板子，主 Makefile 和脚本不需要再改。
+
+## RFDC 用户态库
+
+当前 Buildroot 外部树已经内置:
+
+- `libmetal`
+- `librfdc`
+
+也就是 Linux 用户态可以直接链接 `xrfdc` 相关运行时库。  
+RFDC 参数仍然建议由 `DTG + system-user.dtsi` 合成后的设备树提供，例如 `usp_rf_data_converter` 节点里的 `param-list`。
 
 ## 和 PlutoSDR 风格的对应关系
 

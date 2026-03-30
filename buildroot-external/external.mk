@@ -1,2 +1,3 @@
-# External tree used only for board configuration and overlays.
+# External tree used for board configuration, overlays and local packages.
 
+include $(sort $(wildcard $(BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH)/package/*/*.mk))

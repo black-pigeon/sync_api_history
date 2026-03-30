@@ -1,0 +1,41 @@
+/ {
+	model = "T510 AI Zynq UltraScale+ RFSoC";
+	compatible = "xlnx,zynqmp-rfsoc", "xlnx,zynqmp", "xlnx,zynqmp-2022.2";
+
+	aliases {
+		mmc0 = &sdhci1;
+		mmc1 = &sdhci0;
+		serial0 = &uart1;
+		serial1 = &uart0;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs = "console=ttyPS0,115200 earlycon=cdns,mmio,0xff010000 root=/dev/ram0 rw clk_ignore_unused";
+	};
+};
+
+/*
+ * 板级补丁只处理启动串口和 mmc alias。
+ * RFDC 的参数节点保持由 DTG 根据 XSA 自动生成，Linux 用户态 xrfdc
+ * 库会从 usp_rf_data_converter 节点的 param-list 读取配置。
+ */
+
+&sdhci0 {
+	status = "okay";
+	bus-width = <8>;
+	non-removable;
+	disable-wp;
+};
+
+&sdhci1 {
+	status = "okay";
+	bus-width = <4>;
+	disable-wp;
+	no-1-8-v;
+	max-frequency = <50000000>;
+};
+
+&uart1 {
+	status = "okay";
+};

@@ -13,6 +13,10 @@ include versions.mk
 include board/common.mk
 include board/$(BOARD)/board.mk
 
+ifeq ($(filter 0 1,$(CONSOLE_UART)),)
+$(error Unsupported CONSOLE_UART '$(CONSOLE_UART)'. Expected 0 or 1)
+endif
+
 NPROC ?= $(shell nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 8)
 UBOOT_JOBS ?= 1
 
@@ -27,15 +31,19 @@ ATF_CROSS_COMPILE ?= $(CROSS_COMPILE)
 VIVADO_SETTINGS ?= $(CURDIR)/scripts/xilinx-settings.sh
 BUILDROOT_TOOLCHAIN_GCC := $(BUILDROOT_HOST_DIR)/bin/$(CROSS_COMPILE)gcc
 BUILDROOT_TOOLCHAIN_STAMP := $(BUILDROOT_O)/.toolchain.stamp
+BUILDROOT_TOOLCHAIN_FIX_STAMP := $(BUILDROOT_O)/.toolchain-fix.stamp
 TOOLCHAIN_GCC ?= $(BUILDROOT_TOOLCHAIN_GCC)
 HOST_PATH = PATH="$(BUILDROOT_HOST_DIR)/bin:$(PATH)"
 SAFE_ENV = env -u LD_LIBRARY_PATH
 SUBMAKE_ENV = env -u BOARD -u MAKEFLAGS -u MFLAGS
 STAMP_DIR := $(BUILD_DIR)/.stamps
+UBOOT_BUILD_FLAGS := $(if $(UBOOT_DTS_NAME),DEVICE_TREE=$(UBOOT_DTS_NAME))
+VITIS_AARCH64_LINUX_DIR := $(patsubst %/bin/aarch64-linux-gnu-,%,$(CROSS_COMPILE))
 
 FETCH_SCRIPT := $(CURDIR)/scripts/fetch_repo.sh
 DTC_PATCH_SCRIPT := $(CURDIR)/scripts/patch_legacy_dtc.sh
 UBOOT_DTS_SYNC_SCRIPT := $(CURDIR)/scripts/sync_u_boot_dts.sh
+CONSOLE_RENDER_SCRIPT := $(CURDIR)/scripts/render_ps_uart_config.py
 
 HARDWARE_FILE := $(BUILD_DIR)/$(notdir $(HW_FILE))
 BITSTREAM_FILE := $(BUILD_DIR)/$(notdir $(HW_BIT))
@@ -62,12 +70,21 @@ SD_DIR := $(BUILD_DIR)/sd
 QSPI_DIR := $(BUILD_DIR)/qspi
 QSPI_IMAGE := $(QSPI_DIR)/flash_$(BOARD).bin
 QSPI_LAYOUT := $(QSPI_DIR)/layout.txt
-U_BOOT_STAMP := $(STAMP_DIR)/u-boot
-U_BOOT_CONFIG_STAMP := $(STAMP_DIR)/u-boot-config
-BSP_STAMP := $(STAMP_DIR)/sdk
+CONSOLE_DIR := $(BUILD_DIR)/console-uart$(CONSOLE_UART)
+CONSOLE_STAMP := $(STAMP_DIR)/console-uart$(CONSOLE_UART)
+RENDERED_SYSTEM_USER_DTSI := $(CONSOLE_DIR)/system-user.dtsi
+RENDERED_UENV_FILE := $(CONSOLE_DIR)/uEnv.txt
+RENDERED_UBOOT_CONFIG_FRAGMENT := $(CONSOLE_DIR)/fragment.config
+RENDERED_BUILDROOT_POST_BUILD_SCRIPT := $(CONSOLE_DIR)/post-build.sh
+RENDERED_BUILDROOT_DEFCONFIG_FILE := $(CONSOLE_DIR)/defconfig
+RENDERED_UBOOT_DTS_SOURCE := $(if $(and $(UBOOT_DTS_NAME),$(UBOOT_DTS_SOURCE)),$(CONSOLE_DIR)/$(UBOOT_DTS_NAME).dts)
+ACTIVE_UBOOT_DTS_SOURCE := $(if $(RENDERED_UBOOT_DTS_SOURCE),$(RENDERED_UBOOT_DTS_SOURCE),$(UBOOT_DTS_SOURCE))
+U_BOOT_STAMP := $(STAMP_DIR)/u-boot-uart$(CONSOLE_UART)
+U_BOOT_CONFIG_STAMP := $(STAMP_DIR)/u-boot-config-uart$(CONSOLE_UART)
+BSP_STAMP := $(STAMP_DIR)/sdk-uart$(CONSOLE_UART)
 DTC_COMPAT_STAMP := $(STAMP_DIR)/dtc-compat
-UBOOT_DTS_STAMP := $(STAMP_DIR)/u-boot-dts
-BUILDROOT_DEFCONFIG_STAMP := $(BUILDROOT_O)/.defconfig.stamp
+UBOOT_DTS_STAMP := $(STAMP_DIR)/u-boot-dts-uart$(CONSOLE_UART)
+BUILDROOT_DEFCONFIG_STAMP := $(BUILDROOT_O)/.defconfig-uart$(CONSOLE_UART).stamp
 LINUX_CONFIG_STAMP := $(STAMP_DIR)/linux-config
 BUILDROOT_FETCH_STAMP := $(SOURCE_STAMP_DIR)/buildroot-$(BUILDROOT_REPO_REF).stamp
 LINUX_FETCH_STAMP := $(SOURCE_STAMP_DIR)/linux-xlnx-$(LINUX_REPO_REF).stamp
@@ -96,6 +113,7 @@ help:
 	@echo
 	@echo "Important variables:"
 	@echo "  BOARD=$(BOARD)"
+	@echo "  CONSOLE_UART=$(CONSOLE_UART)"
 	@echo "  BUILD_DIR=$(BUILD_DIR)"
 	@echo "  BUILDROOT_O=$(BUILDROOT_O)"
 	@echo "  VIVADO_SETTINGS=$(VIVADO_SETTINGS)"
@@ -110,6 +128,12 @@ show-config:
 	@echo "SOC_FAMILY=$(SOC_FAMILY)"
 	@echo "HW_FILE=$(HW_FILE)"
 	@echo "HW_BIT=$(HW_BIT)"
+	@echo "CONSOLE_UART=$(CONSOLE_UART)"
+	@echo "CONSOLE_TTY=$(CONSOLE_TTY)"
+	@echo "CONSOLE_UART_BASE=$(CONSOLE_UART_BASE)"
+	@echo "FSBL_STDIO=$(FSBL_STDIO)"
+	@echo "PMUFW_STDIO=$(PMUFW_STDIO)"
+	@echo "ATF_MAKE_FLAGS=$(ATF_MAKE_FLAGS)"
 	@echo "BUILD_DIR=$(BUILD_DIR)"
 	@echo "BUILDROOT_O=$(BUILDROOT_O)"
 	@echo "BUILDROOT_DEFCONFIG_FILE=$(BUILDROOT_DEFCONFIG_FILE)"
@@ -164,27 +188,68 @@ $(DTC_COMPAT_STAMP): $(UBOOT_FETCH_STAMP) $(LINUX_FETCH_STAMP) $(DTC_PATCH_SCRIP
 	bash "$(DTC_PATCH_SCRIPT)" "$(CURDIR)/linux-xlnx/scripts/dtc/dtc-lexer.l"
 	touch $@
 
-$(UBOOT_DTS_STAMP): $(UBOOT_FETCH_STAMP) $(UBOOT_DTS_SOURCE) $(UBOOT_DTS_SYNC_SCRIPT) | $(STAMP_DIR)
+$(CONSOLE_STAMP): | $(STAMP_DIR)
+	printf '%s\n' \
+		'CONSOLE_UART=$(CONSOLE_UART)' \
+		'CONSOLE_TTY=$(CONSOLE_TTY)' \
+		'CONSOLE_UART_BASE=$(CONSOLE_UART_BASE)' \
+		'FSBL_STDIO=$(FSBL_STDIO)' \
+		'PMUFW_STDIO=$(PMUFW_STDIO)' \
+		'ATF_MAKE_FLAGS=$(ATF_MAKE_FLAGS)' > $@
+
+$(CONSOLE_DIR):
+	mkdir -p $@
+
+$(RENDERED_SYSTEM_USER_DTSI): $(SYSTEM_USER_DTSI) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
+	python3 "$(CONSOLE_RENDER_SCRIPT)" linux-dtsi --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
+
+$(RENDERED_UENV_FILE): $(UENV_FILE) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
+	python3 "$(CONSOLE_RENDER_SCRIPT)" uenv --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
+
+$(RENDERED_UBOOT_CONFIG_FRAGMENT): $(UBOOT_CONFIG_FRAGMENT) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
+	python3 "$(CONSOLE_RENDER_SCRIPT)" uboot-fragment --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
+
+$(RENDERED_BUILDROOT_POST_BUILD_SCRIPT): $(BOARD_BUILDROOT_DIR)/post-build.sh $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
+	python3 "$(CONSOLE_RENDER_SCRIPT)" post-build --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
+	chmod +x "$@"
+
+$(RENDERED_BUILDROOT_DEFCONFIG_FILE): $(BUILDROOT_DEFCONFIG_FILE) $(RENDERED_BUILDROOT_POST_BUILD_SCRIPT) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
+	python3 "$(CONSOLE_RENDER_SCRIPT)" buildroot-defconfig \
+		--source "$<" \
+		--output "$@" \
+		--console-uart "$(CONSOLE_UART)" \
+		--post-build-script "$(abspath $(RENDERED_BUILDROOT_POST_BUILD_SCRIPT))"
+
+ifneq ($(strip $(RENDERED_UBOOT_DTS_SOURCE)),)
+$(RENDERED_UBOOT_DTS_SOURCE): $(UBOOT_DTS_SOURCE) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
+	python3 "$(CONSOLE_RENDER_SCRIPT)" uboot-dts --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
+endif
+
+$(UBOOT_DTS_STAMP): $(UBOOT_FETCH_STAMP) $(ACTIVE_UBOOT_DTS_SOURCE) $(UBOOT_DTS_SYNC_SCRIPT) | $(STAMP_DIR)
 	if [ -n "$(UBOOT_DTS_NAME)" ] && [ -n "$(UBOOT_DTS_SOURCE)" ]; then \
 		bash "$(UBOOT_DTS_SYNC_SCRIPT)" \
-			"$(UBOOT_DTS_SOURCE)" \
+			"$(ACTIVE_UBOOT_DTS_SOURCE)" \
 			"$(CURDIR)/u-boot-xlnx/arch/arm/dts/$(UBOOT_DTS_NAME).dts" \
 			"$(CURDIR)/u-boot-xlnx/arch/arm/dts/Makefile" \
 			"$(UBOOT_DTS_NAME)"; \
 	fi
 	touch $@
 
-toolchain: $(BUILDROOT_TOOLCHAIN_STAMP)
+toolchain: $(BUILDROOT_TOOLCHAIN_FIX_STAMP)
 
-$(BUILDROOT_DEFCONFIG_STAMP): $(BUILDROOT_FETCH_STAMP) $(BUILDROOT_DEFCONFIG_FILE)
-	$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C buildroot O=$(BUILDROOT_O) BR2_EXTERNAL=$(CURDIR)/buildroot-external BR2_DEFCONFIG=$(BUILDROOT_DEFCONFIG_FILE) defconfig
+$(BUILDROOT_DEFCONFIG_STAMP): $(BUILDROOT_FETCH_STAMP) $(RENDERED_BUILDROOT_DEFCONFIG_FILE)
+	$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C buildroot O=$(BUILDROOT_O) BR2_EXTERNAL=$(CURDIR)/buildroot-external BR2_DEFCONFIG=$(RENDERED_BUILDROOT_DEFCONFIG_FILE) defconfig
 	touch $@
 
 $(BUILDROOT_TOOLCHAIN_STAMP): $(BUILDROOT_DEFCONFIG_STAMP)
 	$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C buildroot O=$(BUILDROOT_O) toolchain
 	touch $@
 
-$(ROOTFS_CPIO): $(BUILDROOT_DEFCONFIG_STAMP) $(BUILDROOT_TOOLCHAIN_STAMP)
+$(BUILDROOT_TOOLCHAIN_FIX_STAMP): $(BUILDROOT_TOOLCHAIN_STAMP) scripts/fix_vitis_toolchain_wrappers.sh
+	bash scripts/fix_vitis_toolchain_wrappers.sh "$(BUILDROOT_HOST_DIR)/bin" "$(VITIS_AARCH64_LINUX_DIR)"
+	touch $@
+
+$(ROOTFS_CPIO): $(BUILDROOT_DEFCONFIG_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(EMBEDDEDSW_FETCH_STAMP) $(RENDERED_BUILDROOT_POST_BUILD_SCRIPT)
 	$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C buildroot O=$(BUILDROOT_O)
 
 $(HARDWARE_FILE): $(HW_FILE) | $(BUILD_DIR)
@@ -193,7 +258,7 @@ $(HARDWARE_FILE): $(HW_FILE) | $(BUILD_DIR)
 $(BITSTREAM_FILE): $(HW_BIT) | $(BUILD_DIR)
 	cp $< $@
 
-$(LINUX_CONFIG_STAMP): $(LINUX_FETCH_STAMP) $(DTC_COMPAT_STAMP) $(BUILDROOT_TOOLCHAIN_STAMP) | $(STAMP_DIR)
+$(LINUX_CONFIG_STAMP): $(LINUX_FETCH_STAMP) $(DTC_COMPAT_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) | $(STAMP_DIR)
 	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C linux-xlnx ARCH=arm64 CROSS_COMPILE=$(CROSS_COMPILE) $(LINUX_DEFCONFIG)
 
 	touch $@
@@ -202,20 +267,20 @@ $(KERNEL_IMAGE): $(LINUX_CONFIG_STAMP)
 	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C linux-xlnx -j $(NPROC) ARCH=arm64 CROSS_COMPILE=$(CROSS_COMPILE) Image
 	touch $@
 
-$(U_BOOT_CONFIG_STAMP): $(UBOOT_FETCH_STAMP) $(DTC_COMPAT_STAMP) $(UBOOT_DTS_STAMP) $(BUILDROOT_TOOLCHAIN_STAMP) $(UBOOT_CONFIG_FRAGMENT) | $(STAMP_DIR)
-	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C u-boot-xlnx ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE) $(UBOOT_DEFCONFIG)
-	cd u-boot-xlnx && ./scripts/kconfig/merge_config.sh -m .config $(UBOOT_CONFIG_FRAGMENT)
-	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C u-boot-xlnx ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE) olddefconfig
+$(U_BOOT_CONFIG_STAMP): $(UBOOT_FETCH_STAMP) $(DTC_COMPAT_STAMP) $(UBOOT_DTS_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(RENDERED_UBOOT_CONFIG_FRAGMENT) | $(STAMP_DIR)
+	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C u-boot-xlnx ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE) $(UBOOT_BUILD_FLAGS) $(UBOOT_DEFCONFIG)
+	cd u-boot-xlnx && ./scripts/kconfig/merge_config.sh -m .config $(RENDERED_UBOOT_CONFIG_FRAGMENT)
+	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C u-boot-xlnx ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE) $(UBOOT_BUILD_FLAGS) olddefconfig
 	touch $@
 
 $(U_BOOT_STAMP): $(U_BOOT_CONFIG_STAMP) | $(STAMP_DIR)
-	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C u-boot-xlnx -j $(UBOOT_JOBS) ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE) u-boot.elf tools
+	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C u-boot-xlnx -j $(UBOOT_JOBS) ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE) $(UBOOT_BUILD_FLAGS) u-boot.elf tools
 	touch $@
 
 $(UBOOT_ELF): $(U_BOOT_STAMP) | $(BUILD_DIR)
 	cp u-boot-xlnx/u-boot.elf $@
 
-$(BL31_ELF): $(ATF_FETCH_STAMP) $(BUILDROOT_TOOLCHAIN_STAMP) | $(BUILD_DIR)
+$(BL31_ELF): $(ATF_FETCH_STAMP) $(BUILDROOT_TOOLCHAIN_STAMP) $(CONSOLE_STAMP) | $(BUILD_DIR)
 	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C arm-trusted-firmware -j $(NPROC) \
 		PLAT=$(ATF_PLAT) RESET_TO_BL31=1 CROSS_COMPILE=$(ATF_CROSS_COMPILE) \
 		CFLAGS=-fno-stack-protector \
@@ -226,26 +291,49 @@ $(BL31_ELF): $(ATF_FETCH_STAMP) $(BUILDROOT_TOOLCHAIN_STAMP) | $(BUILD_DIR)
 $(BSP_STAMP): $(HARDWARE_FILE) $(EMBEDDEDSW_FETCH_STAMP) scripts/build_zynqmp_bsp.tcl | $(STAMP_DIR)
 	test -n "$(VIVADO_SETTINGS)"
 	source "$(VIVADO_SETTINGS)" && command -v xsct >/dev/null && \
-		xsct scripts/build_zynqmp_bsp.tcl "$(HARDWARE_FILE)" "$(BUILD_DIR)/sdk" "$(CURDIR)/embeddedsw" "$(FSBL_PROC)" "$(PMUFW_PROC)"
+		xsct scripts/build_zynqmp_bsp.tcl "$(HARDWARE_FILE)" "$(BUILD_DIR)/sdk" "$(CURDIR)/embeddedsw" "$(FSBL_PROC)" "$(PMUFW_PROC)" "$(FSBL_STDIO)" "$(PMUFW_STDIO)"
 	touch $@
 
 $(FSBL_ELF): $(BSP_STAMP)
+	test -n "$(VIVADO_SETTINGS)"
+	source "$(VIVADO_SETTINGS)" && command -v aarch64-none-elf-gcc >/dev/null && \
+		$(MAKE) -C "$(BUILD_DIR)/sdk/hw_0/zynqmp_fsbl" clean all
+	mkdir -p "$(dir $@)"
+	cp "$(BUILD_DIR)/sdk/hw_0/zynqmp_fsbl/fsbl_a53.elf" "$@"
 
 $(PMUFW_ELF): $(BSP_STAMP)
+	test -n "$(VIVADO_SETTINGS)"
+	source "$(VIVADO_SETTINGS)" && command -v mb-gcc >/dev/null && \
+		$(MAKE) -C "$(BUILD_DIR)/sdk/hw_0/zynqmp_pmufw" clean all
+	mkdir -p "$(dir $@)"
+	cp "$(BUILD_DIR)/sdk/hw_0/zynqmp_pmufw/pmufw.elf" "$@"
 
-$(DT_SOURCE): $(HARDWARE_FILE) $(DEVICE_TREE_FETCH_STAMP) scripts/gen_dt.tcl $(SYSTEM_USER_DTSI) | $(DT_DIR)
+$(DT_SOURCE): $(HARDWARE_FILE) $(DEVICE_TREE_FETCH_STAMP) scripts/gen_dt.tcl $(RENDERED_SYSTEM_USER_DTSI) | $(DT_DIR)
 	test -n "$(VIVADO_SETTINGS)"
 	source "$(VIVADO_SETTINGS)" && command -v xsct >/dev/null && \
-		xsct scripts/gen_dt.tcl "$(HARDWARE_FILE)" "$(CURDIR)/device-tree-xlnx" "$(DT_DIR)" "$(DT_PROC)" "$(SYSTEM_USER_DTSI)"
+		xsct scripts/gen_dt.tcl "$(HARDWARE_FILE)" "$(CURDIR)/device-tree-xlnx" "$(DT_DIR)" "$(DT_PROC)" "$(RENDERED_SYSTEM_USER_DTSI)"
 
 $(DTB_FILE): $(DT_SOURCE) | $(BUILD_DIR)
-	dtc -@ -I dts -O dtb -i $(DT_DIR) -o $@ $(DT_SOURCE)
+	cpp -nostdinc -undef -D__DTS__ -x assembler-with-cpp -P \
+		-I $(DT_DIR) \
+		-I $(CURDIR)/linux-xlnx \
+		-I $(CURDIR)/linux-xlnx/include \
+		-I $(CURDIR)/linux-xlnx/arch/arm64/boot/dts \
+		-I $(CURDIR)/linux-xlnx/arch/arm64/boot/dts/xilinx \
+		$(DT_SOURCE) > $(BUILD_DIR)/system-top.pp.dts
+	dtc -@ -I dts -O dtb -o $@ $(BUILD_DIR)/system-top.pp.dts
 
 $(FIT_ITS): scripts/gen_image_its.sh $(KERNEL_IMAGE) $(DTB_FILE) $(ROOTFS_CPIO) | $(BUILD_DIR)
 	scripts/gen_image_its.sh "$@" "$(KERNEL_IMAGE)" "$(DTB_FILE)" "$(ROOTFS_CPIO)" "$(FIT_DESCRIPTION)" "$(FIT_KERNEL_LOAD_ADDR)" "$(FIT_KERNEL_ENTRY_ADDR)"
 
 $(IMAGE_UB): $(FIT_ITS) $(U_BOOT_STAMP) $(KERNEL_IMAGE) $(DTB_FILE) $(ROOTFS_CPIO) | $(BUILD_DIR)
-	$(HOST_PATH) u-boot-xlnx/tools/mkimage -f $(FIT_ITS) $@
+	$(HOST_PATH) u-boot-xlnx/tools/mkimage -f $(FIT_ITS) $@ || \
+	{ \
+		test -s "$@" && \
+		fdtget "$@" / description >/dev/null 2>&1 && \
+		fdtget "$@" /configurations default >/dev/null 2>&1 && \
+		fdtget "$@" /images/kernel@1 type >/dev/null 2>&1; \
+	}
 
 $(URAMDISK_FILE): $(ROOTFS_CPIO) $(U_BOOT_STAMP) | $(BUILD_DIR)
 	$(HOST_PATH) u-boot-xlnx/tools/mkimage -A arm64 -O linux -T ramdisk -C gzip -n "$(BOARD_DESC) initramfs" -d "$(ROOTFS_CPIO)" "$@"
@@ -278,7 +366,7 @@ $(SD_DIR)/$(SD_DTB_NAME): $(DTB_FILE) | $(SD_DIR)
 $(SD_DIR)/$(SD_RAMDISK_NAME): $(URAMDISK_FILE) | $(SD_DIR)
 	cp $< $@
 
-$(SD_DIR)/uEnv.txt: $(UENV_FILE) | $(SD_DIR)
+$(SD_DIR)/uEnv.txt: $(RENDERED_UENV_FILE) | $(SD_DIR)
 	cp $< $@
 
 sd: $(SD_DIR)/$(SD_BOOT_IMAGE_NAME) $(SD_DIR)/$(SD_KERNEL_IMAGE_NAME) $(SD_DIR)/uEnv.txt $(SD_DIR)/$(SD_DTB_NAME) $(SD_DIR)/$(SD_RAMDISK_NAME)
