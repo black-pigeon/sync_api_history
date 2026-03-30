@@ -1,3 +1,4 @@
+
 # Prerequisites
 *.d
 
@@ -70,3 +71,5 @@ device-tree-xlnx/
 embeddedsw/
 linux-xlnx/
 u-boot-xlnx/
+
+!board/*/buildroot
