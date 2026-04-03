@@ -70,31 +70,11 @@ fi
 # - little-endian FPGA register format
 # Persistent overrides are stored on the SD boot partition under /boot/network/*.conf,
 # because the rootfs is an initramfs and runtime edits under /etc do not survive reboot.
-SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-REPO_ROOT="$(CDPATH= cd -- "${SCRIPT_DIR}/../../.." && pwd)"
-BOARD_APPS_DIR="${REPO_ROOT}/board/t510-ai/apps"
 
 mkdir -p "${TARGET_DIR}/etc/network" "${TARGET_DIR}/etc/init.d" "${TARGET_DIR}/usr/local/bin" "${TARGET_DIR}/usr/local/lib" "${TARGET_DIR}/usr/bin"
 
-install_board_app() {
-	local binary_name
-	local source_path
-
-	binary_name="$1"
-	source_path="${BOARD_APPS_DIR}/${binary_name}"
-
-	if [ ! -x "${source_path}" ]; then
-		echo "Warning: missing board app ${source_path}" >&2
-		return 0
-	fi
-
-	install -D -m 0755 "${source_path}" "${TARGET_DIR}/usr/bin/${binary_name}"
-}
-
 # Remove retired helpers so incremental rootfs rebuilds do not keep stale binaries.
 rm -f "${TARGET_DIR}/usr/bin/set_eth_params"
-
-install_board_app set_eth_params_direct
 
 cat > "${TARGET_DIR}/etc/network/interfaces" <<'EOF'
 auto lo

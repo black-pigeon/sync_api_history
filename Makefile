@@ -23,7 +23,8 @@ UBOOT_JOBS ?= 1
 BUILD_ROOT ?= $(CURDIR)/build
 BUILD_DIR ?= $(BUILD_ROOT)/$(BOARD)
 SOURCE_STAMP_DIR ?= $(CURDIR)/.source-stamps
-BUILDROOT_OUTPUT_ROOT ?= $(CURDIR)/buildroot/output
+BUILDROOT_DIR ?= $(CURDIR)/buildroot-xilinx
+BUILDROOT_OUTPUT_ROOT ?= $(BUILDROOT_DIR)/output
 BUILDROOT_O ?= $(BUILDROOT_OUTPUT_ROOT)/$(BOARD)
 BUILDROOT_HOST_DIR := $(BUILDROOT_O)/host
 CROSS_COMPILE ?= $(BUILDROOT_CROSS)
@@ -32,7 +33,6 @@ VIVADO_SETTINGS ?= $(CURDIR)/scripts/xilinx-settings.sh
 BUILDROOT_TOOLCHAIN_GCC := $(BUILDROOT_HOST_DIR)/bin/$(CROSS_COMPILE)gcc
 BUILDROOT_TOOLCHAIN_STAMP := $(BUILDROOT_O)/.toolchain.stamp
 BUILDROOT_TOOLCHAIN_FIX_STAMP := $(BUILDROOT_O)/.toolchain-fix.stamp
-BUILDROOT_DROPBEAR_CRYPT_PATCH_STAMP = $(STAMP_DIR)/buildroot-dropbear-crypt
 BUILDROOT_DROPBEAR_REFRESH_STAMP := $(BUILDROOT_O)/.dropbear-refresh-uart$(CONSOLE_UART).stamp
 TOOLCHAIN_GCC ?= $(BUILDROOT_TOOLCHAIN_GCC)
 HOST_PATH = PATH="$(BUILDROOT_HOST_DIR)/bin:$(PATH)"
@@ -44,7 +44,6 @@ VITIS_AARCH64_LINUX_DIR := $(patsubst %/bin/aarch64-linux-gnu-,%,$(CROSS_COMPILE
 
 FETCH_SCRIPT := $(CURDIR)/scripts/fetch_repo.sh
 DTC_PATCH_SCRIPT := $(CURDIR)/scripts/patch_legacy_dtc.sh
-DROPBEAR_CRYPT_PATCH_SCRIPT := $(CURDIR)/scripts/patch_buildroot_dropbear_crypt.sh
 UBOOT_DTS_SYNC_SCRIPT := $(CURDIR)/scripts/sync_u_boot_dts.sh
 CONSOLE_RENDER_SCRIPT := $(CURDIR)/scripts/render_ps_uart_config.py
 
@@ -83,9 +82,7 @@ RENDERED_BUILDROOT_DEFCONFIG_FILE := $(CONSOLE_DIR)/defconfig
 RENDERED_UBOOT_DTS_SOURCE := $(if $(and $(UBOOT_DTS_NAME),$(UBOOT_DTS_SOURCE)),$(CONSOLE_DIR)/$(UBOOT_DTS_NAME).dts)
 ACTIVE_UBOOT_DTS_SOURCE := $(if $(RENDERED_UBOOT_DTS_SOURCE),$(RENDERED_UBOOT_DTS_SOURCE),$(UBOOT_DTS_SOURCE))
 LINUX_PATCH_FILES := $(sort $(wildcard $(BOARD_DIR)/patches/linux/*.patch))
-BOARD_APPS_DIR := $(BOARD_DIR)/apps
-BOARD_APP_SOURCES := $(sort $(wildcard $(BOARD_APPS_DIR)/*.c) $(wildcard $(BOARD_APPS_DIR)/Makefile))
-BOARD_APPS_STAMP := $(STAMP_DIR)/board-apps
+BUILDROOT_PATCH_FILES := $(sort $(wildcard $(BOARD_DIR)/patches/buildroot/*.patch))
 U_BOOT_STAMP := $(STAMP_DIR)/u-boot-uart$(CONSOLE_UART)
 U_BOOT_CONFIG_STAMP := $(STAMP_DIR)/u-boot-config-uart$(CONSOLE_UART)
 BSP_STAMP := $(STAMP_DIR)/sdk-uart$(CONSOLE_UART)
@@ -154,7 +151,7 @@ scaffold-board:
 	bash "$(CURDIR)/scripts/new_board.sh" "$(NAME)" "$(if $(DESC),$(DESC),$(NAME) firmware builder)"
 
 purge-sources:
-	rm -rf buildroot linux-xlnx u-boot-xlnx arm-trusted-firmware embeddedsw device-tree-xlnx $(SOURCE_STAMP_DIR)
+	rm -rf buildroot-xilinx linux-xlnx u-boot-xlnx arm-trusted-firmware embeddedsw device-tree-xlnx $(SOURCE_STAMP_DIR)
 
 fetch: repos $(DTC_COMPAT_STAMP)
 
@@ -167,7 +164,7 @@ repos: \
 	$(DEVICE_TREE_FETCH_STAMP)
 
 $(BUILDROOT_FETCH_STAMP): | $(SOURCE_STAMP_DIR)
-	$(FETCH_SCRIPT) "$(BUILDROOT_REPO_URL)" "$(BUILDROOT_REPO_REF)" "$(CURDIR)/buildroot"
+	$(FETCH_SCRIPT) "$(BUILDROOT_REPO_URL)" "$(BUILDROOT_REPO_REF)" "$(BUILDROOT_DIR)"
 	touch $@
 
 $(LINUX_FETCH_STAMP): | $(SOURCE_STAMP_DIR)
@@ -244,39 +241,29 @@ $(UBOOT_DTS_STAMP): $(UBOOT_FETCH_STAMP) $(ACTIVE_UBOOT_DTS_SOURCE) $(UBOOT_DTS_
 
 toolchain: $(BUILDROOT_TOOLCHAIN_FIX_STAMP)
 
-$(BUILDROOT_DEFCONFIG_STAMP): $(BUILDROOT_FETCH_STAMP) $(RENDERED_BUILDROOT_DEFCONFIG_FILE)
-	$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C buildroot O=$(BUILDROOT_O) BR2_EXTERNAL=$(CURDIR)/buildroot-external BR2_DEFCONFIG=$(RENDERED_BUILDROOT_DEFCONFIG_FILE) defconfig
+$(BUILDROOT_DEFCONFIG_STAMP): $(BUILDROOT_FETCH_STAMP) $(RENDERED_BUILDROOT_DEFCONFIG_FILE) $(BOARD_DIR)/apply-buildroot-patches.sh $(BUILDROOT_PATCH_FILES)
+	if [ -f "$(BOARD_DIR)/apply-buildroot-patches.sh" ]; then \
+		bash "$(BOARD_DIR)/apply-buildroot-patches.sh" "$(BUILDROOT_DIR)"; \
+	fi
+	$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C $(BUILDROOT_DIR) O=$(BUILDROOT_O) BR2_EXTERNAL=$(CURDIR)/buildroot-external BR2_DEFCONFIG=$(RENDERED_BUILDROOT_DEFCONFIG_FILE) defconfig
 	touch $@
 
 $(BUILDROOT_TOOLCHAIN_STAMP): $(BUILDROOT_DEFCONFIG_STAMP)
-	$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C buildroot O=$(BUILDROOT_O) toolchain
+	$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C $(BUILDROOT_DIR) O=$(BUILDROOT_O) toolchain
 	touch $@
 
 $(BUILDROOT_TOOLCHAIN_FIX_STAMP): $(BUILDROOT_TOOLCHAIN_STAMP) scripts/fix_vitis_toolchain_wrappers.sh
 	bash scripts/fix_vitis_toolchain_wrappers.sh "$(BUILDROOT_HOST_DIR)/bin" "$(VITIS_AARCH64_LINUX_DIR)"
 	touch $@
 
-$(BUILDROOT_DROPBEAR_CRYPT_PATCH_STAMP): $(BUILDROOT_FETCH_STAMP) $(DROPBEAR_CRYPT_PATCH_SCRIPT) | $(STAMP_DIR)
-	bash "$(DROPBEAR_CRYPT_PATCH_SCRIPT)" "$(CURDIR)/buildroot/package/dropbear/dropbear.mk"
-	touch $@
-
-$(BUILDROOT_DROPBEAR_REFRESH_STAMP): $(BUILDROOT_DEFCONFIG_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(BUILDROOT_DROPBEAR_CRYPT_PATCH_STAMP)
+$(BUILDROOT_DROPBEAR_REFRESH_STAMP): $(BUILDROOT_DEFCONFIG_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP)
 	@if grep -q '^BR2_PACKAGE_DROPBEAR=y' "$(BUILDROOT_O)/.config"; then \
-		$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C buildroot O=$(BUILDROOT_O) dropbear-dirclean; \
+		$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C $(BUILDROOT_DIR) O=$(BUILDROOT_O) dropbear-dirclean; \
 	fi
 	touch $@
 
-ifneq ($(strip $(BOARD_APP_SOURCES)),)
-$(BOARD_APPS_STAMP): $(BOARD_APP_SOURCES) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) | $(STAMP_DIR)
-	$(MAKE) -C "$(BOARD_APPS_DIR)"
-	touch $@
-else
-$(BOARD_APPS_STAMP): | $(STAMP_DIR)
-	touch $@
-endif
-
-$(ROOTFS_CPIO): $(BUILDROOT_DEFCONFIG_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(BUILDROOT_DROPBEAR_REFRESH_STAMP) $(EMBEDDEDSW_FETCH_STAMP) $(RENDERED_BUILDROOT_POST_BUILD_SCRIPT) $(BOARD_APPS_STAMP)
-	$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C buildroot O=$(BUILDROOT_O)
+$(ROOTFS_CPIO): $(BUILDROOT_DEFCONFIG_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(BUILDROOT_DROPBEAR_REFRESH_STAMP) $(EMBEDDEDSW_FETCH_STAMP) $(RENDERED_BUILDROOT_POST_BUILD_SCRIPT)
+	$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C $(BUILDROOT_DIR) O=$(BUILDROOT_O)
 
 $(HARDWARE_FILE): $(HW_FILE) | $(BUILD_DIR)
 	cp $< $@
@@ -450,4 +437,4 @@ clean:
 	if [ -d arm-trusted-firmware ]; then $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C arm-trusted-firmware clean || true; fi
 
 distclean: clean
-	rm -rf buildroot linux-xlnx u-boot-xlnx arm-trusted-firmware embeddedsw device-tree-xlnx $(SOURCE_STAMP_DIR)
+	rm -rf buildroot-xilinx linux-xlnx u-boot-xlnx arm-trusted-firmware embeddedsw device-tree-xlnx $(SOURCE_STAMP_DIR)

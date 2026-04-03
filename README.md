@@ -5,7 +5,7 @@
 - `hdl/` 负责 FPGA 硬件工程
 - `u-boot-xlnx/` 负责二阶段引导
 - `linux-xlnx/` 负责内核
-- `buildroot/` 负责 rootfs 和交叉工具链
+- `buildroot-xilinx/` 负责 rootfs 和交叉工具链
 - `arm-trusted-firmware/` 负责 `bl31.elf`
 - `embeddedsw/` 负责 `FSBL` 和 `PMUFW`
 - `device-tree-xlnx/` 负责从 HDF/XSA 生成基础设备树
@@ -215,6 +215,29 @@ build/<board>/console-uart1/
 - `hdl/spi_t355/spi_t350.runs/impl_2/system_adrv9009.bit`
 
 如果后面你把 HDL 导出路径改成 `XSA` 或其他目录，只需要改 `board/antsdr_t355/board.mk`。
+
+## T510-AI 交付约定
+
+`t510-ai` 目前按下面方式组织给客户:
+
+- U-Boot 定制使用板级文件 `board/t510-ai/u-boot/zynqmp-t510-ai.dts` 和同步脚本写入上游树，不额外维护 U-Boot patch
+- `set_eth_params_direct` 作为预编译二进制放在 `board/t510-ai/buildroot/rootfs-overlay/usr/bin/set_eth_params_direct`
+- Linux 和 Buildroot 的定制继续通过 `board/t510-ai/patches/` 下的 patch 应用
+
+`t510-ai` 默认假设 Xilinx 2022.2 交叉工具链安装在:
+
+```bash
+/opt/Xilinx/Vitis/2022.2/gnu/aarch64/lin/aarch64-linux/bin/
+/opt/Xilinx/Vitis/2022.2/gnu/aarch64/lin/aarch64-none/bin/
+```
+
+如果客户机器上的安装路径不同，可以在构建时显式覆盖:
+
+```bash
+make BOARD=t510-ai \
+  CROSS_COMPILE=/path/to/aarch64-linux-gnu- \
+  ATF_CROSS_COMPILE=/path/to/aarch64-none-elf-
+```
 
 ## 新增板子
 

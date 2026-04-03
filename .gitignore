@@ -66,11 +66,10 @@ build/
 
 # Upstream trees fetched by `make fetch`
 arm-trusted-firmware/
-buildroot/
+buildroot-xilinx/
 device-tree-xlnx/
 embeddedsw/
 linux-xlnx/
 u-boot-xlnx/
 t510_ai
 apps
-!board/*/buildroot
