@@ -40,6 +40,18 @@
 	status = "okay";
 };
 
+&spi1 {
+	status = "okay";
+	num-cs = <1>;
+
+	lmk04828@0 {
+		compatible = "rohm,dh2228fv";
+		status = "okay";
+		reg = <0>;
+		spi-max-frequency = <200000>;
+	};
+};
+
 &qspi {
 	status = "okay";
 	is-dual = <1>;
