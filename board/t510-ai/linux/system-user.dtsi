@@ -39,3 +39,59 @@
 &uart1 {
 	status = "okay";
 };
+
+&qspi {
+	status = "okay";
+	is-dual = <1>;
+	num-cs = <1>;
+	spi-rx-bus-width = <4>;
+	spi-tx-bus-width = <4>;
+
+	flash@0 {
+		compatible = "jedec,spi-nor";
+		reg = <0>;
+		spi-max-frequency = <50000000>;
+		spi-rx-bus-width = <4>;
+		spi-tx-bus-width = <1>;
+		m25p,fast-read;
+	};
+};
+
+
+/delete-node/ &axi_dma_0;
+
+&amba_pl {
+    #address-cells = <2>;
+	#size-cells = <2>;
+
+	nixge0: ethernet@a0000000{
+		compatible = "ni,xge-enet-3.00";
+		reg = <0x00 0xA0000000 0x0 0x4000
+			   0x00 0xA0008000 0x0 0x2000>;
+		reg-names = "dma", "ctrl";
+
+		interrupts = <0 91 4 0 92 4>;
+		interrupt-names = "rx", "tx";
+		interrupt-parent = <&gic>;
+
+		// nvmem-cells = <&eth1_addr>;
+		// nvmem-cell-names = "address";
+
+		status = "okay";
+
+		phy-mode = "internal";
+
+		fixed-link {
+			speed = <100000>;
+			full-duplex;
+			link-gpios = <&gpio 94 0>;
+		};
+	};
+
+	misc_enet_regs_0: uio@a000A000 {
+		status = "okay";
+		compatible = "generic-uio";
+		reg = <0x00 0xA000A000 0x0 0x2000>;
+		reg-names = "misc-enet-regs0";
+	};
+};
