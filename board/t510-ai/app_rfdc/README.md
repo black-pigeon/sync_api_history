@@ -1,106 +1,232 @@
 # app_rfdc
 
-这是 `T510-AI` 的 Linux 用户态 RFDC 示例程序。
+这是当前 `T510-AI IQ 采集系统` 的下位机控制程序。
 
-如果你还没了解这块板子的整体构建方式，先看：
-[board/t510-ai/README.md](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/README.md)
+## 作用
 
-## 这个示例做什么
+`app_rfdc` 只负责控制面，不负责 IQ 数据转发。
 
-程序默认按下面顺序运行：
+它做两件事：
 
-1. 通过 `/dev/spidev1.0` 初始化 `LMK04828`
-2. 等待 `LMK` 锁定
-3. 从设备树 `param-list` 读取 `XRFdc_Config`
-4. 通过 `/dev/mem` 映射 RFDC 寄存器
-5. 调用标准 `XRFdc_*` API 读取状态或修改 mixer NCO
+- RFDC 控制
+  - 频点
+  - 采样率
+  - 增益
+- FPGA 控制
+  - 时间戳
+  - RX 模式
+  - 单次采集触发
+  - 连续采集开始/停止
+  - 采集总字节数
+  - 每包最大字节数
 
-这版程序的目标不是复刻完整业务链路，而是提供一个最小、可继续扩展的 Linux 用户态 RFDC 控制入口。
+IQ 数据本身由 FPGA 直接通过 100G 发到上位机。
 
-## 目录结构
+当前 FPGA 数据主路径是：
 
-- `main.c`: 示例入口
-- `rfdc_platform.c/.h`: Linux 侧薄平台层
-- `xrfdc/`: 本地随附的 RFDC 驱动源码
-- `lmk04828/`: 本地随附的 LMK04828 SPI 初始化代码
+```text
+ADC -> t510_ai_iq_capture -> iq_framework_wrapper.user_bus_rx_* -> 100G
+```
+
+当前启动时会先做一轮默认 RFDC bring-up，配置思路参考裸机工程
+[antsdr_t510_rf_loop_app](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/vitis/antsdr_t510_rf_loop_app/src/main.c)：
+
+- reset 已使能的 ADC/DAC tile
+- DAC `VOP=40500uA`
+- ADC `DSA=0dB` 并打开 dither
+- 默认 ADC/DAC NCO `1500 MHz`
+- 按 `245.76 MHz` 基带速率设置抽取/插值
+- ADC QMC 默认使能增益校正
+
+这版 Linux 用户层没有做裸机程序里的多 tile `MTS sync`，因为当前 FPGA 默认只使能了两个通道，也不要求多通道同步。
+
+当前动态改频路径已经按 `PG269 RF Data Converter Product Guide` 的 `NCO Frequency Conversion`
+规则实现：
+
+- 会先根据当前 block 采样率判断目标频率落在奇数还是偶数奈奎斯特区
+- 会同时更新 `NyquistZone`、`MixerMode`、`MixerSettings.Freq`
+- 对 `ADC` 下变频：
+  - 偶数区使用正 NCO
+  - 奇数区使用负 NCO
+- 对 `DAC` 上变频则相反
+
+所以用户层和上位机传入的频率都保持为“正常正频率语义”，不需要手工根据奈奎斯特区给
+`--freq` 传正负号。实际写入 RFDC 的有效 signed NCO 由
+[app_rfdc_set_if_frequency()](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/rfdc_platform.c#L147)
+自动决定。
+
+LMK 部分现在也接进了应用层 GPIO 控制：
+
+- `LMK_RESET` 默认 GPIO `29`
+- `LMK_SYNC` 默认 GPIO `78`
+
+这两个默认值直接沿用裸机工程里的定义。
+
+## 当前结构
+
+- [main.c](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/main.c)
+  - 程序入口和控制协议分发
+- [rfdc_platform.c](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/rfdc_platform.c)
+  - RFDC 初始化和寄存器访问
+- [sdr_ctrl.c](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/sdr_ctrl.c)
+  - `axi_center_control` 的 `/dev/mem` 映射和控制
+- [remote_ctrl.c](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/remote_ctrl.c)
+  - control port 的 24 字节 UDP 协议
+- [remote_regs.h](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/remote_regs.h)
+  - 上下位机共用的控制地址定义
+- [app_gpio.c](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/app_gpio.c)
+  - Linux 用户层 GPIO 抽象，方便控制 MIO/EMIO
 
 ## 构建
 
-直接构建：
-
 ```bash
-make -C board/t510-ai/app_rfdc
+make -C /home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc
 ```
 
-显式使用 CMake：
+产物：
 
-```bash
-cmake -S board/t510-ai/app_rfdc \
-  -B board/t510-ai/app_rfdc/build \
-  -DCMAKE_TOOLCHAIN_FILE=$PWD/buildroot-xilinx/output/t510-ai/host/share/buildroot/toolchainfile.cmake
-
-cmake --build board/t510-ai/app_rfdc/build
-```
-
-产物路径：
-
-```bash
-board/t510-ai/app_rfdc/build/app_rfdc
-```
+[app_rfdc](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/build/app_rfdc)
 
 ## 运行前提
 
-板上建议以 `root` 运行，因为程序会访问：
+板上建议用 `root` 运行，因为程序会访问：
 
 - `/dev/spidev1.0`
 - `/dev/mem`
+- `/dev/gpiochip*`
 
-另外镜像必须已经包含这些前提：
+## 常用命令
 
-- `CONFIG_SPI_SPIDEV=y`
-- `&spi1` 已启用
-- RFDC 节点的 `param-list` 正常存在
-
-这些板级前提已经接在当前工程里，对应文件是：
-
-- [xilinx_zynqmp_defconfig](/home/wcc/vm_box/xilinx_image_builder/linux-xlnx/arch/arm64/configs/xilinx_zynqmp_defconfig)
-- [system-user.dtsi](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/linux/system-user.dtsi)
-
-## 常用用法
-
-只读打印当前 RFDC 状态：
+查看当前 RFDC 状态：
 
 ```bash
 ./app_rfdc
 ```
 
-修改 DAC NCO：
+修改 ADC/DAC NCO：
 
 ```bash
+./app_rfdc --type adc --tile 0 --block 0 --freq 122.88
 ./app_rfdc --type dac --tile 0 --block 0 --freq 122.88
 ```
 
-修改 ADC NCO：
-
-```bash
-./app_rfdc --type adc --tile 0 --block 0 --freq -122.88
-```
-
-调试 RFDC，本次先跳过 LMK 初始化：
+跳过 LMK 初始化：
 
 ```bash
 ./app_rfdc --skip-lmk-init
 ```
 
-手动指定 LMK 的 SPI 设备节点：
+显式指定 LMK GPIO：
 
 ```bash
-./app_rfdc --lmk-spi /dev/spidev1.0 --lmk-chip-id 6
+./app_rfdc --lmk-reset-gpio 29 --lmk-sync-gpio 78
 ```
 
-## 说明
+如果要显式指定 GPIO 控制器：
 
-- 这版程序默认使用你旧工程里的 `10 MHz 外部参考输入 -> 254.76 MHz 输出` 的 LMK 初始化表
-- RFDC 初始化不走 `vfio-platform`，而是当前板子更稳定的 `/dev/mem + param-list` 路径
-- 程序默认只示范状态读取和 mixer NCO 修改
-- 真正做业务程序时，通常还要继续补 DMA、采样率校验、Nyquist zone、插值/抽取和链路控制
+```bash
+export APP_RFDC_GPIOCHIP=/dev/gpiochip1
+./app_rfdc --server
+```
+
+启动控制服务：
+
+```bash
+./app_rfdc --server --no-dump
+```
+
+显式指定控制端口：
+
+```bash
+./app_rfdc --server --ctrl-port 49208 --no-dump
+```
+
+## 控制协议
+
+当前只使用一个 control port：
+
+```text
+49208
+```
+
+协议格式和上位机 `local_ctrl` 对齐：
+
+- `PACKET_TYPE_CTRL = 0x5501`
+- `PACKET_TYPE_RESP = 0x5502`
+- 包长固定 `24` 字节
+
+## 当前已经接通的控制项
+
+RFDC 相关：
+
+- RX/TX 频点
+- 采样率
+- 增益
+
+频率语义说明：
+
+- `app_rfdc` 对外使用的是正常的 `IF/NCO frequency` 语义
+- 当前直采链路里，上位机的 `center_freq` 最终会直接映射到这里
+- 但板端不会把这个值原样塞给 `MixerSettings.Freq`
+- 板端会根据 `PG269` 和奈奎斯特区自动换算 signed NCO，避免频谱方向错误
+
+FPGA 相关：
+
+- 时间戳
+- channel enable
+- `rx_mode`
+- 单次采集
+- 连续采集开始/停止
+- `rx_sample_bytes`
+- `max_sample_bytes_per_packet`
+- `start-rx` / `stop-rx`
+
+当前已经删除的内容：
+
+- 原始 RFDC 寄存器窗口转发
+- 原始 CTRL 寄存器窗口转发
+- TX noise / DDS / XFFT 这类当前采集闭环没用到的高级语义
+
+## 包长度约束
+
+`max_sample_bytes_per_packet` 现在由上下位机统一处理：
+
+- 最小 `8`
+- 最大 `8192`
+- 默认 `8192`
+- 自动按 `8` 字节对齐
+
+这样可以保证当前 `9000` MTU 下，经过 `CHDR + IQ 内部头` 封装后仍然落在安全范围内。
+
+## 相关板级地址
+
+`axi_center_control` 默认基地址：
+
+```text
+0xA00C0000
+```
+
+也可以通过环境变量覆盖：
+
+```bash
+export APP_RFDC_CTRL_BASE_ADDR=0xA00C0000
+```
+
+## 当前边界
+
+- `app_rfdc` 只做控制面
+- IQ 数据面完全交给 FPGA + 100G + 主机 DPDK
+- 当前优先支持 RX 采集闭环
+
+## 当前状态
+
+截至当前版本，频率链已经按 `PG269` 对齐并做过实测：
+
+- `1850 MHz` 中心频率工作正常
+- `2600 MHz` 中心频率工作正常
+
+当前已经确认：
+
+- 之前出现的频谱镜像问题，根因在 RFDC 频率设置没有按 `Nyquist + signed NCO` 规则处理
+- 根因不在主机 `.cs16` 落盘
+- 根因不在 FPGA 的 CHDR 或 IQ 组包

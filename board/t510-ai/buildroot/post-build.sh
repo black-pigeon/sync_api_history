@@ -249,6 +249,7 @@ load_network_config_for_iface() {
 	ADDRESS=""
 	NETMASK="255.255.255.0"
 	GATEWAY=""
+	MTU=""
 	MACADDR=""
 	UOE_PORT=""
 	UOE_ENDIAN="big"
@@ -261,6 +262,7 @@ load_network_config_for_iface() {
 			;;
 		eth1)
 			ADDRESS="192.168.10.3"
+			MTU="9000"
 			UOE_PORT="49200"
 			UOE_ENDIAN="little"
 			UOE_ADDR="0xA000A000"
@@ -374,6 +376,19 @@ set_interface_mac() {
 	ip link set dev "${iface}" address "${desired}"
 }
 
+set_interface_mtu() {
+	local iface desired current
+
+	iface="$1"
+	desired="$2"
+
+	[ -n "${desired}" ] || return 0
+	current="$(cat "/sys/class/net/${iface}/mtu" 2>/dev/null || true)"
+	[ -n "${current}" ] && [ "${current}" = "${desired}" ] && return 0
+
+	ip link set dev "${iface}" mtu "${desired}"
+}
+
 apply_static_ipv4() {
 	local iface address netmask gateway prefix
 
@@ -419,8 +434,15 @@ current_ipv4_gateway() {
 	ip route show default dev "${iface}" 2>/dev/null | awk '/^default / { for (i = 1; i <= NF; i++) if ($i == "via") { print $(i + 1); exit } }'
 }
 
+current_interface_mtu() {
+	local iface
+
+	iface="$1"
+	cat "/sys/class/net/${iface}/mtu" 2>/dev/null || true
+}
+
 save_current_network_config() {
-	local iface cidr address prefix netmask gateway content
+	local iface cidr address prefix netmask gateway mtu content
 
 	iface="$1"
 
@@ -435,11 +457,13 @@ save_current_network_config() {
 	prefix="${cidr#*/}"
 	netmask="$(prefix_to_netmask "${prefix}")"
 	gateway="$(current_ipv4_gateway "${iface}")"
+	mtu="$(current_interface_mtu "${iface}")"
 
 	if [ "${MODE:-static}" = "static" ] &&
 	   [ "${ADDRESS:-}" = "${address}" ] &&
 	   [ "${NETMASK:-255.255.255.0}" = "${netmask}" ] &&
-	   [ "${GATEWAY:-}" = "${gateway}" ]; then
+	   [ "${GATEWAY:-}" = "${gateway}" ] &&
+	   [ "${MTU:-}" = "${mtu}" ]; then
 		return 0
 	fi
 
@@ -450,6 +474,11 @@ save_current_network_config() {
 ADDRESS=${address}
 NETMASK=${netmask}
 GATEWAY=${gateway}"
+
+	if [ -n "${mtu}" ]; then
+		content="${content}
+MTU=${mtu}"
+	fi
 
 	if [ -n "${MACADDR:-}" ]; then
 		content="${content}
@@ -490,12 +519,14 @@ create_example_config() {
 #   MODE=static
 #   ADDRESS=192.168.1.10
 #   NETMASK=255.255.255.0
+#   MTU=1500
 #   MAC derived from QSPI flash unique ID, falling back to JEDEC ID
 #
 # MODE=static
 # ADDRESS=192.168.2.10
 # NETMASK=255.255.255.0
 # GATEWAY=192.168.2.1
+# MTU=1500
 # MACADDR=02:12:34:56:78:9a
 CONFIGEOF
 	fi
@@ -507,6 +538,7 @@ CONFIGEOF
 #   MODE=static
 #   ADDRESS=192.168.10.3
 #   NETMASK=255.255.255.0
+#   MTU=9000
 #   UOE_PORT=49200
 #   UOE_ENDIAN=little
 #   UOE_ADDR=0xA000A000
@@ -515,6 +547,7 @@ CONFIGEOF
 # ADDRESS=192.168.10.3
 # NETMASK=255.255.255.0
 # GATEWAY=
+# MTU=9000
 # UOE_PORT=49200
 # UOE_ENDIAN=little
 # UOE_ADDR=0xA000A000
@@ -653,6 +686,7 @@ load_network_config_for_iface "${IFACE}"
 
 case "${PHASE}" in
 	pre-up)
+		set_interface_mtu "${IFACE}" "${MTU:-}"
 		if [ -n "${MACADDR:-}" ]; then
 			set_interface_mac "${IFACE}" "${MACADDR}"
 		else
@@ -695,7 +729,7 @@ load_network_config_for_iface "${IFACE}"
 
 case "${PHASE}" in
 	pre-up)
-		:
+		set_interface_mtu "${IFACE}" "${MTU:-}"
 		;;
 	up)
 		if [ "${MODE:-dhcp}" = "static" ] && [ -n "${ADDRESS:-}" ]; then
@@ -766,7 +800,7 @@ load_network_config_for_iface "${IFACE}"
 case "$1" in
 	dhcp)
 		CONTENT="MODE=dhcp"
-		if [ $# -ge 2 ] && [ -n "$2" ]; then
+	if [ $# -ge 2 ] && [ -n "$2" ]; then
 			CONTENT="${CONTENT}
 MACADDR=$2"
 		fi
@@ -786,6 +820,11 @@ MACADDR=$5"
 		usage
 		;;
 esac
+
+	if [ -n "${MTU:-}" ]; then
+		CONTENT="${CONTENT}
+MTU=${MTU}"
+	fi
 
 	if [ "${IFACE}" = "eth1" ]; then
 		CONTENT="${CONTENT}
@@ -841,7 +880,7 @@ rm -f "$(network_config_file "${IFACE}")"
 
 echo "Removed $(network_config_file "${IFACE}")"
 if [ "${IFACE}" = "eth1" ]; then
-	echo "eth1 will use static 192.168.10.3/24 and UOE port 49200 after reboot."
+	echo "eth1 will use static 192.168.10.3/24, MTU 9000 and UOE port 49200 after reboot."
 else
 	echo "eth0 will use static 192.168.1.10/24 and a MAC derived from the QSPI flash unique ID after reboot."
 fi
@@ -880,7 +919,7 @@ if [ -f "${NETWORK_CONFIG_FILE}" ]; then
 else
 	echo "Persistent config: not set"
 	if [ "${IFACE}" = "eth1" ]; then
-		echo "Default mode: static 192.168.10.3/24 + UOE port 49200 (little-endian)"
+		echo "Default mode: static 192.168.10.3/24 + MTU 9000 + UOE port 49200 (little-endian)"
 	else
 		echo "Default mode: static 192.168.1.10/24 + MAC derived from QSPI flash unique ID"
 	fi
@@ -931,6 +970,7 @@ Default behaviour:
     - MAC address derived from QSPI flash unique ID, falling back to JEDEC ID
   eth1:
     - IPv4 192.168.10.3/24
+    - MTU 9000
     - UOE UDP port 49200
     - little-endian UOE register format
 

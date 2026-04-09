@@ -2,8 +2,10 @@ BOARD_NAME := t510-ai
 BOARD_DESC := T510 AI Zynq UltraScale+ RFSoC firmware builder
 
 HW_PROJECT_DIR := $(CURDIR)/hdl/t510-ai
-HW_FILE := $(HW_PROJECT_DIR)/x440_100g_full_system_top.xsa
-HW_BIT := $(HW_PROJECT_DIR)/x440_100g_full_system_top.bit
+HW_FILE := $(HW_PROJECT_DIR)/t510_ai_100g_full_system_top.xsa
+HW_BIT := $(HW_PROJECT_DIR)/t510_ai_100g_full_system_top.bit
+BOOT_BIN_INCLUDE_BITSTREAM := n
+SD_BITSTREAM_NAME := t510_ai_100g_full_system_top.bit
 
 LINUX_DEFCONFIG := xilinx_zynqmp_defconfig
 UBOOT_DEFCONFIG := xilinx_zynqmp_virt_defconfig

@@ -264,6 +264,7 @@ int32_t lmk04828_check_pll_lock(struct lmk04828_dev *dev)
 
 int32_t lmk04828_setup(struct lmk04828_dev *device, const char * file_path, uint8_t chip_id)
 {
+	int ret;
 	int fd_spi = _lmk04828_spi_init(file_path);
 	if(fd_spi < 0)
 	{
@@ -274,9 +275,13 @@ int32_t lmk04828_setup(struct lmk04828_dev *device, const char * file_path, uint
 	device->fd_spi = fd_spi;
 	device->lmk_chip_id = chip_id;
 
-	// lmk04828_initialize(device);
-	lmk04828_initialize_clk_in0_10m_outclk_254p76(device);
-	// lmk04828_initialize_122p88(device);
+	ret = lmk04828_initialize_clk_in0_10m_outclk_254p76(device);
+	if (ret != 0)
+		return ret;
+
+	ret = lmk04828_set_sysref_req_mode(device);
+	if (ret != 0)
+		return ret;
 
 	return 0;
 }
@@ -792,8 +797,8 @@ int32_t lmk04828_initialize_clk_in0_10m_outclk_254p76(struct lmk04828_dev *devic
 	lmk04828_spi_write(device, 0x0113, 0x00);
 	lmk04828_spi_write(device, 0x0114, 0x02);
 	lmk04828_spi_write(device, 0x0115, 0x00);
-	lmk04828_spi_write(device, 0x0116, 0xF1);
-	lmk04828_spi_write(device, 0x0117, 0x05);
+	lmk04828_spi_write(device, 0x0116, 0xF0);
+	lmk04828_spi_write(device, 0x0117, 0x55);
 	lmk04828_spi_write(device, 0x0118, 0x0C);
 	lmk04828_spi_write(device, 0x0119, 0x55);
 	lmk04828_spi_write(device, 0x011A, 0x55);
@@ -808,7 +813,7 @@ int32_t lmk04828_initialize_clk_in0_10m_outclk_254p76(struct lmk04828_dev *devic
 	lmk04828_spi_write(device, 0x0123, 0x00);
 	lmk04828_spi_write(device, 0x0124, 0x22);
 	lmk04828_spi_write(device, 0x0125, 0x00);
-	lmk04828_spi_write(device, 0x0126, 0xF1);
+	lmk04828_spi_write(device, 0x0126, 0xF0);
 	lmk04828_spi_write(device, 0x0127, 0x05);
 	lmk04828_spi_write(device, 0x0128, 0x0C);
 	lmk04828_spi_write(device, 0x0129, 0x55);
@@ -816,35 +821,35 @@ int32_t lmk04828_initialize_clk_in0_10m_outclk_254p76(struct lmk04828_dev *devic
 	lmk04828_spi_write(device, 0x012B, 0x00);
 	lmk04828_spi_write(device, 0x012C, 0x02);
 	lmk04828_spi_write(device, 0x012D, 0x00);
-	lmk04828_spi_write(device, 0x012E, 0xF1);
-	lmk04828_spi_write(device, 0x012F, 0x05);
+	lmk04828_spi_write(device, 0x012E, 0xF0);
+	lmk04828_spi_write(device, 0x012F, 0x55);
 	lmk04828_spi_write(device, 0x0130, 0x0C);
 	lmk04828_spi_write(device, 0x0131, 0x55);
 	lmk04828_spi_write(device, 0x0132, 0x55);
 	lmk04828_spi_write(device, 0x0133, 0x00);
 	lmk04828_spi_write(device, 0x0134, 0x02);
 	lmk04828_spi_write(device, 0x0135, 0x00);
-	lmk04828_spi_write(device, 0x0136, 0xF1);
-	lmk04828_spi_write(device, 0x0137, 0x07);
+	lmk04828_spi_write(device, 0x0136, 0xF0);
+	lmk04828_spi_write(device, 0x0137, 0x55);
 	lmk04828_spi_write(device, 0x0138, 0x25);
-	lmk04828_spi_write(device, 0x0139, 0x03);
-	lmk04828_spi_write(device, 0x013A, 0x0F);
+	lmk04828_spi_write(device, 0x0139, 0x02);
+	lmk04828_spi_write(device, 0x013A, 0x0C);
 	lmk04828_spi_write(device, 0x013B, 0x00);
 	lmk04828_spi_write(device, 0x013C, 0x00);
 	lmk04828_spi_write(device, 0x013D, 0x08);
-	lmk04828_spi_write(device, 0x013E, 0x00);
+	lmk04828_spi_write(device, 0x013E, 0x03);
 	lmk04828_spi_write(device, 0x013F, 0x00);
-	lmk04828_spi_write(device, 0x0140, 0x01);
+	lmk04828_spi_write(device, 0x0140, 0x00);
 	lmk04828_spi_write(device, 0x0141, 0x00);
 	lmk04828_spi_write(device, 0x0142, 0x00);
 	lmk04828_spi_write(device, 0x0143, 0x51);
 	lmk04828_spi_write(device, 0x0144, 0xFF);
 	lmk04828_spi_write(device, 0x0145, 0x7F);
-	lmk04828_spi_write(device, 0x0146, 0x3B);
+	lmk04828_spi_write(device, 0x0146, 0x38);
 	lmk04828_spi_write(device, 0x0147, 0x0A);
-	lmk04828_spi_write(device, 0x0148, 0x00);
-	lmk04828_spi_write(device, 0x0149, 0x00);
-	lmk04828_spi_write(device, 0x014A, 0x0A);
+	lmk04828_spi_write(device, 0x0148, 0x33);
+	lmk04828_spi_write(device, 0x0149, 0x40);
+	lmk04828_spi_write(device, 0x014A, 0x0B);
 	lmk04828_spi_write(device, 0x014B, 0x16);
 	lmk04828_spi_write(device, 0x014C, 0x00);
 	lmk04828_spi_write(device, 0x014D, 0x00);
@@ -855,8 +860,8 @@ int32_t lmk04828_initialize_clk_in0_10m_outclk_254p76(struct lmk04828_dev *devic
 	lmk04828_spi_write(device, 0x0152, 0x00);
 	lmk04828_spi_write(device, 0x0153, 0x00);
 	lmk04828_spi_write(device, 0x0154, 0x7D);
-	lmk04828_spi_write(device, 0x0155, 0x00);
-	lmk04828_spi_write(device, 0x0156, 0x7D);
+	lmk04828_spi_write(device, 0x0155, 0x03);
+	lmk04828_spi_write(device, 0x0156, 0x00);
 	lmk04828_spi_write(device, 0x0157, 0x00);
 	lmk04828_spi_write(device, 0x0158, 0x7D);
 	lmk04828_spi_write(device, 0x0159, 0x06);
@@ -865,7 +870,7 @@ int32_t lmk04828_initialize_clk_in0_10m_outclk_254p76(struct lmk04828_dev *devic
 	lmk04828_spi_write(device, 0x015C, 0x20);
 	lmk04828_spi_write(device, 0x015D, 0x00);
 	lmk04828_spi_write(device, 0x015E, 0x00);
-	lmk04828_spi_write(device, 0x015F, 0x0B);
+	lmk04828_spi_write(device, 0x015F, 0x13);
 	lmk04828_spi_write(device, 0x0160, 0x00);
 	lmk04828_spi_write(device, 0x0161, 0x01);
 	lmk04828_spi_write(device, 0x0162, 0x44);
@@ -1065,4 +1070,29 @@ int32_t lmk04828_initialize_122p88(struct lmk04828_dev *device) {
 }
 
 
+int32_t lmk04828_set_sysref_req_mode(struct lmk04828_dev *device)
+{
+	int32_t ret = 0;
+
+	usleep(10000);
+	ret = lmk04828_spi_write(device, 0x0143, 0xD1);
+	usleep(10000);
+	ret |= lmk04828_spi_write(device, 0x0144, 0x00);
+	usleep(10000);
+	ret |= lmk04828_spi_write(device, 0x0143, 0xF1);
+	usleep(10000);
+	ret |= lmk04828_spi_write(device, 0x0143, 0xD1);
+	usleep(10000);
+	ret |= lmk04828_spi_write(device, 0x0144, 0xFF);
+	usleep(10000);
+	ret |= lmk04828_spi_write(device, 0x0143, 0x51);
+	usleep(10000);
+	ret |= lmk04828_spi_write(device, 0x0143, 0x50);
+	usleep(10000);
+	ret |= lmk04828_spi_write(device, 0x0139, 0x02);
+	usleep(10000);
+	ret |= lmk04828_spi_write(device, 0x016A, 0x60);
+
+	return ret;
+}
 

@@ -75,12 +75,15 @@ make BOARD=t510-ai
 最常用的是 `build/t510-ai/sd/` 目录，里面通常包括：
 
 - `BOOT.bin`
+- `t510_ai_100g_full_system_top.bit`
 - `Image`
 - `devicetree.dtb`
 - `uramdisk.image.gz`
 - `uEnv.txt`
 
-如果你只是更新 Linux 或 rootfs，通常替换这几个文件即可。
+当前这块板子的 `BOOT.bin` 不再内嵌 PL bitstream，U-Boot 会在 SD 启动阶段单独加载 `t510_ai_100g_full_system_top.bit`。
+
+如果你只是更新 Linux 或 rootfs，通常替换这几个文件即可；如果你更新了 FPGA，也要同步替换这份 `.bit`。
 
 ## 板上默认行为
 
@@ -103,6 +106,13 @@ make BOARD=t510-ai
 - UOE 默认 UDP 端口 `49200`
 - 配置文件保存在 `/boot/network/eth1.conf`
 - 接口 IP 变化时会自动同步 FPGA 侧 UOE 寄存器
+
+PL 控制地址：
+
+- 100G 以太网控制 AXI-Lite 基地址：`0xA0000000`
+- RFDC 寄存器 AXI-Lite 基地址：`0xA0040000`
+- DMA Lite 基地址：`0xA0080000`
+- `axi_center_control` 基地址：`0xA00C0000`
 
 板上常用命令：
 

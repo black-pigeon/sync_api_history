@@ -74,6 +74,7 @@ SD_DIR := $(BUILD_DIR)/sd
 QSPI_DIR := $(BUILD_DIR)/qspi
 QSPI_IMAGE := $(QSPI_DIR)/flash_$(BOARD).bin
 QSPI_LAYOUT := $(QSPI_DIR)/layout.txt
+SD_BITSTREAM_FILE = $(if $(strip $(SD_BITSTREAM_NAME)),$(SD_DIR)/$(SD_BITSTREAM_NAME))
 CONSOLE_DIR := $(BUILD_DIR)/console-uart$(CONSOLE_UART)
 CONSOLE_STAMP := $(STAMP_DIR)/console-uart$(CONSOLE_UART)
 RENDERED_SYSTEM_USER_DTSI := $(CONSOLE_DIR)/system-user.dtsi
@@ -123,6 +124,8 @@ help:
 	@echo "  BUILD_DIR=$(BUILD_DIR)"
 	@echo "  BUILDROOT_O=$(BUILDROOT_O)"
 	@echo "  VIVADO_SETTINGS=$(VIVADO_SETTINGS)"
+	@echo "  BOOT_BIN_INCLUDE_BITSTREAM=$(BOOT_BIN_INCLUDE_BITSTREAM)"
+	@echo "  SD_BITSTREAM_NAME=$(SD_BITSTREAM_NAME)"
 
 list-boards:
 	@printf '%s\n' $(AVAILABLE_BOARDS)
@@ -360,18 +363,21 @@ $(IMAGE_UB): $(FIT_ITS) $(U_BOOT_STAMP) $(KERNEL_IMAGE) $(DTB_FILE) $(ROOTFS_CPI
 $(URAMDISK_FILE): $(ROOTFS_CPIO) $(U_BOOT_STAMP) | $(BUILD_DIR)
 	$(HOST_PATH) u-boot-xlnx/tools/mkimage -A arm64 -O linux -T ramdisk -C gzip -n "$(BOARD_DESC) initramfs" -d "$(ROOTFS_CPIO)" "$@"
 
-$(BOOT_BIF): $(FSBL_ELF) $(PMUFW_ELF) $(BL31_ELF) $(UBOOT_ELF) $(BITSTREAM_FILE) | $(BUILD_DIR)
-	printf '%s\n' \
-		'the_ROM_image:' \
-		'{' \
-		'  [bootloader, destination_cpu=a53-0] $(FSBL_ELF)' \
-		'  [pmufw_image] $(PMUFW_ELF)' \
-		'  [destination_device=pl] $(BITSTREAM_FILE)' \
-		'  [destination_cpu=a53-0, exception_level=el-3, trustzone] $(BL31_ELF)' \
-		'  [destination_cpu=a53-0, exception_level=el-2] $(UBOOT_ELF)' \
-		'}' > $@
+$(BOOT_BIF): $(FSBL_ELF) $(PMUFW_ELF) $(BL31_ELF) $(UBOOT_ELF) $(if $(filter y,$(BOOT_BIN_INCLUDE_BITSTREAM)),$(BITSTREAM_FILE)) | $(BUILD_DIR)
+	{ \
+		echo 'the_ROM_image:'; \
+		echo '{'; \
+		echo '  [bootloader, destination_cpu=a53-0] $(FSBL_ELF)'; \
+		echo '  [pmufw_image] $(PMUFW_ELF)'; \
+		if [ "$(BOOT_BIN_INCLUDE_BITSTREAM)" = "y" ]; then \
+			echo '  [destination_device=pl] $(BITSTREAM_FILE)'; \
+		fi; \
+		echo '  [destination_cpu=a53-0, exception_level=el-3, trustzone] $(BL31_ELF)'; \
+		echo '  [destination_cpu=a53-0, exception_level=el-2] $(UBOOT_ELF)'; \
+		echo '}'; \
+	} > $@
 
-$(BOOT_BIN): $(BOOT_BIF) $(FSBL_ELF) $(PMUFW_ELF) $(BL31_ELF) $(UBOOT_ELF) $(BITSTREAM_FILE) | $(BUILD_DIR)
+$(BOOT_BIN): $(BOOT_BIF) $(FSBL_ELF) $(PMUFW_ELF) $(BL31_ELF) $(UBOOT_ELF) $(if $(filter y,$(BOOT_BIN_INCLUDE_BITSTREAM)),$(BITSTREAM_FILE)) | $(BUILD_DIR)
 	test -n "$(VIVADO_SETTINGS)"
 	source "$(VIVADO_SETTINGS)" && command -v bootgen >/dev/null && \
 		bootgen -arch $(BOOTGEN_ARCH) -image "$(BOOT_BIF)" -o "$@" -w on
@@ -388,10 +394,15 @@ $(SD_DIR)/$(SD_DTB_NAME): $(DTB_FILE) | $(SD_DIR)
 $(SD_DIR)/$(SD_RAMDISK_NAME): $(URAMDISK_FILE) | $(SD_DIR)
 	cp $< $@
 
+ifneq ($(strip $(SD_BITSTREAM_NAME)),)
+$(SD_BITSTREAM_FILE): $(BITSTREAM_FILE) | $(SD_DIR)
+	cp $< $@
+endif
+
 $(SD_DIR)/uEnv.txt: $(RENDERED_UENV_FILE) | $(SD_DIR)
 	cp $< $@
 
-sd: $(SD_DIR)/$(SD_BOOT_IMAGE_NAME) $(SD_DIR)/$(SD_KERNEL_IMAGE_NAME) $(SD_DIR)/uEnv.txt $(SD_DIR)/$(SD_DTB_NAME) $(SD_DIR)/$(SD_RAMDISK_NAME)
+sd: $(SD_DIR)/$(SD_BOOT_IMAGE_NAME) $(SD_DIR)/$(SD_KERNEL_IMAGE_NAME) $(SD_DIR)/uEnv.txt $(SD_DIR)/$(SD_DTB_NAME) $(SD_DIR)/$(SD_RAMDISK_NAME) $(SD_BITSTREAM_FILE)
 
 $(QSPI_LAYOUT): | $(QSPI_DIR)
 	printf '%s\n' \

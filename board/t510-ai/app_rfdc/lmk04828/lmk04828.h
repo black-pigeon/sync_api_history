@@ -79,6 +79,7 @@ int32_t lmk04828_spi_read(struct lmk04828_dev *dev,
 int32_t lmk04828_initialize(struct lmk04828_dev *device);
 int32_t lmk04828_initialize_clk_in0_10m_outclk_254p76(struct lmk04828_dev *device);
 int32_t lmk04828_initialize_122p88(struct lmk04828_dev *device);
+int32_t lmk04828_set_sysref_req_mode(struct lmk04828_dev *device);
 int32_t lmk04828_verify_chip_id(struct lmk04828_dev *device);
 int32_t lmk04828_check_pll_lock(struct lmk04828_dev *device);
 
