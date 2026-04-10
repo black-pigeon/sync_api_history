@@ -725,6 +725,13 @@ static int run_remote_server(
 				continue;
 			}
 
+			printf("[ctrl-rx] port=%u seq=%u sid=0x%02x addr=0x%04x data=0x%08x\n",
+			       endpoint->port,
+			       packet.seq,
+			       packet.sid,
+			       packet.addr,
+			       packet.data);
+
 			if (packet.addr == APP_RFDC_SET_READBACK_ADDR)
 				response = handle_readback(dev, ctrl, &state, packet.data);
 			else
@@ -736,6 +743,22 @@ static int run_remote_server(
 					"remote send failed on port %u: %s\n",
 					endpoint->port,
 					strerror(-ret));
+			} else {
+				printf("[ctrl-tx] port=%u seq=%u sid=0x%02x value=0x%016llx\n",
+				       endpoint->port,
+				       packet.seq,
+				       packet.sid,
+				       (unsigned long long)response);
+			}
+
+			if (response == UINT64_MAX) {
+				fprintf(stderr,
+					"[ctrl-err] port=%u seq=%u sid=0x%02x addr=0x%04x data=0x%08x\n",
+					endpoint->port,
+					packet.seq,
+					packet.sid,
+					packet.addr,
+					packet.data);
 			}
 		}
 	}

@@ -14,6 +14,7 @@
 ### 2.1 控制面
 - 传输路径：`Host -> control port -> app_rfdc -> RFDC / axi_center_control`
 - 控制端口只保留一个
+- 在当前 `DPDK` 运行方式下，主机必须自己处理这个口上的 ARP 学习和 ARP 应答；不能依赖 Linux 内核代答
 - 上位机不暴露完整寄存器空间作为主接口，主接口只保留 SDR 语义：
   - 设置/获取 RX 频点
   - 设置/获取 TX 频点
@@ -33,7 +34,7 @@
 - 数据口只负责 IQ 数据
 - 控制命令不走数据口
 - 100G 数据口输出的主载荷为 IQ 数据包，不再以原来的 loopback 测试协议作为主路径
-- `max_sample_bytes_per_packet` 由上下位机统一限制为 `8..8192`，默认 `8192`，并按 `8` 字节对齐
+- `max_sample_bytes_per_packet` 由上下位机统一限制为 `8..8192`，默认 `8160`，并按 `8` 字节对齐
 
 ### 2.3 FPGA 控制面
 - `axi_center_control` 继续作为 PL 控制寄存器入口
@@ -131,6 +132,8 @@
 - 主机侧 DPDK 在当前开发机上建议使用 `sudo` 运行，原因是 mlx5 DevX/TIS 非 root 路径还不稳定
 - 控制端口默认板端地址固定为 `192.168.10.3`
 - 当前阶段只把 RX 采集闭环作为主目标
+- `DPDK` 接管网卡后，Linux 内核不会替上位机自动回复 ARP；如果 host 不实现 ARP request/reply，板端可能无法学到 `192.168.10.10` 的 MAC，导致控制 ACK 丢失
+- 持续 IQ 流量存在时，host 还需要后台持续 RX pump；否则 ARP / 控制响应可能被流量饿死
 
 ## 7. 实现记录
 
@@ -152,4 +155,20 @@
 - 已确认之前的频谱镜像问题不在主机 `.cs16` 落盘，也不在 FPGA `CHDR/IQ` 组包
 - 已确认根因在 RFDC 频率配置没有按 `Nyquist + signed NCO` 规则处理
 - 当前已实测 `1850 MHz` 和 `2600 MHz` 中心频率切换正常
+- 当前已实测单次 `4MB` 采集在 `packet_bytes=8160` 时连续正常，`8192` 不再作为默认值
 - 主机和下位机文档已经同步更新到当前状态，避免再把 `center_freq`、`IF/NCO` 和 signed NCO 语义混淆
+
+### 2026-04-10
+- 已定位 `peek/poke` ACK 丢失的主因之一在 host `DPDK` 数据面，而不是板端 control server
+- 通过 ILA 确认板端在 ACK 丢失时会先发目的 MAC 为 `ff:ff:ff:ff:ff:ff` 的广播 ARP，请求解析 host `192.168.10.10` 的 MAC
+- 已确认原 host `DPDK` 实现只会：
+  - 主动发送 ARP request
+  - 接收 ARP reply
+  - 但不会回复板端发来的 ARP request
+- 已为 host `DPDK` 补齐：
+  - ARP request -> ARP reply
+  - 后台持续 RX pump 线程
+- 修复后，`Start Stream` 期间再次执行 `Read Time` / `Apply Controls`，ACK 已恢复正常
+- 因此当前协议语义已恢复成最初设计：
+  - `poke` 发完等待 ACK
+  - `peek` 发完等待 readback 响应
