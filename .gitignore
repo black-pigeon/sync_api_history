@@ -71,5 +71,4 @@ device-tree-xlnx/
 embeddedsw/
 linux-xlnx/
 u-boot-xlnx/
-t510_ai
 apps
