@@ -4,10 +4,10 @@
 
 当前最主要的交付对象是 `T510-AI`。如果你是第一次接手这块板子，建议按下面顺序阅读：
 
-1. [board/t510-ai/README.md](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/README.md)
-2. [hdl/t510_ai/README.md](/home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai/README.md)
-3. [board/t510-ai/app_rfdc/README.md](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/README.md)
-4. [host_app/T510_AI_DPDK/README.md](/home/wcc/vm_box/xilinx_image_builder/host_app/T510_AI_DPDK/README.md)
+1. [board/t510-ai/README.md](board/t510-ai/README.md)
+2. [hdl/t510_ai/README.md](hdl/t510_ai/README.md)
+3. [board/t510-ai/app_rfdc/README.md](board/t510-ai/app_rfdc/README.md)
+4. [host_app/T510_AI_DPDK/README.md](host_app/T510_AI_DPDK/README.md)
 
 ## 仓库做什么
 
@@ -92,12 +92,12 @@ export VIVADO_SETTINGS=/opt/Xilinx/Vivado/2022.2/settings64.sh
 
 ### 1. 构建 FPGA 工程
 
-`T510-AI` 的 FPGA 工程现在放在 [hdl/t510_ai](/home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai)。
+`T510-AI` 的 FPGA 工程现在放在 [hdl/t510_ai](hdl/t510_ai)。
 
 先从脚本恢复 Vivado 工程：
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai
+cd hdl/t510_ai
 bash scripts/recreate_vivado_project.sh
 ```
 
@@ -113,23 +113,23 @@ hdl/t510_ai/vivado/project/t510_ai_100g_full_system/t510_ai_100g_full_system.xpr
 - 或者在 Vivado Tcl Console 中执行：
 
 ```tcl
-open_project /home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai/vivado/project/t510_ai_100g_full_system/t510_ai_100g_full_system.xpr
+open_project vivado/project/t510_ai_100g_full_system/t510_ai_100g_full_system.xpr
 launch_runs impl_1 -to_step write_bitstream -jobs 16
 wait_on_run impl_1
-write_hw_platform -fixed -include_bit -force /home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai/vivado/project/t510_ai_100g_full_system/t510_ai_100g_full_system_top.xsa
+write_hw_platform -fixed -include_bit -force vivado/project/t510_ai_100g_full_system/t510_ai_100g_full_system_top.xsa
 ```
 
 生成完成后，把当前工程里的 `bit/ltx/xsa` 同步到归档目录：
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai
+cd hdl/t510_ai
 bash scripts/prepare_archive.sh
 ```
 
 最终板级镜像构建会使用这两个文件：
 
-- [t510_ai_100g_full_system_top.xsa](/home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai/artifacts/t510_ai_100g_full_system/t510_ai_100g_full_system_top.xsa)
-- [t510_ai_100g_full_system_top.bit](/home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai/artifacts/t510_ai_100g_full_system/t510_ai_100g_full_system_top.bit)
+- [t510_ai_100g_full_system_top.xsa](hdl/t510_ai/artifacts/t510_ai_100g_full_system/t510_ai_100g_full_system_top.xsa)
+- [t510_ai_100g_full_system_top.bit](hdl/t510_ai/artifacts/t510_ai_100g_full_system/t510_ai_100g_full_system_top.bit)
 
 如果这两个文件已经准备好，可以跳过本节，直接开始构建镜像。
 
@@ -138,7 +138,6 @@ bash scripts/prepare_archive.sh
 先检查板级配置解析结果，确认 `HW_FILE/HW_BIT` 指向上一步导出的 `artifacts/`：
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder
 make show-config BOARD=t510-ai
 ```
 
@@ -203,7 +202,7 @@ tail -f /var/log/nixge-uoe-sync.log
 
 ### 4. 构建并部署板端下位机程序
 
-当前板端控制程序是 [board/t510-ai/app_rfdc](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc)。它不负责 IQ 数据面，只负责：
+当前板端控制程序是 [board/t510-ai/app_rfdc](board/t510-ai/app_rfdc)。它不负责 IQ 数据面，只负责：
 
 - RFDC 控制
 - FPGA 采集控制
@@ -220,18 +219,17 @@ buildroot-xilinx/output/t510-ai/host/share/buildroot/toolchainfile.cmake
 然后编译：
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder
 make -C board/t510-ai/app_rfdc
 ```
 
 产物在：
 
-- [board/t510-ai/app_rfdc/build/app_rfdc](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/build/app_rfdc)
+- [board/t510-ai/app_rfdc/build/app_rfdc](board/t510-ai/app_rfdc/build/app_rfdc)
 
 把它拷到板子上，最简单的方式是：
 
 ```bash
-scp /home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/build/app_rfdc root@192.168.1.10:/usr/local/bin/
+scp board/t510-ai/app_rfdc/build/app_rfdc root@192.168.1.10:/usr/local/bin/
 ```
 
 上板后以 `root` 运行：
@@ -257,7 +255,7 @@ nohup /usr/local/bin/app_rfdc --server --no-dump >/var/log/app_rfdc.log 2>&1 &
 
 ### 5. 在主机上运行 GUI 并与板子交互
 
-主机 GUI 在 [host_app/T510_AI_DPDK](/home/wcc/vm_box/xilinx_image_builder/host_app/T510_AI_DPDK)。
+主机 GUI 在 [host_app/T510_AI_DPDK](host_app/T510_AI_DPDK)。
 
 先配置 DPDK 运行参数：
 
@@ -276,7 +274,7 @@ export IQ_TAXI_DPDK_NO_HUGE=1
 然后构建 GUI：
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder/host_app/T510_AI_DPDK
+cd host_app/T510_AI_DPDK
 ./tools/build_release.sh
 ```
 
@@ -369,13 +367,13 @@ make distclean
 
 ## 目录说明
 
-- [board/t510-ai/README.md](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/README.md)
+- [board/t510-ai/README.md](board/t510-ai/README.md)
   - T510-AI 板级上手入口
-- [board/t510-ai/app_rfdc/README.md](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/README.md)
+- [board/t510-ai/app_rfdc/README.md](board/t510-ai/app_rfdc/README.md)
   - 板端控制程序
-- [hdl/t510_ai/README.md](/home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai/README.md)
+- [hdl/t510_ai/README.md](hdl/t510_ai/README.md)
   - FPGA 工程重建与归档说明
-- [host_app/T510_AI_DPDK/README.md](/home/wcc/vm_box/xilinx_image_builder/host_app/T510_AI_DPDK/README.md)
+- [host_app/T510_AI_DPDK/README.md](host_app/T510_AI_DPDK/README.md)
   - GUI 上位机和 DPDK 使用说明
-- [board/t510-ai/buildroot/post-build.sh](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/buildroot/post-build.sh)
+- [board/t510-ai/buildroot/post-build.sh](board/t510-ai/buildroot/post-build.sh)
   - rootfs 安装、网络脚本和 `nixge-uoe-sync`

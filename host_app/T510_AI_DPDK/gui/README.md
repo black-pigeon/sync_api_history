@@ -9,7 +9,7 @@
 
 GUI 的完整构建、DPDK 配置和运行说明请看顶层文档：
 
-- [README.md](/home/wcc/vm_box/xilinx_image_builder/host_app/T510_AI_DPDK/README.md)
+- [README.md](../README.md)
 
 当前 GUI 语义摘要：
 

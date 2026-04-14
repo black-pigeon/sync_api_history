@@ -26,7 +26,7 @@
 - `tools/run_gui_gdb.sh`
   - 用 gdb 启动 GUI
 
-源码清单见 [SOURCE_LAYOUT.md](/home/wcc/vm_box/xilinx_image_builder/host_app/T510_AI_DPDK/SOURCE_LAYOUT.md)。
+源码清单见 [SOURCE_LAYOUT.md](SOURCE_LAYOUT.md)。
 
 ## 功能边界
 
@@ -143,7 +143,7 @@ export IQ_TAXI_DPDK_LOG_RX_OVERFLOW=1
 常规构建：
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder/host_app/T510_AI_DPDK
+cd host_app/T510_AI_DPDK
 ./tools/build_release.sh
 ```
 
@@ -156,7 +156,7 @@ build/t510_ai_gui
 ASan/UBSan 构建：
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder/host_app/T510_AI_DPDK
+cd host_app/T510_AI_DPDK
 ./tools/build_asan_gui.sh
 ```
 
@@ -171,7 +171,7 @@ build_asan/t510_ai_gui
 建议直接用 root 跑，避免 DPDK / mlx5 权限问题：
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder/host_app/T510_AI_DPDK
+cd host_app/T510_AI_DPDK
 sudo -E ./build/t510_ai_gui
 ```
 
@@ -180,7 +180,7 @@ sudo -E ./build/t510_ai_gui
 如果要在 gdb 下运行：
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder/host_app/T510_AI_DPDK
+cd host_app/T510_AI_DPDK
 sudo -E ./tools/run_gui_gdb.sh ./build/t510_ai_gui
 ```
 
@@ -294,6 +294,6 @@ sudo -E ./tools/run_gui_gdb.sh ./build/t510_ai_gui
 
 ## 相关文档
 
-- [IQ_TRANSPORT_LIFECYCLE.md](/home/wcc/vm_box/xilinx_image_builder/host_app/T510_AI_DPDK/IQ_TRANSPORT_LIFECYCLE.md)
-- [SOURCE_LAYOUT.md](/home/wcc/vm_box/xilinx_image_builder/host_app/T510_AI_DPDK/SOURCE_LAYOUT.md)
-- [gui/README.md](/home/wcc/vm_box/xilinx_image_builder/host_app/T510_AI_DPDK/gui/README.md)
+- [IQ_TRANSPORT_LIFECYCLE.md](IQ_TRANSPORT_LIFECYCLE.md)
+- [SOURCE_LAYOUT.md](SOURCE_LAYOUT.md)
+- [gui/README.md](gui/README.md)

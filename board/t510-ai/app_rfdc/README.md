@@ -29,7 +29,7 @@ ADC -> t510_ai_iq_capture -> iq_framework_wrapper.user_bus_rx_* -> 100G
 ```
 
 当前启动时会先做一轮默认 RFDC bring-up，配置思路参考裸机工程
-[antsdr_t510_rf_loop_app](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/vitis/antsdr_t510_rf_loop_app/src/main.c)：
+[antsdr_t510_rf_loop_app](../vitis/antsdr_t510_rf_loop_app/src/main.c)：
 
 - reset 已使能的 ADC/DAC tile
 - DAC `VOP=40500uA`
@@ -52,7 +52,7 @@ ADC -> t510_ai_iq_capture -> iq_framework_wrapper.user_bus_rx_* -> 100G
 
 所以用户层和上位机传入的频率都保持为“正常正频率语义”，不需要手工根据奈奎斯特区给
 `--freq` 传正负号。实际写入 RFDC 的有效 signed NCO 由
-[app_rfdc_set_if_frequency()](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/rfdc_platform.c#L147)
+[app_rfdc_set_if_frequency()](rfdc_platform.c#L147)
 自动决定。
 
 LMK 部分现在也接进了应用层 GPIO 控制：
@@ -64,28 +64,28 @@ LMK 部分现在也接进了应用层 GPIO 控制：
 
 ## 当前结构
 
-- [main.c](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/main.c)
+- [main.c](main.c)
   - 程序入口和控制协议分发
-- [rfdc_platform.c](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/rfdc_platform.c)
+- [rfdc_platform.c](rfdc_platform.c)
   - RFDC 初始化和寄存器访问
-- [sdr_ctrl.c](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/sdr_ctrl.c)
+- [sdr_ctrl.c](sdr_ctrl.c)
   - `axi_center_control` 的 `/dev/mem` 映射和控制
-- [remote_ctrl.c](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/remote_ctrl.c)
+- [remote_ctrl.c](remote_ctrl.c)
   - control port 的 24 字节 UDP 协议
-- [remote_regs.h](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/remote_regs.h)
+- [remote_regs.h](remote_regs.h)
   - 上下位机共用的控制地址定义
-- [app_gpio.c](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/app_gpio.c)
+- [app_gpio.c](app_gpio.c)
   - Linux 用户层 GPIO 抽象，方便控制 MIO/EMIO
 
 ## 构建
 
 ```bash
-make -C /home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc
+make -C board/t510-ai/app_rfdc
 ```
 
 产物：
 
-[app_rfdc](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/build/app_rfdc)
+[app_rfdc](build/app_rfdc)
 
 ## 运行前提
 

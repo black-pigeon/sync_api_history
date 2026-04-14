@@ -12,7 +12,7 @@
 - `eth1` 默认静态 IP 为 `192.168.10.3/24`
 - `eth1` 的 UOE 配置会自动同步到 FPGA，默认 UDP 端口 `49200`
 - `eth0` / `eth1` 的网络配置可掉电保存
-- 提供 Linux 用户态的 RFDC 示例程序 [app_rfdc](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/README.md)
+- 提供 Linux 用户态的 RFDC 示例程序 [app_rfdc](app_rfdc/README.md)
 
 ## 构建前准备
 
@@ -31,16 +31,16 @@ export VIVADO_SETTINGS=/opt/Xilinx/Vivado/2022.2/settings64.sh
 
 ### 2. 准备硬件导出物
 
-默认文件名和路径由 [board.mk](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/board.mk) 固定：
+默认文件名和路径由 [board.mk](board.mk) 固定：
 
-- [t510_ai_100g_full_system_top.xsa](/home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai/artifacts/t510_ai_100g_full_system/t510_ai_100g_full_system_top.xsa)
-- [t510_ai_100g_full_system_top.bit](/home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai/artifacts/t510_ai_100g_full_system/t510_ai_100g_full_system_top.bit)
+- [t510_ai_100g_full_system_top.xsa](../../hdl/t510_ai/artifacts/t510_ai_100g_full_system/t510_ai_100g_full_system_top.xsa)
+- [t510_ai_100g_full_system_top.bit](../../hdl/t510_ai/artifacts/t510_ai_100g_full_system/t510_ai_100g_full_system_top.bit)
 
-如果你手上的文件名或目录不同，改 [board.mk](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/board.mk) 即可。
+如果你手上的文件名或目录不同，改 [board.mk](board.mk) 即可。
 
 ### 3. 可选：覆盖交叉编译器路径
 
-这块板子的默认交叉编译器路径写在 [board.mk](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/board.mk) 里。如果你机器上的安装路径不同，可以在构建时覆盖：
+这块板子的默认交叉编译器路径写在 [board.mk](board.mk) 里。如果你机器上的安装路径不同，可以在构建时覆盖：
 
 ```bash
 make BOARD=t510-ai \
@@ -127,10 +127,10 @@ nixge-uoe-sync status
 
 最常改的几个文件：
 
-- [board.mk](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/board.mk): 板级构建入口
-- [system-user.dtsi](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/linux/system-user.dtsi): 设备树补充
-- [defconfig](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/buildroot/defconfig): Buildroot 配置
-- [post-build.sh](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/buildroot/post-build.sh): rootfs 安装、启动脚本、网络逻辑
+- [board.mk](board.mk): 板级构建入口
+- [system-user.dtsi](linux/system-user.dtsi): 设备树补充
+- [defconfig](buildroot/defconfig): Buildroot 配置
+- [post-build.sh](buildroot/post-build.sh): rootfs 安装、启动脚本、网络逻辑
 - `board/t510-ai/patches/linux/`: Linux patch
 - `board/t510-ai/patches/buildroot/`: Buildroot patch
 
@@ -141,14 +141,14 @@ nixge-uoe-sync status
 镜像里只交付预编译二进制，用于把 `eth1` 的 IP / UDP 端口同步到 FPGA UOE。
 
 内部说明见：
-[board/t510-ai/apps/README.md](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/apps/README.md)
+[apps/README.md](apps/README.md)
 
 ### `app_rfdc`
 
 这是 Linux 用户态的 RFDC 示例，已经带了本地 `xrfdc` 源码和 `LMK04828` 初始化代码。
 
 说明见：
-[board/t510-ai/app_rfdc/README.md](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/app_rfdc/README.md)
+[app_rfdc/README.md](app_rfdc/README.md)
 
 ## 初次上板建议检查
 

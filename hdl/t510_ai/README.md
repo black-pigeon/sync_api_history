@@ -2,7 +2,7 @@
 
 这个目录是从 X440 的 `100G QSFP + PS DMA` 导出工程裁剪出来的一份可重建移植包，目标环境为：
 
-- 目录：`/home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai`
+- 目录：`hdl/t510_ai`
 - 目标器件：`xczu47dr-ffve1156-2-i`
 - 推荐 Vivado：`2022.2`
 
@@ -24,7 +24,7 @@
 ## 建工程
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai
+cd hdl/t510_ai
 bash scripts/recreate_vivado_project.sh
 ```
 
@@ -35,7 +35,7 @@ bash scripts/recreate_vivado_project.sh
 如果你只想先重建 `build-ip` 缓存，不建 `.xpr`，执行：
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai
+cd hdl/t510_ai
 bash scripts/rebuild_build_ip_cache.sh --force
 ```
 
@@ -97,14 +97,14 @@ bash scripts/rebuild_build_ip_cache.sh --force
 如果要先整理归档、同时保留当前 `vivado/project/` 工程目录，执行：
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai
+cd hdl/t510_ai
 bash scripts/prepare_archive.sh
 ```
 
 如果确认当前工程缓存已经不再需要，再执行：
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai
+cd hdl/t510_ai
 bash scripts/prepare_archive.sh --source-only
 ```
 
@@ -123,7 +123,7 @@ bash scripts/prepare_archive.sh --source-only
 归档之后如果要重新打开工程，不用依赖旧的 `.xpr`，直接执行：
 
 ```bash
-cd /home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai
+cd hdl/t510_ai
 bash scripts/recreate_vivado_project.sh
 ```
 
@@ -137,5 +137,5 @@ bash scripts/recreate_vivado_project.sh
 
 ## 参考来源
 
-- 原始迁移源：`/home/wcc/vm_box/uhd/fpga/usrp3/top/x400/export_x4xx_qsfp_wrapper_cg_100g`
-- T510 参考 PS/工程风格：`/home/wcc/mp_demo/SDR/ANTSDR-T510/demo/libantsdr_hdl/src/antsdr_t510`
+- 原始迁移源：UHD `usrp3/top/x400/export_x4xx_qsfp_wrapper_cg_100g`（外部参考，不在本仓库）
+- T510 参考 PS/工程风格：`antsdr_t510` 参考工程（外部参考，不在本仓库）
