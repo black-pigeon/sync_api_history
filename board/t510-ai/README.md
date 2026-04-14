@@ -33,10 +33,10 @@ export VIVADO_SETTINGS=/opt/Xilinx/Vivado/2022.2/settings64.sh
 
 默认文件名和路径由 [board.mk](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/board.mk) 固定：
 
-- [x440_100g_full_system_top.xsa](/home/wcc/vm_box/xilinx_image_builder/hdl/t510-ai/x440_100g_full_system_top.xsa)
-- [x440_100g_full_system_top.bit](/home/wcc/vm_box/xilinx_image_builder/hdl/t510-ai/x440_100g_full_system_top.bit)
+- [t510_ai_100g_full_system_top.xsa](/home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai/artifacts/t510_ai_100g_full_system/t510_ai_100g_full_system_top.xsa)
+- [t510_ai_100g_full_system_top.bit](/home/wcc/vm_box/xilinx_image_builder/hdl/t510_ai/artifacts/t510_ai_100g_full_system/t510_ai_100g_full_system_top.bit)
 
-如果你手上的文件名不同，改 [board.mk](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/board.mk) 即可。
+如果你手上的文件名或目录不同，改 [board.mk](/home/wcc/vm_box/xilinx_image_builder/board/t510-ai/board.mk) 即可。
 
 ### 3. 可选：覆盖交叉编译器路径
 
