@@ -63,6 +63,8 @@ scripts/__pycache__/
 
 # Build outputs
 build/
+build_asan/
+debug_logs/
 
 # Upstream trees fetched by `make fetch`
 arm-trusted-firmware/
@@ -72,3 +74,5 @@ embeddedsw/
 linux-xlnx/
 u-boot-xlnx/
 apps
+*.cs16
+imgui.ini
