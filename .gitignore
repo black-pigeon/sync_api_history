@@ -58,13 +58,71 @@ dkms.conf
 # Workspace state and editor files
 .Xil/
 .source-stamps/
-.vscode/
+**/.vscode/
 scripts/__pycache__/
+
+# Nested repositories copied into board/application source trees
+**/.git/
 
 # Build outputs
 build/
+build-*/
 build_asan/
 debug_logs/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+compile_commands.json
+
+# Vivado generated outputs and checkpoints
+*.dcp
+*.jou
+*.log
+*.str
+*.ltx
+*.runs/
+*.cache/
+*.gen/
+*.hw/
+*.sim/
+*.ip_user_files/
+*.srcs/utils_1/
+hdl/**/vivado/project/
+hdl/**/demo.zip
+hdl/**/lib/library/**/*.xpr
+hdl/**/bd/**/*.bd
+
+# Vivado IP output products generated from checked-in XCI/COE sources
+hdl/**/lib/ip/**/*.veo
+hdl/**/lib/ip/**/*.vho
+hdl/**/lib/ip/**/*_sim_netlist.v
+hdl/**/lib/ip/**/*_sim_netlist.vhdl
+hdl/**/lib/ip/**/*_stub.v
+hdl/**/lib/ip/**/*_stub.vhdl
+hdl/**/lib/ip/**/synth/
+hdl/**/lib/ip/**/sim/
+hdl/**/lib/ip/**/simulation/
+hdl/**/lib/ip/**/hdl/
+hdl/**/lib/ip/**/cmodel/
+hdl/**/lib/ip/**/doc/
+hdl/**/lib/ip/**/misc/
+hdl/**/lib/ip/**/demo_tb/
+hdl/**/lib/ip/**/*.xdc
+hdl/**/lib/ip/**/*.xml
+hdl/**/lib/ip/**/*.mif
+hdl/**/lib/ip/**/summary.log
+
+# Generated hardware artifacts. Keep these in GitHub Releases or Git LFS if
+# binary reproducibility is required; the source repo should track Tcl/XDC/RTL.
+hdl/**/artifacts/**/*.bit
+hdl/**/artifacts/**/*.xsa
+hdl/**/artifacts/**/*.ltx
+
+# Local IQ captures and GUI/runtime state
+*.cs16
+*.bin
+imgui.ini
+dfone_calibration_table.txt
 
 # Upstream trees fetched by `make fetch`
 arm-trusted-firmware/
@@ -74,5 +132,3 @@ embeddedsw/
 linux-xlnx/
 u-boot-xlnx/
 apps
-*.cs16
-imgui.ini

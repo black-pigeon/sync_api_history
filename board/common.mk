@@ -17,6 +17,8 @@ HW_BIT ?= $(HW_PROJECT_DIR)/system_top.bit
 FSBL_PROC ?= psu_cortexa53_0
 PMUFW_PROC ?= psu_pmu_0
 DT_PROC ?= $(FSBL_PROC)
+FSBL_BOOT_PROFILE ?= full
+FSBL_DEBUG_LEVEL ?= off
 
 CONSOLE_UART ?= 0
 CONSOLE_UART_ALT ?= $(if $(filter 0,$(CONSOLE_UART)),1,0)

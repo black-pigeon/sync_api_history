@@ -1,0 +1,358 @@
+proc create_dfone_bd {design_name} {
+  create_bd_design $design_name
+  current_bd_design $design_name
+
+  # External interfaces used by system_top.v
+  create_bd_intf_port -mode Slave  -vlnv xilinx.com:interface:axis_rtl:1.0  multi_chan_rx
+  create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 m_sdr_ctrl
+  create_bd_intf_port -mode Master -vlnv xilinx.com:interface:uart_rtl:1.0  gps_uart
+
+  set_property -dict [list \
+    CONFIG.FREQ_HZ {250000000} \
+    CONFIG.TDATA_NUM_BYTES {32} \
+    CONFIG.HAS_TKEEP {1} \
+    CONFIG.HAS_TLAST {1} \
+    CONFIG.HAS_TREADY {1} \
+  ] [get_bd_intf_ports multi_chan_rx]
+
+  set_property -dict [list \
+    CONFIG.ADDR_WIDTH {40} \
+    CONFIG.DATA_WIDTH {32} \
+    CONFIG.PROTOCOL {AXI4LITE} \
+    CONFIG.FREQ_HZ {99999992} \
+  ] [get_bd_intf_ports m_sdr_ctrl]
+
+  foreach port {spi_sclk spi_mosi spi_csn_0 spi_csn_1 spi_csn_2 ch0_adc_valid ch2_dac_valid ch1_adc_valid ch2_adc_valid ch3_adc_valid} {
+    create_bd_port -dir O $port
+  }
+  create_bd_port -dir I spi_miso
+
+  foreach port {ch0_rx_clk_in_p ch0_rx_clk_in_n ch0_rx_frame_in_p ch0_rx_frame_in_n \
+                ch1_rx_clk_in_p ch1_rx_clk_in_n ch1_rx_frame_in_p ch1_rx_frame_in_n \
+                ch2_rx_clk_in_p ch2_rx_clk_in_n ch2_rx_frame_in_p ch2_rx_frame_in_n \
+                ch3_rx_clk_in_p ch3_rx_clk_in_n ch3_rx_frame_in_p ch3_rx_frame_in_n} {
+    create_bd_port -dir I $port
+  }
+
+  foreach port {ch0_rx_data_in_p ch0_rx_data_in_n ch1_rx_data_in_p ch1_rx_data_in_n \
+                ch2_rx_data_in_p ch2_rx_data_in_n ch3_rx_data_in_p ch3_rx_data_in_n} {
+    create_bd_port -dir I -from 5 -to 0 $port
+  }
+
+  foreach port {ch0_adc_data_i0 ch0_adc_data_i1 ch0_adc_data_q0 ch0_adc_data_q1 \
+                ch1_adc_data_i0 ch1_adc_data_i1 ch1_adc_data_q0 ch1_adc_data_q1 \
+                ch2_adc_data_i0 ch2_adc_data_i1 ch2_adc_data_q0 ch2_adc_data_q1 \
+                ch3_adc_data_i0 ch3_adc_data_i1 ch3_adc_data_q0 ch3_adc_data_q1} {
+    create_bd_port -dir O -from 15 -to 0 $port
+  }
+
+  foreach port {ch2_dac_data_i0 ch2_dac_data_i1 ch2_dac_data_q0 ch2_dac_data_q1} {
+    create_bd_port -dir I -from 15 -to 0 $port
+  }
+
+  foreach port {ch2_tx_clk_out_p ch2_tx_clk_out_n ch2_tx_frame_out_p ch2_tx_frame_out_n} {
+    create_bd_port -dir O $port
+  }
+  foreach port {ch2_tx_data_out_p ch2_tx_data_out_n} {
+    create_bd_port -dir O -from 5 -to 0 $port
+  }
+
+  foreach port {ch0_ad9361_rst} {
+    create_bd_port -dir O -type rst $port
+  }
+  foreach port {ch0_ad9361_clk ch1_ad9361_clk ch2_ad9361_clk ch3_ad9361_clk bus_clk axil_clk} {
+    create_bd_port -dir O -type clk $port
+  }
+  create_bd_port -dir O -type rst -from 0 -to 0 axil_rst_n
+  create_bd_port -dir O -type rst s2mm_rst_n
+  create_bd_port -dir I -from 94 -to 0 gpio_i
+  create_bd_port -dir O -from 94 -to 0 gpio_o
+  create_bd_port -dir O -from 94 -to 0 gpio_t
+
+  set ps [create_bd_cell -type ip -vlnv xilinx.com:ip:zynq_ultra_ps_e:3.4 ps]
+  set_property -dict [list \
+    CONFIG.PSU_BANK_0_IO_STANDARD {LVCMOS18} \
+    CONFIG.PSU_BANK_1_IO_STANDARD {LVCMOS18} \
+    CONFIG.PSU_BANK_2_IO_STANDARD {LVCMOS18} \
+    CONFIG.PSU__PSS_REF_CLK__FREQMHZ {33.33333333} \
+    CONFIG.PSU_SD0_INTERNAL_BUS_WIDTH {8} \
+    CONFIG.PSU_SD1_INTERNAL_BUS_WIDTH {4} \
+    CONFIG.PSU_USB3__DUAL_CLOCK_ENABLE {1} \
+    CONFIG.PSU__ACT_DDR_FREQ_MHZ {1200.000000} \
+    CONFIG.PSU__CRF_APB__DDR_CTRL__ACT_FREQMHZ {600.000000} \
+    CONFIG.PSU__CRF_APB__DDR_CTRL__FREQMHZ {1200} \
+    CONFIG.PSU__CRF_APB__DDR_CTRL__SRCSEL {DPLL} \
+    CONFIG.PSU__CRL_APB__GEM0_REF_CTRL__ACT_FREQMHZ {125.000000} \
+    CONFIG.PSU__CRL_APB__I2C1_REF_CTRL__ACT_FREQMHZ {100.000000} \
+    CONFIG.PSU__CRL_APB__PL0_REF_CTRL__ACT_FREQMHZ {99.999992} \
+    CONFIG.PSU__CRL_APB__PL0_REF_CTRL__FREQMHZ {100} \
+    CONFIG.PSU__CRL_APB__PL1_REF_CTRL__ACT_FREQMHZ {250.000000} \
+    CONFIG.PSU__CRL_APB__PL1_REF_CTRL__FREQMHZ {250} \
+    CONFIG.PSU__CRL_APB__PL1_REF_CTRL__SRCSEL {IOPLL} \
+    CONFIG.PSU__CRL_APB__PL2_REF_CTRL__ACT_FREQMHZ {300.000000} \
+    CONFIG.PSU__CRL_APB__PL2_REF_CTRL__FREQMHZ {300} \
+    CONFIG.PSU__CRL_APB__PL2_REF_CTRL__SRCSEL {IOPLL} \
+    CONFIG.PSU__CRL_APB__QSPI_REF_CTRL__ACT_FREQMHZ {300.000000} \
+    CONFIG.PSU__CRL_APB__SDIO0_REF_CTRL__ACT_FREQMHZ {199.999985} \
+    CONFIG.PSU__CRL_APB__SDIO1_REF_CTRL__ACT_FREQMHZ {199.999985} \
+    CONFIG.PSU__CRL_APB__SPI0_REF_CTRL__ACT_FREQMHZ {199.999985} \
+    CONFIG.PSU__CRL_APB__TIMESTAMP_REF_CTRL__ACT_FREQMHZ {33.333332} \
+    CONFIG.PSU__CRL_APB__UART0_REF_CTRL__ACT_FREQMHZ {100.000000} \
+    CONFIG.PSU__CRL_APB__UART1_REF_CTRL__ACT_FREQMHZ {100.000000} \
+    CONFIG.PSU__CRL_APB__USB0_BUS_REF_CTRL__ACT_FREQMHZ {250.000000} \
+    CONFIG.PSU__CRL_APB__USB3_DUAL_REF_CTRL__ACT_FREQMHZ {20.000000} \
+    CONFIG.PSU__DDRC__BG_ADDR_COUNT {1} \
+    CONFIG.PSU__DDRC__BRC_MAPPING {ROW_BANK_COL} \
+    CONFIG.PSU__DDRC__BUS_WIDTH {32 Bit} \
+    CONFIG.PSU__DDRC__CL {15} \
+    CONFIG.PSU__DDRC__CLOCK_STOP_EN {0} \
+    CONFIG.PSU__DDRC__COMPONENTS {Components} \
+    CONFIG.PSU__DDRC__CWL {12} \
+    CONFIG.PSU__DDRC__DDR4_ADDR_MAPPING {0} \
+    CONFIG.PSU__DDRC__DDR4_CAL_MODE_ENABLE {0} \
+    CONFIG.PSU__DDRC__DDR4_CRC_CONTROL {0} \
+    CONFIG.PSU__DDRC__DDR4_T_REF_MODE {0} \
+    CONFIG.PSU__DDRC__DDR4_T_REF_RANGE {Normal (0-85)} \
+    CONFIG.PSU__DDRC__DEVICE_CAPACITY {8192 MBits} \
+    CONFIG.PSU__DDRC__DM_DBI {DM_NO_DBI} \
+    CONFIG.PSU__DDRC__DRAM_WIDTH {16 Bits} \
+    CONFIG.PSU__DDRC__ECC {Disabled} \
+    CONFIG.PSU__DDRC__ENABLE {1} \
+    CONFIG.PSU__DDRC__FGRM {1X} \
+    CONFIG.PSU__DDRC__LP_ASR {manual normal} \
+    CONFIG.PSU__DDRC__MEMORY_TYPE {DDR 4} \
+    CONFIG.PSU__DDRC__PARITY_ENABLE {0} \
+    CONFIG.PSU__DDRC__PER_BANK_REFRESH {0} \
+    CONFIG.PSU__DDRC__PHY_DBI_MODE {0} \
+    CONFIG.PSU__DDRC__RANK_ADDR_COUNT {0} \
+    CONFIG.PSU__DDRC__ROW_ADDR_COUNT {16} \
+    CONFIG.PSU__DDRC__SELF_REF_ABORT {0} \
+    CONFIG.PSU__DDRC__SPEED_BIN {DDR4_2400P} \
+    CONFIG.PSU__DDRC__STATIC_RD_MODE {0} \
+    CONFIG.PSU__DDRC__TRAIN_DATA_EYE {1} \
+    CONFIG.PSU__DDRC__TRAIN_READ_GATE {1} \
+    CONFIG.PSU__DDRC__TRAIN_WRITE_LEVEL {1} \
+    CONFIG.PSU__DDRC__T_FAW {30.0} \
+    CONFIG.PSU__DDRC__T_RAS_MIN {32.0} \
+    CONFIG.PSU__DDRC__T_RC {44.5} \
+    CONFIG.PSU__DDRC__T_RCD {15} \
+    CONFIG.PSU__DDRC__T_RP {15} \
+    CONFIG.PSU__DDRC__VREF {1} \
+    CONFIG.PSU__DDR__INTERFACE__FREQMHZ {600.000} \
+    CONFIG.PSU__ENET0__FIFO__ENABLE {0} \
+    CONFIG.PSU__ENET0__GRP_MDIO__ENABLE {1} \
+    CONFIG.PSU__ENET0__GRP_MDIO__IO {MIO 76 .. 77} \
+    CONFIG.PSU__ENET0__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__ENET0__PERIPHERAL__IO {MIO 26 .. 37} \
+    CONFIG.PSU__ENET0__PTP__ENABLE {0} \
+    CONFIG.PSU__ENET0__TSU__ENABLE {0} \
+    CONFIG.PSU__FPGA_PL0_ENABLE {1} \
+    CONFIG.PSU__FPGA_PL1_ENABLE {1} \
+    CONFIG.PSU__FPGA_PL2_ENABLE {1} \
+    CONFIG.PSU__GPIO0_MIO__IO {MIO 0 .. 25} \
+    CONFIG.PSU__GPIO0_MIO__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__GPIO1_MIO__IO {MIO 26 .. 51} \
+    CONFIG.PSU__GPIO1_MIO__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__GPIO2_MIO__IO {MIO 52 .. 77} \
+    CONFIG.PSU__GPIO2_MIO__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__GPIO_EMIO_WIDTH {95} \
+    CONFIG.PSU__GPIO_EMIO__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__GPIO_EMIO__PERIPHERAL__IO {95} \
+    CONFIG.PSU__I2C1__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__I2C1__PERIPHERAL__IO {MIO 24 .. 25} \
+    CONFIG.PSU__PL_CLK0_BUF {TRUE} \
+    CONFIG.PSU__PL_CLK1_BUF {TRUE} \
+    CONFIG.PSU__PL_CLK2_BUF {TRUE} \
+    CONFIG.PSU__QSPI__GRP_FBCLK__ENABLE {0} \
+    CONFIG.PSU__QSPI__PERIPHERAL__DATA_MODE {x4} \
+    CONFIG.PSU__QSPI__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__QSPI__PERIPHERAL__IO {MIO 0 .. 5} \
+    CONFIG.PSU__QSPI__PERIPHERAL__MODE {Single} \
+    CONFIG.PSU__SAXIGP0__DATA_WIDTH {128} \
+    CONFIG.PSU__SD0__CLK_200_SDR_OTAP_DLY {0x3} \
+    CONFIG.PSU__SD0__CLK_50_DDR_ITAP_DLY {0x12} \
+    CONFIG.PSU__SD0__CLK_50_DDR_OTAP_DLY {0x6} \
+    CONFIG.PSU__SD0__CLK_50_SDR_ITAP_DLY {0x15} \
+    CONFIG.PSU__SD0__CLK_50_SDR_OTAP_DLY {0x6} \
+    CONFIG.PSU__SD0__DATA_TRANSFER_MODE {8Bit} \
+    CONFIG.PSU__SD0__GRP_POW__ENABLE {1} \
+    CONFIG.PSU__SD0__GRP_POW__IO {MIO 23} \
+    CONFIG.PSU__SD0__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__SD0__PERIPHERAL__IO {MIO 13 .. 22} \
+    CONFIG.PSU__SD0__RESET__ENABLE {1} \
+    CONFIG.PSU__SD0__SLOT_TYPE {eMMC} \
+    CONFIG.PSU__SD1__CLK_50_SDR_ITAP_DLY {0x15} \
+    CONFIG.PSU__SD1__CLK_50_SDR_OTAP_DLY {0x5} \
+    CONFIG.PSU__SD1__DATA_TRANSFER_MODE {4Bit} \
+    CONFIG.PSU__SD1__GRP_CD__ENABLE {1} \
+    CONFIG.PSU__SD1__GRP_CD__IO {MIO 45} \
+    CONFIG.PSU__SD1__GRP_POW__ENABLE {0} \
+    CONFIG.PSU__SD1__GRP_WP__ENABLE {0} \
+    CONFIG.PSU__SD1__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__SD1__PERIPHERAL__IO {MIO 46 .. 51} \
+    CONFIG.PSU__SD1__SLOT_TYPE {SD 2.0} \
+    CONFIG.PSU__SPI0__GRP_SS0__IO {EMIO} \
+    CONFIG.PSU__SPI0__GRP_SS1__ENABLE {1} \
+    CONFIG.PSU__SPI0__GRP_SS1__IO {EMIO} \
+    CONFIG.PSU__SPI0__GRP_SS2__ENABLE {1} \
+    CONFIG.PSU__SPI0__GRP_SS2__IO {EMIO} \
+    CONFIG.PSU__SPI0__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__SPI0__PERIPHERAL__IO {EMIO} \
+    CONFIG.PSU__UART0__BAUD_RATE {115200} \
+    CONFIG.PSU__UART0__MODEM__ENABLE {0} \
+    CONFIG.PSU__UART0__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__UART0__PERIPHERAL__IO {EMIO} \
+    CONFIG.PSU__UART1__BAUD_RATE {115200} \
+    CONFIG.PSU__UART1__MODEM__ENABLE {0} \
+    CONFIG.PSU__UART1__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__UART1__PERIPHERAL__IO {MIO 40 .. 41} \
+    CONFIG.PSU__USB0__PERIPHERAL__ENABLE {1} \
+    CONFIG.PSU__USB0__PERIPHERAL__IO {MIO 52 .. 63} \
+    CONFIG.PSU__USB0__RESET__ENABLE {1} \
+    CONFIG.PSU__USB0__RESET__IO {MIO 42} \
+    CONFIG.PSU__USB__RESET__MODE {Separate MIO Pin} \
+    CONFIG.PSU__USB__RESET__POLARITY {Active Low} \
+    CONFIG.PSU__USE__IRQ0 {1} \
+    CONFIG.PSU__USE__S_AXI_GP0 {1} \
+  ] $ps
+
+  set ps_axi_periph [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_interconnect:2.1 ps_axi_periph]
+  set_property -dict [list CONFIG.NUM_MI {6}] $ps_axi_periph
+
+  set rst_ps_99M  [create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 rst_ps_99M]
+  set rst_ps_99M1 [create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 rst_ps_99M1]
+  set rst_ps_249M [create_bd_cell -type ip -vlnv xilinx.com:ip:proc_sys_reset:5.0 rst_ps_249M]
+
+  set axi_dma_0 [create_bd_cell -type ip -vlnv xilinx.com:ip:axi_dma:7.1 axi_dma_0]
+  set_property -dict [list \
+    CONFIG.c_include_sg {0} \
+    CONFIG.c_include_s2mm_dre {1} \
+    CONFIG.c_s_axis_s2mm_tdata_width {256} \
+    CONFIG.c_m_axi_s2mm_data_width {256} \
+    CONFIG.c_s2mm_burst_size {128} \
+    CONFIG.c_sg_length_width {26} \
+  ] $axi_dma_0
+
+  set axi_smc [create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 axi_smc]
+  set_property -dict [list CONFIG.NUM_SI {2}] $axi_smc
+
+  set xlconcat_0 [create_bd_cell -type ip -vlnv xilinx.com:ip:xlconcat:2.1 xlconcat_0]
+  set xlconstant_0 [create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant:1.1 xlconstant_0]
+  set_property -dict [list CONFIG.CONST_VAL {0}] $xlconstant_0
+  set xlconstant_1 [create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant:1.1 xlconstant_1]
+  set_property -dict [list CONFIG.CONST_VAL {1}] $xlconstant_1
+
+  for {set i 0} {$i < 4} {incr i} {
+    set cell [create_bd_cell -type ip -vlnv analog.com:user:axi_ad9361:1.0 axi_ad9361_$i]
+    set delay_group [expr {$i < 2 ? "dev0_if_delay_group" : "dev1_if_delay_group"}]
+    set iodelay_ctrl [expr {($i == 0 || $i == 2) ? 1 : 0}]
+    set_property -dict [list \
+      CONFIG.ADC_INIT_DELAY {11} \
+      CONFIG.DELAY_REFCLK_FREQUENCY {300} \
+      CONFIG.ID $i \
+      CONFIG.IODELAY_CTRL $iodelay_ctrl \
+      CONFIG.IO_DELAY_GROUP $delay_group \
+    ] $cell
+  }
+
+  connect_bd_intf_net [get_bd_intf_ports multi_chan_rx] [get_bd_intf_pins axi_dma_0/S_AXIS_S2MM]
+  connect_bd_intf_net [get_bd_intf_pins axi_dma_0/M_AXI_MM2S] [get_bd_intf_pins axi_smc/S00_AXI]
+  connect_bd_intf_net [get_bd_intf_pins axi_dma_0/M_AXI_S2MM] [get_bd_intf_pins axi_smc/S01_AXI]
+  connect_bd_intf_net [get_bd_intf_pins axi_smc/M00_AXI] [get_bd_intf_pins ps/S_AXI_HPC0_FPD]
+  connect_bd_intf_net [get_bd_intf_pins ps/M_AXI_HPM0_LPD] [get_bd_intf_pins ps_axi_periph/S00_AXI]
+  connect_bd_intf_net [get_bd_intf_ports gps_uart] [get_bd_intf_pins ps/UART_0]
+  connect_bd_intf_net [get_bd_intf_pins ps_axi_periph/M00_AXI] [get_bd_intf_pins axi_ad9361_0/s_axi]
+  connect_bd_intf_net [get_bd_intf_pins ps_axi_periph/M01_AXI] [get_bd_intf_pins axi_ad9361_1/s_axi]
+  connect_bd_intf_net [get_bd_intf_pins ps_axi_periph/M02_AXI] [get_bd_intf_pins axi_ad9361_2/s_axi]
+  connect_bd_intf_net [get_bd_intf_pins ps_axi_periph/M03_AXI] [get_bd_intf_pins axi_ad9361_3/s_axi]
+  connect_bd_intf_net [get_bd_intf_pins ps_axi_periph/M04_AXI] [get_bd_intf_pins axi_dma_0/S_AXI_LITE]
+  connect_bd_intf_net [get_bd_intf_ports m_sdr_ctrl] [get_bd_intf_pins ps_axi_periph/M05_AXI]
+
+  connect_bd_net [get_bd_pins ps/pl_clk0] [get_bd_pins ps/maxihpm0_lpd_aclk] [get_bd_pins ps_axi_periph/S00_ACLK] \
+    [get_bd_pins ps_axi_periph/ACLK] [get_bd_pins ps_axi_periph/M00_ACLK] [get_bd_pins ps_axi_periph/M01_ACLK] \
+    [get_bd_pins ps_axi_periph/M02_ACLK] [get_bd_pins ps_axi_periph/M03_ACLK] [get_bd_pins ps_axi_periph/M04_ACLK] \
+    [get_bd_pins ps_axi_periph/M05_ACLK] [get_bd_pins axi_dma_0/s_axi_lite_aclk] [get_bd_pins rst_ps_99M/slowest_sync_clk] \
+    [get_bd_pins axi_ad9361_0/s_axi_aclk] [get_bd_pins axi_ad9361_1/s_axi_aclk] [get_bd_pins axi_ad9361_2/s_axi_aclk] \
+    [get_bd_pins axi_ad9361_3/s_axi_aclk] [get_bd_ports axil_clk]
+  set_property CONFIG.FREQ_HZ 99999992 [get_bd_ports axil_clk]
+  set_property CONFIG.FREQ_HZ 99999992 [get_bd_intf_ports m_sdr_ctrl]
+  catch {set_property CONFIG.FREQ_HZ 99999992 [get_bd_intf_pins ps_axi_periph/M05_AXI]}
+
+  connect_bd_net [get_bd_pins ps/pl_clk1] [get_bd_pins ps/saxihpc0_fpd_aclk] [get_bd_pins axi_smc/aclk] \
+    [get_bd_pins axi_dma_0/m_axi_mm2s_aclk] [get_bd_pins axi_dma_0/m_axi_s2mm_aclk] \
+    [get_bd_pins rst_ps_249M/slowest_sync_clk] [get_bd_ports bus_clk]
+  set_property CONFIG.FREQ_HZ 250000000 [get_bd_ports bus_clk]
+  set_property CONFIG.FREQ_HZ 250000000 [get_bd_intf_ports multi_chan_rx]
+  catch {set_property CONFIG.FREQ_HZ 250000000 [get_bd_intf_pins axi_dma_0/S_AXIS_S2MM]}
+
+  connect_bd_net [get_bd_pins ps/pl_clk2] [get_bd_pins rst_ps_99M1/slowest_sync_clk] \
+    [get_bd_pins axi_ad9361_0/delay_clk] [get_bd_pins axi_ad9361_1/delay_clk] \
+    [get_bd_pins axi_ad9361_2/delay_clk] [get_bd_pins axi_ad9361_3/delay_clk]
+
+  connect_bd_net [get_bd_pins ps/pl_resetn0] [get_bd_pins rst_ps_99M/ext_reset_in] \
+    [get_bd_pins rst_ps_249M/ext_reset_in] [get_bd_pins rst_ps_99M1/ext_reset_in]
+  connect_bd_net [get_bd_pins rst_ps_99M/peripheral_aresetn] [get_bd_pins ps_axi_periph/S00_ARESETN] \
+    [get_bd_pins ps_axi_periph/ARESETN] [get_bd_pins ps_axi_periph/M00_ARESETN] [get_bd_pins ps_axi_periph/M01_ARESETN] \
+    [get_bd_pins ps_axi_periph/M02_ARESETN] [get_bd_pins ps_axi_periph/M03_ARESETN] [get_bd_pins ps_axi_periph/M04_ARESETN] \
+    [get_bd_pins ps_axi_periph/M05_ARESETN] [get_bd_pins axi_dma_0/axi_resetn] [get_bd_pins axi_ad9361_0/s_axi_aresetn] \
+    [get_bd_pins axi_ad9361_1/s_axi_aresetn] [get_bd_pins axi_ad9361_2/s_axi_aresetn] [get_bd_pins axi_ad9361_3/s_axi_aresetn] \
+    [get_bd_ports axil_rst_n]
+  connect_bd_net [get_bd_pins rst_ps_249M/peripheral_aresetn] [get_bd_pins axi_smc/aresetn]
+  connect_bd_net [get_bd_pins axi_dma_0/s2mm_prmry_reset_out_n] [get_bd_ports s2mm_rst_n]
+
+  connect_bd_net [get_bd_pins axi_dma_0/mm2s_introut] [get_bd_pins xlconcat_0/In0]
+  connect_bd_net [get_bd_pins axi_dma_0/s2mm_introut] [get_bd_pins xlconcat_0/In1]
+  connect_bd_net [get_bd_pins xlconcat_0/dout] [get_bd_pins ps/pl_ps_irq0]
+
+  connect_bd_net [get_bd_ports gpio_i] [get_bd_pins ps/emio_gpio_i]
+  connect_bd_net [get_bd_pins ps/emio_gpio_o] [get_bd_ports gpio_o]
+  connect_bd_net [get_bd_pins ps/emio_gpio_t] [get_bd_ports gpio_t]
+  connect_bd_net [get_bd_pins ps/emio_spi0_sclk_o] [get_bd_ports spi_sclk]
+  connect_bd_net [get_bd_pins ps/emio_spi0_m_o] [get_bd_ports spi_mosi]
+  connect_bd_net [get_bd_ports spi_miso] [get_bd_pins ps/emio_spi0_m_i]
+  connect_bd_net [get_bd_pins ps/emio_spi0_ss_o_n] [get_bd_ports spi_csn_0]
+  connect_bd_net [get_bd_pins ps/emio_spi0_ss1_o_n] [get_bd_ports spi_csn_1]
+  connect_bd_net [get_bd_pins ps/emio_spi0_ss2_o_n] [get_bd_ports spi_csn_2]
+  connect_bd_net [get_bd_pins xlconstant_0/dout] [get_bd_pins ps/emio_spi0_sclk_i] [get_bd_pins ps/emio_spi0_s_i] \
+    [get_bd_pins axi_ad9361_0/up_enable] [get_bd_pins axi_ad9361_0/up_txnrx] [get_bd_pins axi_ad9361_1/up_enable] \
+    [get_bd_pins axi_ad9361_1/up_txnrx] [get_bd_pins axi_ad9361_2/dac_dunf] [get_bd_pins axi_ad9361_2/up_enable] \
+    [get_bd_pins axi_ad9361_2/up_txnrx] [get_bd_pins axi_ad9361_3/up_enable] [get_bd_pins axi_ad9361_3/up_txnrx]
+  connect_bd_net [get_bd_pins xlconstant_1/dout] [get_bd_pins ps/emio_spi0_ss_i_n]
+
+  for {set i 0} {$i < 4} {incr i} {
+    connect_bd_net [get_bd_ports ch${i}_rx_clk_in_p]   [get_bd_pins axi_ad9361_${i}/rx_clk_in_p]
+    connect_bd_net [get_bd_ports ch${i}_rx_clk_in_n]   [get_bd_pins axi_ad9361_${i}/rx_clk_in_n]
+    connect_bd_net [get_bd_ports ch${i}_rx_frame_in_p] [get_bd_pins axi_ad9361_${i}/rx_frame_in_p]
+    connect_bd_net [get_bd_ports ch${i}_rx_frame_in_n] [get_bd_pins axi_ad9361_${i}/rx_frame_in_n]
+    connect_bd_net [get_bd_ports ch${i}_rx_data_in_p]  [get_bd_pins axi_ad9361_${i}/rx_data_in_p]
+    connect_bd_net [get_bd_ports ch${i}_rx_data_in_n]  [get_bd_pins axi_ad9361_${i}/rx_data_in_n]
+    connect_bd_net [get_bd_pins axi_ad9361_${i}/l_clk] [get_bd_pins axi_ad9361_${i}/clk] [get_bd_ports ch${i}_ad9361_clk]
+    connect_bd_net [get_bd_pins axi_ad9361_${i}/adc_valid_i0] [get_bd_ports ch${i}_adc_valid]
+    foreach sig {i0 i1 q0 q1} {
+      connect_bd_net [get_bd_pins axi_ad9361_${i}/adc_data_${sig}] [get_bd_ports ch${i}_adc_data_${sig}]
+    }
+  }
+
+  connect_bd_net [get_bd_pins axi_ad9361_0/rst] [get_bd_ports ch0_ad9361_rst]
+  foreach sig {i0 i1 q0 q1} {
+    connect_bd_net [get_bd_ports ch2_dac_data_${sig}] [get_bd_pins axi_ad9361_2/dac_data_${sig}]
+  }
+  connect_bd_net [get_bd_pins axi_ad9361_2/dac_valid_i0] [get_bd_ports ch2_dac_valid]
+  connect_bd_net [get_bd_pins axi_ad9361_2/tx_clk_out_p]   [get_bd_ports ch2_tx_clk_out_p]
+  connect_bd_net [get_bd_pins axi_ad9361_2/tx_clk_out_n]   [get_bd_ports ch2_tx_clk_out_n]
+  connect_bd_net [get_bd_pins axi_ad9361_2/tx_frame_out_p] [get_bd_ports ch2_tx_frame_out_p]
+  connect_bd_net [get_bd_pins axi_ad9361_2/tx_frame_out_n] [get_bd_ports ch2_tx_frame_out_n]
+  connect_bd_net [get_bd_pins axi_ad9361_2/tx_data_out_p]  [get_bd_ports ch2_tx_data_out_p]
+  connect_bd_net [get_bd_pins axi_ad9361_2/tx_data_out_n]  [get_bd_ports ch2_tx_data_out_n]
+
+  assign_bd_address
+  set_property offset 0x80000000 [get_bd_addr_segs {ps/Data/SEG_axi_ad9361_0_axi_lite}]
+  set_property offset 0x80010000 [get_bd_addr_segs {ps/Data/SEG_axi_ad9361_1_axi_lite}]
+  set_property offset 0x80020000 [get_bd_addr_segs {ps/Data/SEG_axi_ad9361_2_axi_lite}]
+  set_property offset 0x80030000 [get_bd_addr_segs {ps/Data/SEG_axi_ad9361_3_axi_lite}]
+  set_property offset 0x80040000 [get_bd_addr_segs {ps/Data/SEG_axi_dma_0_Reg}]
+  catch {set_property offset 0x80050000 [get_bd_addr_segs {ps/Data/SEG_m_sdr_ctrl_Reg}]}
+
+  validate_bd_design
+  save_bd_design
+}

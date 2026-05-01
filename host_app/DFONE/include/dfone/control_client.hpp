@@ -1,0 +1,51 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "dfone/protocol.hpp"
+
+namespace dfone {
+
+class ControlClient {
+public:
+    explicit ControlClient(DeviceEndpoint endpoint);
+
+    bool connect();
+    void disconnect();
+
+    bool is_connected() const;
+    const DeviceEndpoint &endpoint() const;
+
+    bool set_rx_gain(std::uint32_t gain_db);
+    bool set_tx_attenuation(std::uint32_t atten_db);
+    bool set_tx_cal_source(std::uint32_t source);
+    bool set_ref_clock_source(std::uint32_t source);
+    bool configure_adf4002();
+    bool set_sample_rate(std::uint32_t sample_rate_hz);
+    bool set_rx_lo_frequency(std::uint64_t rx_lo_hz);
+    bool set_calibration_rx_lo_frequency(std::uint64_t rx_lo_hz);
+    bool set_tx_lo_frequency(std::uint64_t tx_lo_hz);
+    bool set_rf_switch(RfSwitchMode mode);
+    bool set_factory_phase(const std::array<std::int16_t, kPhaseCompCount> &phase_comp);
+    bool request_internal_uncalibrated_iq(IqCapture &capture, std::size_t sample_count = 0);
+    bool request_external_uncalibrated_iq(IqCapture &capture, std::size_t sample_count = 0);
+    bool request_synchronized_iq(IqCapture &capture, std::size_t sample_count = 0);
+    bool request_uncorrected_iq(IqCapture &capture, std::size_t sample_count = 0);
+
+private:
+    bool send_command(CommandAddress addr, std::uint32_t value);
+    bool send_command_for_capture(CommandAddress addr, std::uint32_t value, IqCapture &capture);
+    bool send_command_frame(CommandAddress addr, std::uint32_t value);
+    bool read_packet(PacketHeader &header, std::vector<std::uint8_t> &payload);
+    bool read_response(std::uint64_t &response);
+
+    DeviceEndpoint endpoint_;
+    int socket_fd_ = -1;
+    std::uint16_t next_seq_ = 0;
+    bool connected_ = false;
+};
+
+}  // namespace dfone

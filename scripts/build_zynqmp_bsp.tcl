@@ -5,6 +5,8 @@ set fsbl_proc [lindex $argv 3]
 set pmufw_proc [lindex $argv 4]
 set fsbl_stdio [lindex $argv 5]
 set pmufw_stdio [lindex $argv 6]
+set fsbl_boot_profile [lindex $argv 7]
+set fsbl_debug_level [lindex $argv 8]
 
 if {$fsbl_stdio eq ""} {
 	set fsbl_stdio "psu_uart_0"
@@ -14,20 +16,51 @@ if {$pmufw_stdio eq ""} {
 	set pmufw_stdio $fsbl_stdio
 }
 
-proc enable_fsbl_debug {cfg_path} {
+if {$fsbl_boot_profile eq ""} {
+	set fsbl_boot_profile "full"
+}
+
+if {$fsbl_debug_level eq ""} {
+	set fsbl_debug_level "off"
+}
+
+proc configure_fsbl_debug {cfg_path level} {
 	if {![file exists $cfg_path]} {
 		return
+	}
+
+	switch -- $level {
+		off {
+			return
+		}
+		basic {
+			set replacements [list \
+				"#define FSBL_DEBUG_VAL              (0U)" "#define FSBL_DEBUG_VAL              (1U)" \
+			]
+		}
+		info {
+			set replacements [list \
+				"#define FSBL_DEBUG_VAL              (0U)" "#define FSBL_DEBUG_VAL              (1U)" \
+				"#define FSBL_DEBUG_INFO_VAL         (0U)" "#define FSBL_DEBUG_INFO_VAL         (1U)" \
+			]
+		}
+		detailed {
+			set replacements [list \
+				"#define FSBL_DEBUG_VAL              (0U)" "#define FSBL_DEBUG_VAL              (1U)" \
+				"#define FSBL_DEBUG_INFO_VAL         (0U)" "#define FSBL_DEBUG_INFO_VAL         (1U)" \
+				"#define FSBL_DEBUG_DETAILED_VAL     (0U)" "#define FSBL_DEBUG_DETAILED_VAL     (1U)" \
+			]
+		}
+		default {
+			error "unsupported FSBL debug level: $level"
+		}
 	}
 
 	set fd [open $cfg_path r]
 	set data [read $fd]
 	close $fd
 
-	set data [string map [list \
-		"#define FSBL_DEBUG_VAL              (0U)" "#define FSBL_DEBUG_VAL              (1U)" \
-		"#define FSBL_DEBUG_INFO_VAL         (0U)" "#define FSBL_DEBUG_INFO_VAL         (1U)" \
-		"#define FSBL_DEBUG_DETAILED_VAL     (0U)" "#define FSBL_DEBUG_DETAILED_VAL     (1U)" \
-	] $data]
+	set data [string map $replacements $data]
 
 	set fd [open $cfg_path w]
 	puts -nonewline $fd $data
@@ -59,8 +92,46 @@ proc relocate_fsbl_handoff {src_path} {
 	# so it does not need to live in the SDK's dedicated .handoff_params window.
 	# Put it in .bss instead, which keeps it below BL31's OCM load range.
 	rewrite_file $src_path [list \
-		{__attribute__((section (".handoff_params")));} {__attribute__((section (".bss.handoff_params")));} \
+		{section (".handoff_params")} {section (".bss.handoff_params")} \
 	]
+}
+
+proc configure_fsbl_boot_profile {cfg_path profile} {
+	if {![file exists $cfg_path]} {
+		return
+	}
+
+	switch -- $profile {
+		full {
+			return
+		}
+		sd {
+			# DFONE SD boot loads BOOT.BIN partitions from SD and programs PL later
+			# from U-Boot, so FSBL can omit unused boot and security paths to fit OCM.
+			rewrite_file $cfg_path [list \
+				"#define FSBL_NAND_EXCLUDE_VAL\t\t\t(0U)" "#define FSBL_NAND_EXCLUDE_VAL\t\t\t(1U)" \
+				"#define FSBL_QSPI_EXCLUDE_VAL\t\t\t(0U)" "#define FSBL_QSPI_EXCLUDE_VAL\t\t\t(1U)" \
+				"#define FSBL_SECURE_EXCLUDE_VAL\t\t\t(0U)" "#define FSBL_SECURE_EXCLUDE_VAL\t\t\t(1U)" \
+				"#define FSBL_BS_EXCLUDE_VAL\t\t\t\t(0U)" "#define FSBL_BS_EXCLUDE_VAL\t\t\t\t(1U)" \
+				"#define FSBL_WDT_EXCLUDE_VAL\t\t\t(0U)" "#define FSBL_WDT_EXCLUDE_VAL\t\t\t(1U)" \
+				"#define FSBL_FORCE_ENC_EXCLUDE_VAL\t\t(0U)" "#define FSBL_FORCE_ENC_EXCLUDE_VAL\t\t(1U)" \
+			]
+		}
+		qspi {
+			# QSPI boot must keep QSPI and bitstream loading enabled, but can omit
+			# unrelated boot and security paths to keep FSBL within OCM.
+			rewrite_file $cfg_path [list \
+				"#define FSBL_NAND_EXCLUDE_VAL\t\t\t(0U)" "#define FSBL_NAND_EXCLUDE_VAL\t\t\t(1U)" \
+				"#define FSBL_SD_EXCLUDE_VAL\t\t\t\t(0U)" "#define FSBL_SD_EXCLUDE_VAL\t\t\t\t(1U)" \
+				"#define FSBL_SECURE_EXCLUDE_VAL\t\t\t(0U)" "#define FSBL_SECURE_EXCLUDE_VAL\t\t\t(1U)" \
+				"#define FSBL_WDT_EXCLUDE_VAL\t\t\t(0U)" "#define FSBL_WDT_EXCLUDE_VAL\t\t\t(1U)" \
+				"#define FSBL_FORCE_ENC_EXCLUDE_VAL\t\t(0U)" "#define FSBL_FORCE_ENC_EXCLUDE_VAL\t\t(1U)" \
+			]
+		}
+		default {
+			error "unsupported FSBL boot profile: $profile"
+		}
+	}
 }
 
 proc uart_baseaddr {inst} {
@@ -110,47 +181,50 @@ proc export_elf {src_candidates dst} {
 }
 
 if {$hw eq "" || $out_dir eq "" || $fsbl_proc eq "" || $pmufw_proc eq ""} {
-	puts "usage: xsct build_zynqmp_bsp.tcl <hw.hdf|hw.xsa> <out_dir> <embeddedsw_repo> <fsbl_proc> <pmufw_proc> ?<fsbl_stdio>? ?<pmufw_stdio>?"
+	puts "usage: xsct build_zynqmp_bsp.tcl <hw.hdf|hw.xsa> <out_dir> <embeddedsw_repo> <fsbl_proc> <pmufw_proc> ?<fsbl_stdio>? ?<pmufw_stdio>? ?<fsbl_boot_profile>? ?<fsbl_debug_level>?"
 	exit 1
 }
 
 if {[file exists $out_dir]} {
 	file delete -force $out_dir
 }
-file mkdir $out_dir
-
-setws $out_dir
 if {$repo_dir ne ""} {
-	if {[llength [info commands repo]] > 0} {
-		repo -set $repo_dir
-	} elseif {[llength [info commands set_user_repo_path]] > 0} {
-		set_user_repo_path $repo_dir
-	} elseif {[llength [info commands sdk]] > 0} {
-		sdk set_user_repo_path $repo_dir
-	} else {
-		error "unable to set embeddedsw repo path for xsct"
-	}
+	hsi::set_repo_path $repo_dir
 }
 
-createhw -name hw_0 -hwspec $hw
+file mkdir $out_dir
+set hw_dir [file join $out_dir hw_0]
+set fsbl_dir [file join $hw_dir zynqmp_fsbl]
+set pmufw_dir [file join $hw_dir zynqmp_pmufw]
 
-createapp -name fsbl -app {Zynq MP FSBL} -hwproject hw_0 -proc $fsbl_proc -os standalone -lang C
-configapp -app fsbl build-config release
+hsi::open_hw_design $hw
 
-createapp -name pmufw -app {ZynqMP PMU Firmware} -hwproject hw_0 -proc $pmufw_proc -os standalone -lang C
-configapp -app pmufw build-config release
+hsi::create_sw_design fsbl_sw -proc $fsbl_proc -os standalone
+hsi::add_library xilffs
+hsi::add_library xilsecure
+hsi::add_library xilpm
+hsi::generate_app -dir $fsbl_dir -app zynqmp_fsbl
+hsi::close_sw_design [hsi::current_sw_design]
 
-enable_fsbl_debug [file join $out_dir hw_0 zynqmp_fsbl xfsbl_config.h]
-enable_fsbl_debug [file join $out_dir fsbl src xfsbl_config.h]
-relocate_fsbl_handoff [file join $out_dir hw_0 zynqmp_fsbl xfsbl_image_header.c]
-relocate_fsbl_handoff [file join $out_dir fsbl src xfsbl_image_header.c]
+hsi::create_sw_design pmufw_sw -proc $pmufw_proc -os standalone
+hsi::add_library xilfpga
+hsi::add_library xilsecure
+hsi::add_library xilskey
+hsi::generate_app -dir $pmufw_dir -app zynqmp_pmufw
+hsi::close_sw_design [hsi::current_sw_design]
+
+hsi::close_hw_design [hsi::current_hw_design]
+
+configure_fsbl_boot_profile [file join $fsbl_dir xfsbl_config.h] $fsbl_boot_profile
+configure_fsbl_debug [file join $fsbl_dir xfsbl_config.h] $fsbl_debug_level
+relocate_fsbl_handoff [file join $fsbl_dir xfsbl_image_header.c]
 configure_stdio \
-	[file join $out_dir hw_0 zynqmp_fsbl zynqmp_fsbl_bsp system.mss] \
-	[file join $out_dir hw_0 zynqmp_fsbl zynqmp_fsbl_bsp psu_cortexa53_0 include xparameters.h] \
+	[file join $fsbl_dir zynqmp_fsbl_bsp fsbl_sw.mss] \
+	[file join $fsbl_dir zynqmp_fsbl_bsp $fsbl_proc include xparameters.h] \
 	$fsbl_stdio $fsbl_stdio
 configure_stdio \
-	[file join $out_dir hw_0 zynqmp_pmufw zynqmp_pmufw_bsp system.mss] \
-	[file join $out_dir hw_0 zynqmp_pmufw zynqmp_pmufw_bsp psu_pmu_0 include xparameters.h] \
+	[file join $pmufw_dir zynqmp_pmufw_bsp pmufw_sw.mss] \
+	[file join $pmufw_dir zynqmp_pmufw_bsp $pmufw_proc include xparameters.h] \
 	$pmufw_stdio $pmufw_stdio
 
 exit

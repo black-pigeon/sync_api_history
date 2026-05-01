@@ -41,13 +41,18 @@ SAFE_ENV = env -u LD_LIBRARY_PATH
 SUBMAKE_ENV = env -u BOARD -u MAKEFLAGS -u MFLAGS
 STAMP_DIR := $(BUILD_DIR)/.stamps
 UBOOT_BUILD_FLAGS := $(if $(UBOOT_DTS_NAME),DEVICE_TREE=$(UBOOT_DTS_NAME))
-VITIS_AARCH64_LINUX_DIR := $(patsubst %/bin/aarch64-linux-gnu-,%,$(CROSS_COMPILE))
+XILINX_VERSION ?= 2022.2
+VITIS_AARCH64_LINUX_DIR ?= $(if $(filter /%,$(CROSS_COMPILE)),$(patsubst %/bin/aarch64-linux-gnu-,%,$(CROSS_COMPILE)),/opt/Xilinx/Vitis/$(XILINX_VERSION)/gnu/aarch64/lin/aarch64-linux)
 
 FETCH_SCRIPT := $(CURDIR)/scripts/fetch_repo.sh
 DTC_PATCH_SCRIPT := $(CURDIR)/scripts/patch_legacy_dtc.sh
 UBOOT_DTS_SYNC_SCRIPT := $(CURDIR)/scripts/sync_u_boot_dts.sh
 CONSOLE_RENDER_SCRIPT := $(CURDIR)/scripts/render_ps_uart_config.py
 BUILDROOT_RELOCATION_CHECK_SCRIPT := $(CURDIR)/scripts/check_buildroot_output_relocation.sh
+SOURCE_RESET_SCRIPT := $(CURDIR)/scripts/reset_shared_sources.sh
+SOURCE_BOARD_GUARD_SCRIPT := $(CURDIR)/scripts/check_shared_source_board.sh
+ACTIVE_BOARD_FILE := $(SOURCE_STAMP_DIR)/active-board
+SOURCE_PATCH_BOARD ?= $(shell if [ -f "$(ACTIVE_BOARD_FILE)" ]; then cat "$(ACTIVE_BOARD_FILE)"; else printf '%s' "$(BOARD)"; fi)
 
 HARDWARE_FILE := $(BUILD_DIR)/$(notdir $(HW_FILE))
 BITSTREAM_FILE := $(BUILD_DIR)/$(notdir $(HW_BIT))
@@ -74,6 +79,8 @@ SD_DIR := $(BUILD_DIR)/sd
 QSPI_DIR := $(BUILD_DIR)/qspi
 QSPI_IMAGE := $(QSPI_DIR)/flash_$(BOARD).bin
 QSPI_LAYOUT := $(QSPI_DIR)/layout.txt
+QSPI_BOOT_BIN_FILE := $(QSPI_DIR)/BOOT.BIN
+QSPI_IMAGE_UB_FILE := $(QSPI_DIR)/image.ub
 SD_BITSTREAM_FILE = $(if $(strip $(SD_BITSTREAM_NAME)),$(SD_DIR)/$(SD_BITSTREAM_NAME))
 CONSOLE_DIR := $(BUILD_DIR)/console-uart$(CONSOLE_UART)
 CONSOLE_STAMP := $(STAMP_DIR)/console-uart$(CONSOLE_UART)
@@ -86,6 +93,8 @@ RENDERED_UBOOT_DTS_SOURCE := $(if $(and $(UBOOT_DTS_NAME),$(UBOOT_DTS_SOURCE)),$
 ACTIVE_UBOOT_DTS_SOURCE := $(if $(RENDERED_UBOOT_DTS_SOURCE),$(RENDERED_UBOOT_DTS_SOURCE),$(UBOOT_DTS_SOURCE))
 LINUX_PATCH_FILES := $(sort $(wildcard $(BOARD_DIR)/patches/linux/*.patch))
 BUILDROOT_PATCH_FILES := $(sort $(wildcard $(BOARD_DIR)/patches/buildroot/*.patch))
+ROOTFS_OVERLAY_FILES := $(shell if [ -d "$(BOARD_BUILDROOT_DIR)/rootfs-overlay" ]; then find "$(BOARD_BUILDROOT_DIR)/rootfs-overlay" -type f -o -type l | sort; fi)
+BOARD_LINUX_FILES := $(shell if [ -d "$(BOARD_LINUX_DIR)" ]; then find "$(BOARD_LINUX_DIR)" \( -type f -o -type l \) ! -name '*.o' ! -name '*.cmd' ! -name '.*.cmd' ! -name 'built-in.a' ! -name 'modules.*' | sort; fi)
 U_BOOT_STAMP := $(STAMP_DIR)/u-boot-uart$(CONSOLE_UART)
 U_BOOT_CONFIG_STAMP := $(STAMP_DIR)/u-boot-config-uart$(CONSOLE_UART)
 BSP_STAMP := $(STAMP_DIR)/sdk-uart$(CONSOLE_UART)
@@ -100,9 +109,9 @@ ATF_FETCH_STAMP := $(SOURCE_STAMP_DIR)/arm-trusted-firmware-$(ATF_REPO_REF).stam
 EMBEDDEDSW_FETCH_STAMP := $(SOURCE_STAMP_DIR)/embeddedsw-$(EMBEDDEDSW_REPO_REF).stamp
 DEVICE_TREE_FETCH_STAMP := $(SOURCE_STAMP_DIR)/device-tree-xlnx-$(DEVICE_TREE_REPO_REF).stamp
 
-.PHONY: help list-boards show-config scaffold-board purge-sources all fetch repos toolchain rootfs ramdisk kernel u-boot fsbl pmufw atf dt imageub bootbin sd qspi clean distclean
+.PHONY: help list-boards show-config scaffold-board purge-sources reset-sources check-source-board all fetch repos toolchain rootfs ramdisk kernel u-boot fsbl pmufw atf dt imageub bootbin sd qspi clean distclean
 
-all: $(BOOT_BIN) $(IMAGE_UB) sd qspi
+all: check-source-board $(BOOT_BIN) $(IMAGE_UB) sd qspi
 
 help:
 	@echo "Targets:"
@@ -110,6 +119,7 @@ help:
 	@echo "  make show-config - print resolved board configuration"
 	@echo "  make scaffold-board NAME=<board> [DESC=...] - create a new board skeleton"
 	@echo "  make purge-sources - remove fetched upstream component repositories"
+	@echo "  make reset-sources - reset shared upstream source trees before switching boards"
 	@echo "  make fetch     - clone or update all external repositories"
 	@echo "  make all       - build BOOT.BIN, image.ub, SD package and QSPI image"
 	@echo "  make sd        - assemble SD card boot files under build/<board>/sd/"
@@ -121,6 +131,7 @@ help:
 	@echo "Important variables:"
 	@echo "  BOARD=$(BOARD)"
 	@echo "  CONSOLE_UART=$(CONSOLE_UART)"
+	@echo "  SOURCE_PATCH_BOARD=$(SOURCE_PATCH_BOARD)"
 	@echo "  BUILD_DIR=$(BUILD_DIR)"
 	@echo "  BUILDROOT_O=$(BUILDROOT_O)"
 	@echo "  VIVADO_SETTINGS=$(VIVADO_SETTINGS)"
@@ -158,6 +169,25 @@ scaffold-board:
 purge-sources:
 	rm -rf buildroot-xilinx linux-xlnx u-boot-xlnx arm-trusted-firmware embeddedsw device-tree-xlnx $(SOURCE_STAMP_DIR)
 
+reset-sources:
+	bash "$(SOURCE_RESET_SCRIPT)" "$(FETCH_SCRIPT)" \
+		"$(CURDIR)/board" "$(ACTIVE_BOARD_FILE)" "$(SOURCE_PATCH_BOARD)" \
+		"$(BUILDROOT_REPO_URL)" "$(BUILDROOT_REPO_REF)" "$(BUILDROOT_DIR)" \
+		"$(LINUX_REPO_URL)" "$(LINUX_REPO_REF)" "$(CURDIR)/linux-xlnx" \
+		"$(UBOOT_REPO_URL)" "$(UBOOT_REPO_REF)" "$(CURDIR)/u-boot-xlnx" \
+		"$(ATF_REPO_URL)" "$(ATF_REPO_REF)" "$(CURDIR)/arm-trusted-firmware" \
+		"$(EMBEDDEDSW_REPO_URL)" "$(EMBEDDEDSW_REPO_REF)" "$(CURDIR)/embeddedsw" \
+		"$(DEVICE_TREE_REPO_URL)" "$(DEVICE_TREE_REPO_REF)" "$(CURDIR)/device-tree-xlnx"
+	rm -rf "$(SOURCE_STAMP_DIR)"
+	find "$(BUILD_ROOT)" -path '*/.stamps/*' -type f -delete 2>/dev/null || true
+	find "$(BUILDROOT_OUTPUT_ROOT)" -name '.defconfig-*.stamp' -type f -delete 2>/dev/null || true
+
+check-source-board: | $(SOURCE_STAMP_DIR)
+	bash "$(SOURCE_BOARD_GUARD_SCRIPT)" "$(ACTIVE_BOARD_FILE)" "$(BOARD)" \
+		"$(CURDIR)/linux-xlnx" \
+		"$(CURDIR)/u-boot-xlnx" \
+		"$(CURDIR)/buildroot-xilinx"
+
 fetch: repos $(DTC_COMPAT_STAMP)
 
 repos: \
@@ -192,7 +222,7 @@ $(DEVICE_TREE_FETCH_STAMP): | $(SOURCE_STAMP_DIR)
 	$(FETCH_SCRIPT) "$(DEVICE_TREE_REPO_URL)" "$(DEVICE_TREE_REPO_REF)" "$(CURDIR)/device-tree-xlnx"
 	touch $@
 
-$(DTC_COMPAT_STAMP): $(UBOOT_FETCH_STAMP) $(LINUX_FETCH_STAMP) $(DTC_PATCH_SCRIPT) | $(STAMP_DIR)
+$(DTC_COMPAT_STAMP): $(UBOOT_FETCH_STAMP) $(LINUX_FETCH_STAMP) $(DTC_PATCH_SCRIPT) | check-source-board $(STAMP_DIR)
 	bash "$(DTC_PATCH_SCRIPT)" "$(CURDIR)/u-boot-xlnx/scripts/dtc/dtc-lexer.l"
 	bash "$(DTC_PATCH_SCRIPT)" "$(CURDIR)/linux-xlnx/scripts/dtc/dtc-lexer.l"
 	touch $@
@@ -204,6 +234,7 @@ $(CONSOLE_STAMP): | $(STAMP_DIR)
 		'CONSOLE_UART_BASE=$(CONSOLE_UART_BASE)' \
 		'FSBL_STDIO=$(FSBL_STDIO)' \
 		'PMUFW_STDIO=$(PMUFW_STDIO)' \
+		'FSBL_DEBUG_LEVEL=$(FSBL_DEBUG_LEVEL)' \
 		'ATF_MAKE_FLAGS=$(ATF_MAKE_FLAGS)' > $@
 
 $(CONSOLE_DIR):
@@ -234,7 +265,7 @@ $(RENDERED_UBOOT_DTS_SOURCE): $(UBOOT_DTS_SOURCE) $(CONSOLE_RENDER_SCRIPT) | $(C
 	python3 "$(CONSOLE_RENDER_SCRIPT)" uboot-dts --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
 endif
 
-$(UBOOT_DTS_STAMP): $(UBOOT_FETCH_STAMP) $(ACTIVE_UBOOT_DTS_SOURCE) $(UBOOT_DTS_SYNC_SCRIPT) | $(STAMP_DIR)
+$(UBOOT_DTS_STAMP): $(UBOOT_FETCH_STAMP) $(ACTIVE_UBOOT_DTS_SOURCE) $(UBOOT_DTS_SYNC_SCRIPT) | check-source-board $(STAMP_DIR)
 	if [ -n "$(UBOOT_DTS_NAME)" ] && [ -n "$(UBOOT_DTS_SOURCE)" ]; then \
 		bash "$(UBOOT_DTS_SYNC_SCRIPT)" \
 			"$(ACTIVE_UBOOT_DTS_SOURCE)" \
@@ -249,7 +280,7 @@ toolchain: $(BUILDROOT_TOOLCHAIN_FIX_STAMP)
 $(BUILDROOT_OUTPUT_PATH_STAMP): $(BUILDROOT_RELOCATION_CHECK_SCRIPT)
 	bash "$(BUILDROOT_RELOCATION_CHECK_SCRIPT)" "$(BUILDROOT_O)" "$@"
 
-$(BUILDROOT_DEFCONFIG_STAMP): $(BUILDROOT_FETCH_STAMP) $(RENDERED_BUILDROOT_DEFCONFIG_FILE) $(BOARD_DIR)/apply-buildroot-patches.sh $(BUILDROOT_PATCH_FILES) | $(BUILDROOT_OUTPUT_PATH_STAMP)
+$(BUILDROOT_DEFCONFIG_STAMP): $(BUILDROOT_FETCH_STAMP) $(RENDERED_BUILDROOT_DEFCONFIG_FILE) $(BOARD_DIR)/apply-buildroot-patches.sh $(BUILDROOT_PATCH_FILES) | check-source-board $(BUILDROOT_OUTPUT_PATH_STAMP)
 	if [ -f "$(BOARD_DIR)/apply-buildroot-patches.sh" ]; then \
 		bash "$(BOARD_DIR)/apply-buildroot-patches.sh" "$(BUILDROOT_DIR)"; \
 	fi
@@ -270,7 +301,7 @@ $(BUILDROOT_DROPBEAR_REFRESH_STAMP): $(BUILDROOT_DEFCONFIG_STAMP) $(BUILDROOT_TO
 	fi
 	touch $@
 
-$(ROOTFS_CPIO): $(BUILDROOT_DEFCONFIG_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(BUILDROOT_DROPBEAR_REFRESH_STAMP) $(EMBEDDEDSW_FETCH_STAMP) $(RENDERED_BUILDROOT_POST_BUILD_SCRIPT) | $(BUILDROOT_OUTPUT_PATH_STAMP)
+$(ROOTFS_CPIO): $(BUILDROOT_DEFCONFIG_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(BUILDROOT_DROPBEAR_REFRESH_STAMP) $(EMBEDDEDSW_FETCH_STAMP) $(RENDERED_BUILDROOT_POST_BUILD_SCRIPT) $(ROOTFS_OVERLAY_FILES) | $(BUILDROOT_OUTPUT_PATH_STAMP)
 	$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C $(BUILDROOT_DIR) O=$(BUILDROOT_O)
 
 $(HARDWARE_FILE): $(HW_FILE) | $(BUILD_DIR)
@@ -279,7 +310,7 @@ $(HARDWARE_FILE): $(HW_FILE) | $(BUILD_DIR)
 $(BITSTREAM_FILE): $(HW_BIT) | $(BUILD_DIR)
 	cp $< $@
 
-$(LINUX_CONFIG_STAMP): $(LINUX_FETCH_STAMP) $(DTC_COMPAT_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(BOARD_DIR)/apply-linux-patches.sh $(LINUX_PATCH_FILES) | $(STAMP_DIR)
+$(LINUX_CONFIG_STAMP): $(LINUX_FETCH_STAMP) $(DTC_COMPAT_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(BOARD_DIR)/apply-linux-patches.sh $(LINUX_PATCH_FILES) $(BOARD_LINUX_FILES) | check-source-board $(STAMP_DIR)
 	# Apply Linux kernel patches if available
 	if [ -f "$(BOARD_DIR)/apply-linux-patches.sh" ]; then \
 		bash "$(BOARD_DIR)/apply-linux-patches.sh" "$(CURDIR)/linux-xlnx"; \
@@ -305,7 +336,7 @@ $(U_BOOT_STAMP): $(U_BOOT_CONFIG_STAMP) | $(STAMP_DIR)
 $(UBOOT_ELF): $(U_BOOT_STAMP) | $(BUILD_DIR)
 	cp u-boot-xlnx/u-boot.elf $@
 
-$(BL31_ELF): $(ATF_FETCH_STAMP) $(BUILDROOT_TOOLCHAIN_STAMP) $(CONSOLE_STAMP) | $(BUILD_DIR)
+$(BL31_ELF): $(ATF_FETCH_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(CONSOLE_STAMP) | $(BUILD_DIR)
 	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C arm-trusted-firmware -j $(NPROC) \
 		PLAT=$(ATF_PLAT) RESET_TO_BL31=1 CROSS_COMPILE=$(ATF_CROSS_COMPILE) \
 		CFLAGS=-fno-stack-protector \
@@ -313,10 +344,10 @@ $(BL31_ELF): $(ATF_FETCH_STAMP) $(BUILDROOT_TOOLCHAIN_STAMP) $(CONSOLE_STAMP) | 
 	cp arm-trusted-firmware/build/$(ATF_PLAT)/release/bl31/bl31.elf $@
 	cp arm-trusted-firmware/build/$(ATF_PLAT)/release/bl31.bin $(BL31_BIN)
 
-$(BSP_STAMP): $(HARDWARE_FILE) $(EMBEDDEDSW_FETCH_STAMP) scripts/build_zynqmp_bsp.tcl | $(STAMP_DIR)
+$(BSP_STAMP): $(HARDWARE_FILE) $(EMBEDDEDSW_FETCH_STAMP) scripts/build_zynqmp_bsp.tcl $(CONSOLE_STAMP) | $(STAMP_DIR)
 	test -n "$(VIVADO_SETTINGS)"
 	source "$(VIVADO_SETTINGS)" && command -v xsct >/dev/null && \
-		xsct scripts/build_zynqmp_bsp.tcl "$(HARDWARE_FILE)" "$(BUILD_DIR)/sdk" "$(CURDIR)/embeddedsw" "$(FSBL_PROC)" "$(PMUFW_PROC)" "$(FSBL_STDIO)" "$(PMUFW_STDIO)"
+		xsct scripts/build_zynqmp_bsp.tcl "$(HARDWARE_FILE)" "$(BUILD_DIR)/sdk" "$(CURDIR)/embeddedsw" "$(FSBL_PROC)" "$(PMUFW_PROC)" "$(FSBL_STDIO)" "$(PMUFW_STDIO)" "$(FSBL_BOOT_PROFILE)" "$(FSBL_DEBUG_LEVEL)"
 	touch $@
 
 $(FSBL_ELF): $(BSP_STAMP)
@@ -324,14 +355,14 @@ $(FSBL_ELF): $(BSP_STAMP)
 	source "$(VIVADO_SETTINGS)" && command -v aarch64-none-elf-gcc >/dev/null && \
 		$(MAKE) -C "$(BUILD_DIR)/sdk/hw_0/zynqmp_fsbl" clean all
 	mkdir -p "$(dir $@)"
-	cp "$(BUILD_DIR)/sdk/hw_0/zynqmp_fsbl/fsbl_a53.elf" "$@"
+	cp "$(BUILD_DIR)/sdk/hw_0/zynqmp_fsbl/executable.elf" "$@"
 
 $(PMUFW_ELF): $(BSP_STAMP)
 	test -n "$(VIVADO_SETTINGS)"
 	source "$(VIVADO_SETTINGS)" && command -v mb-gcc >/dev/null && \
 		$(MAKE) -C "$(BUILD_DIR)/sdk/hw_0/zynqmp_pmufw" clean all
 	mkdir -p "$(dir $@)"
-	cp "$(BUILD_DIR)/sdk/hw_0/zynqmp_pmufw/pmufw.elf" "$@"
+	cp "$(BUILD_DIR)/sdk/hw_0/zynqmp_pmufw/executable.elf" "$@"
 
 $(DT_SOURCE): $(HARDWARE_FILE) $(DEVICE_TREE_FETCH_STAMP) scripts/gen_dt.tcl $(RENDERED_SYSTEM_USER_DTSI) | $(DT_DIR)
 	test -n "$(VIVADO_SETTINGS)"
@@ -402,31 +433,37 @@ endif
 $(SD_DIR)/uEnv.txt: $(RENDERED_UENV_FILE) | $(SD_DIR)
 	cp $< $@
 
-sd: $(SD_DIR)/$(SD_BOOT_IMAGE_NAME) $(SD_DIR)/$(SD_KERNEL_IMAGE_NAME) $(SD_DIR)/uEnv.txt $(SD_DIR)/$(SD_DTB_NAME) $(SD_DIR)/$(SD_RAMDISK_NAME) $(SD_BITSTREAM_FILE)
+sd: check-source-board $(SD_DIR)/$(SD_BOOT_IMAGE_NAME) $(SD_DIR)/$(SD_KERNEL_IMAGE_NAME) $(SD_DIR)/uEnv.txt $(SD_DIR)/$(SD_DTB_NAME) $(SD_DIR)/$(SD_RAMDISK_NAME) $(SD_BITSTREAM_FILE)
 
 $(QSPI_LAYOUT): | $(QSPI_DIR)
 	printf '%s\n' \
 		'Raw QSPI layout:' \
-		'  0x00000000  BOOT.BIN' \
-		'  0x00400000  image.ub' \
+		'  $(QSPI_BOOT_OFFSET)  BOOT.BIN' \
+		'  $(QSPI_IMAGE_OFFSET)  image.ub' \
 		'' \
 		'Adjust offsets in board/$(BOARD)/board.mk if your flash map differs.' > $@
 
 $(QSPI_IMAGE): scripts/mkqspi_image.sh $(BOOT_BIN) $(IMAGE_UB) | $(QSPI_DIR)
 	scripts/mkqspi_image.sh "$@" "$(QSPI_TOTAL_SIZE)" "$(BOOT_BIN)" "$(IMAGE_UB)" "$(QSPI_BOOT_OFFSET)" "$(QSPI_IMAGE_OFFSET)" "$(QSPI_IMAGE_MAX_SIZE)"
 
-qspi: $(QSPI_IMAGE) $(QSPI_LAYOUT)
+$(QSPI_BOOT_BIN_FILE): $(BOOT_BIN) | $(QSPI_DIR)
+	cp $< $@
 
-kernel: $(KERNEL_IMAGE)
-u-boot: $(UBOOT_ELF)
-fsbl: $(FSBL_ELF)
-pmufw: $(PMUFW_ELF)
-atf: $(BL31_ELF)
-dt: $(DTB_FILE)
-imageub: $(IMAGE_UB)
-bootbin: $(BOOT_BIN)
-rootfs: $(ROOTFS_CPIO)
-ramdisk: $(URAMDISK_FILE)
+$(QSPI_IMAGE_UB_FILE): $(IMAGE_UB) | $(QSPI_DIR)
+	cp $< $@
+
+qspi: check-source-board $(QSPI_IMAGE) $(QSPI_BOOT_BIN_FILE) $(QSPI_IMAGE_UB_FILE) $(QSPI_LAYOUT)
+
+kernel: check-source-board $(KERNEL_IMAGE)
+u-boot: check-source-board $(UBOOT_ELF)
+fsbl: check-source-board $(FSBL_ELF)
+pmufw: check-source-board $(PMUFW_ELF)
+atf: check-source-board $(BL31_ELF)
+dt: check-source-board $(DTB_FILE)
+imageub: check-source-board $(IMAGE_UB)
+bootbin: check-source-board $(BOOT_BIN)
+rootfs: check-source-board $(ROOTFS_CPIO)
+ramdisk: check-source-board $(URAMDISK_FILE)
 
 $(BUILD_DIR):
 	mkdir -p $@

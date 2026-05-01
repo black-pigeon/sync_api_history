@@ -10,6 +10,12 @@
   - 单口 DPDK 版
   - 适合在你的 100GbE 网卡上做 `TX-only` / `RX-only` 测试
 
+另外，`host_app/DFONE/` 现在已经建了一个独立的 DFONE 上位机工程骨架：
+
+- 单独的 `CMake` 工程
+- 按 `protocol / transport / device / example` 分层
+- 当前主要用于后续 DFONE 控制口和 IQ 数据链路开发
+
 当前 FPGA 端点支持：
 
 1. `sink`

@@ -1,0 +1,5 @@
+config MY_AXI_DMA
+    bool "Enable My AXI DMA"
+    default y
+    help
+      This is the axi dma module for ps-pl communication.

@@ -2,7 +2,16 @@
 
 这个仓库用于从独立源码构建 Zynq UltraScale+ MPSoC / RFSoC 固件镜像，不依赖 PetaLinux 单体工程。
 
-当前最主要的交付对象是 `T510-AI`。如果你是第一次接手这块板子，建议按下面顺序阅读：
+当前主要交付对象包括 `T510-AI` 和 `DFONE`。
+
+如果你是第一次接手 `DFONE`，建议按下面顺序阅读：
+
+1. [docs/SOURCE_MANAGEMENT.md](docs/SOURCE_MANAGEMENT.md)
+2. [board/dfone/README.md](board/dfone/README.md)
+3. [hdl/dfone/README.md](hdl/dfone/README.md)
+4. [host_app/DFONE/README.md](host_app/DFONE/README.md)
+
+如果你是第一次接手 `T510-AI`，建议按下面顺序阅读：
 
 1. [board/t510-ai/README.md](board/t510-ai/README.md)
 2. [hdl/t510_ai/README.md](hdl/t510_ai/README.md)
@@ -31,6 +40,8 @@
   - DTG 基础设备树
 - `host_app/T510_AI_DPDK/`
   - T510-AI 的 GUI 上位机程序
+- `host_app/DFONE/`
+  - DFONE 的 CLI/GUI 上位机程序
 
 ## T510-AI 端到端链路
 

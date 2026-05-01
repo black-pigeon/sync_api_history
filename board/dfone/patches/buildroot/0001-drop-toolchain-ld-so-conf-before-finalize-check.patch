@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: DFONE Builder <dfone@example.invalid>
+Date: Sat, 25 Apr 2026 15:10:00 +0800
+Subject: [PATCH] Drop toolchain ld.so.conf before finalize check
+
+The external Vitis glibc sysroot can leave a default /etc/ld.so.conf in
+TARGET_DIR. Buildroot intentionally rejects this file during target
+finalization, so remove the generated dynamic-loader configuration before the
+sanity check runs.
+
+Signed-off-by: DFONE Builder <dfone@example.invalid>
+---
+ Makefile | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/Makefile b/Makefile
+index 8f1412c0f4..f8d3f3d4b1 100644
+--- a/Makefile
++++ b/Makefile
+@@ -760,6 +760,8 @@ ifneq ($(BR2_ENABLE_DEBUG):$(BR2_STRIP_strip),y:)
+ endif
+ 	$(STRIP_FIND_CMD) | xargs -0 $(STRIPCMD) 2>/dev/null || true
+ 	$(STRIP_FIND_SPECIAL_LIBS_CMD) | xargs -0 -r $(STRIPCMD) $(STRIP_STRIP_DEBUG) 2>/dev/null || true
++	rm -f $(TARGET_DIR)/etc/ld.so.conf
++	rm -rf $(TARGET_DIR)/etc/ld.so.conf.d
+ 
+ 	test -f $(TARGET_DIR)/etc/ld.so.conf && \
+ 		{ echo "ERROR: we shouldn't have a /etc/ld.so.conf file"; exit 1; } || true
+-- 
+2.34.1
+
