@@ -103,7 +103,7 @@ module ad9361_clock_convert(
 
     ad9361_clock_convert_fifo u_ad9361_clock_covert_fifo_rx_ch0 (
         .rst(ch0_ad9361_rst),                  // input wire rst
-        .wr_clk(rx_clk_bufg_2),            // input wire wr_clk
+        .wr_clk(ch0_ad9361_clk),            // input wire wr_clk
         .rd_clk(radio_clk),            // input wire rd_clk
         .din({ch0_adc_data_q1, ch0_adc_data_i1, ch0_adc_data_q0, ch0_adc_data_i0}),                  // input wire [63 : 0] din
         .wr_en(ch0_rx_wr_fifo_en),              // input wire wr_en

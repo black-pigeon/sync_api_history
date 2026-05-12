@@ -22,12 +22,12 @@ module internal_cal_src(
     );
 
 
-    localparam SAMPLE_SIZE = 512;
+    localparam SAMPLE_SIZE = 1024;
     wire signed [15:0] dds_i;
     wire signed [15:0] dds_q;
     wire signed [15:0] zc_i;
     wire signed [15:0] zc_q;
-    reg [8:0]   rom_addr;
+    reg [9:0]   rom_addr;
     wire signed [15:0] tx_dds_i;
     wire signed [15:0] tx_dds_q;
     dds_compiler_0 u_dds_compiler_tx (

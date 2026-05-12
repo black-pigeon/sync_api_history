@@ -1,0 +1,403 @@
+#include "dfone/session.hpp"
+
+#include <stdexcept>
+#include <utility>
+
+#include "dfone/internal/dfone_host.hpp"
+#include "dfone/internal/protocol.hpp"
+
+namespace dfone {
+namespace {
+
+DeviceEndpoint to_internal_endpoint(const DfOneEndpoint &endpoint)
+{
+    DeviceEndpoint out;
+    out.device_ip = endpoint.device_ip;
+    out.command_port = endpoint.command_port;
+    out.data_port = endpoint.data_port;
+    return out;
+}
+
+StreamConfig to_internal_config(const DfOneCaptureConfig &config)
+{
+    StreamConfig out;
+    out.sample_rate_hz = config.sample_rate_hz;
+    out.rx_gain_db = config.rx_gain_db;
+    out.ref_clock_source = static_cast<std::uint32_t>(config.reference_clock) & 0x3U;
+    out.rx_lo_hz = config.rx_lo_hz;
+    return out;
+}
+
+std::size_t payload_frames(const std::vector<std::uint8_t> &payload)
+{
+    return payload.size() / kDfOneApiBytesPerFrame;
+}
+
+}  // namespace
+
+class DfOneSession::Impl {
+public:
+    bool connect(const DfOneEndpoint &endpoint)
+    {
+        disconnect();
+        auto next_host = std::make_unique<DfOneHost>(to_internal_endpoint(endpoint));
+        if (!next_host->initialize()) {
+            last_error_ = "connect failed";
+            return false;
+        }
+
+        host_ = std::move(next_host);
+        endpoint_ = endpoint;
+        config_ = {};
+        last_error_.clear();
+        return true;
+    }
+
+    void disconnect()
+    {
+        if (host_) {
+            host_->shutdown();
+            host_.reset();
+        }
+    }
+
+    bool connected() const
+    {
+        return static_cast<bool>(host_);
+    }
+
+    bool set_work_mode(DfOneWorkMode mode)
+    {
+        if (mode == DfOneWorkMode::kIndependentAd9361) {
+            last_error_ = "independent AD9361 mode is not implemented";
+            return false;
+        }
+        config_.work_mode = mode;
+        last_error_.clear();
+        return true;
+    }
+
+    bool configure(const DfOneCaptureConfig &config)
+    {
+        if (!require_connected()) {
+            return false;
+        }
+        if (config.work_mode == DfOneWorkMode::kIndependentAd9361) {
+            last_error_ = "independent AD9361 mode is not implemented";
+            return false;
+        }
+        if (!host_->apply_stream_config(to_internal_config(config))) {
+            last_error_ = "apply capture config failed";
+            return false;
+        }
+        config_ = config;
+        last_error_.clear();
+        return true;
+    }
+
+    bool set_reference_clock(DfOneReferenceClock source)
+    {
+        if (!require_connected()) {
+            return false;
+        }
+        const auto value = static_cast<std::uint32_t>(source) & 0x3U;
+        if (!host_->set_ref_clock_source(value)) {
+            last_error_ = "set reference clock failed";
+            return false;
+        }
+        config_.reference_clock = source;
+        last_error_.clear();
+        return true;
+    }
+
+    bool set_rx_lo(std::uint64_t rx_lo_hz)
+    {
+        if (!require_connected()) {
+            return false;
+        }
+        if (!host_->set_rx_lo_frequency(rx_lo_hz)) {
+            last_error_ = "set RX LO failed";
+            return false;
+        }
+        config_.rx_lo_hz = rx_lo_hz;
+        last_error_.clear();
+        return true;
+    }
+
+    bool set_rx_gain(std::uint32_t gain_db)
+    {
+        if (!require_connected()) {
+            return false;
+        }
+        if (!host_->set_rx_gain(gain_db)) {
+            last_error_ = "set RX gain failed";
+            return false;
+        }
+        config_.rx_gain_db = gain_db;
+        last_error_.clear();
+        return true;
+    }
+
+    bool set_sample_rate(std::uint32_t sample_rate_hz)
+    {
+        if (!require_connected()) {
+            return false;
+        }
+        if (!host_->set_sample_rate(sample_rate_hz)) {
+            last_error_ = "set sample rate failed";
+            return false;
+        }
+        config_.sample_rate_hz = sample_rate_hz;
+        last_error_.clear();
+        return true;
+    }
+
+    bool capture_iq(std::size_t frames, DfOneIqCapture &out)
+    {
+        if (!require_synchronized_mode()) {
+            return false;
+        }
+
+        CaptureRequest request;
+        request.sample_count = frames;
+        request.output_path.clear();
+        request.save_to_file = false;
+        if (!host_->capture_once(request)) {
+            last_error_ = "capture calibrated IQ failed";
+            return false;
+        }
+
+        fill_capture(DfOneIqKind::kCalibrated,
+                     host_->last_capture_snapshot().synchronized_iq,
+                     out);
+        last_error_.clear();
+        return true;
+    }
+
+    bool capture_uncorrected_iq(std::size_t frames, DfOneIqCapture &out)
+    {
+        if (!require_synchronized_mode()) {
+            return false;
+        }
+
+        CaptureRequest request;
+        request.sample_count = frames;
+        request.output_path.clear();
+        request.save_to_file = false;
+        if (!host_->capture_uncorrected_once(request)) {
+            last_error_ = "capture uncorrected IQ failed";
+            return false;
+        }
+
+        fill_capture(DfOneIqKind::kUncorrected,
+                     host_->last_capture_snapshot().uncorrected_iq,
+                     out);
+        last_error_.clear();
+        return true;
+    }
+
+    const DfOneCaptureConfig &config() const
+    {
+        return config_;
+    }
+
+    const std::string &last_error() const
+    {
+        return last_error_;
+    }
+
+private:
+    bool require_connected()
+    {
+        if (host_) {
+            return true;
+        }
+        last_error_ = "not connected";
+        return false;
+    }
+
+    bool require_synchronized_mode()
+    {
+        if (!require_connected()) {
+            return false;
+        }
+        if (config_.work_mode == DfOneWorkMode::kIndependentAd9361) {
+            last_error_ = "independent AD9361 mode is not implemented";
+            return false;
+        }
+        return true;
+    }
+
+    void fill_capture(DfOneIqKind kind,
+                      const std::vector<std::uint8_t> &payload,
+                      DfOneIqCapture &out) const
+    {
+        out.kind = kind;
+        out.sample_format = DfOneIqSampleFormat::kCs16LeInterleavedChannels;
+        out.sample_rate_hz = config_.sample_rate_hz;
+        out.rx_lo_hz = config_.rx_lo_hz;
+        out.frames = payload_frames(payload);
+        out.channel_count = kDfOneApiChannelCount;
+        out.bytes_per_frame = kDfOneApiBytesPerFrame;
+        out.payload = payload;
+    }
+
+    DfOneEndpoint endpoint_{};
+    DfOneCaptureConfig config_{};
+    std::unique_ptr<DfOneHost> host_;
+    std::string last_error_;
+};
+
+DfOneSession::DfOneSession()
+    : impl_(std::make_unique<Impl>())
+{
+}
+
+DfOneSession::DfOneSession(const DfOneEndpoint &endpoint)
+    : DfOneSession()
+{
+    if (!connect(endpoint)) {
+        throw std::runtime_error(last_error().empty() ? "connect failed" : last_error());
+    }
+}
+
+DfOneSession::DfOneSession(const std::string &device_ip,
+                           std::uint16_t command_port,
+                           std::uint16_t data_port)
+    : DfOneSession()
+{
+    if (!open(device_ip, command_port, data_port)) {
+        throw std::runtime_error(last_error().empty() ? "connect failed" : last_error());
+    }
+}
+
+DfOneSession::~DfOneSession() = default;
+DfOneSession::DfOneSession(DfOneSession &&) noexcept = default;
+DfOneSession &DfOneSession::operator=(DfOneSession &&) noexcept = default;
+
+bool DfOneSession::open(const std::string &device_ip,
+                        std::uint16_t command_port,
+                        std::uint16_t data_port)
+{
+    DfOneEndpoint endpoint;
+    endpoint.device_ip = device_ip;
+    endpoint.command_port = command_port;
+    endpoint.data_port = data_port;
+    return connect(endpoint);
+}
+
+void DfOneSession::close()
+{
+    disconnect();
+}
+
+bool DfOneSession::is_open() const
+{
+    return connected();
+}
+
+bool DfOneSession::set_sample_rate_hz(std::uint32_t sample_rate_hz)
+{
+    return set_sample_rate(sample_rate_hz);
+}
+
+bool DfOneSession::set_frequency_hz(std::uint64_t rx_lo_hz)
+{
+    return set_rx_lo(rx_lo_hz);
+}
+
+bool DfOneSession::set_gain_db(std::uint32_t gain_db)
+{
+    return set_rx_gain(gain_db);
+}
+
+DfOneIqCapture DfOneSession::get_iq(std::size_t frames)
+{
+    DfOneIqCapture capture;
+    (void)capture_iq(frames, capture);
+    return capture;
+}
+
+DfOneIqCapture DfOneSession::get_uncorrected_iq(std::size_t frames)
+{
+    DfOneIqCapture capture;
+    (void)capture_uncorrected_iq(frames, capture);
+    return capture;
+}
+
+std::vector<std::uint8_t> DfOneSession::get_iq_payload(std::size_t frames)
+{
+    return get_iq(frames).payload;
+}
+
+std::vector<std::uint8_t> DfOneSession::get_uncorrected_iq_payload(std::size_t frames)
+{
+    return get_uncorrected_iq(frames).payload;
+}
+
+bool DfOneSession::connect(const DfOneEndpoint &endpoint)
+{
+    return impl_->connect(endpoint);
+}
+
+void DfOneSession::disconnect()
+{
+    impl_->disconnect();
+}
+
+bool DfOneSession::connected() const
+{
+    return impl_->connected();
+}
+
+bool DfOneSession::set_work_mode(DfOneWorkMode mode)
+{
+    return impl_->set_work_mode(mode);
+}
+
+bool DfOneSession::configure(const DfOneCaptureConfig &config)
+{
+    return impl_->configure(config);
+}
+
+bool DfOneSession::set_reference_clock(DfOneReferenceClock source)
+{
+    return impl_->set_reference_clock(source);
+}
+
+bool DfOneSession::set_rx_lo(std::uint64_t rx_lo_hz)
+{
+    return impl_->set_rx_lo(rx_lo_hz);
+}
+
+bool DfOneSession::set_rx_gain(std::uint32_t gain_db)
+{
+    return impl_->set_rx_gain(gain_db);
+}
+
+bool DfOneSession::set_sample_rate(std::uint32_t sample_rate_hz)
+{
+    return impl_->set_sample_rate(sample_rate_hz);
+}
+
+bool DfOneSession::capture_iq(std::size_t frames, DfOneIqCapture &out)
+{
+    return impl_->capture_iq(frames, out);
+}
+
+bool DfOneSession::capture_uncorrected_iq(std::size_t frames, DfOneIqCapture &out)
+{
+    return impl_->capture_uncorrected_iq(frames, out);
+}
+
+const DfOneCaptureConfig &DfOneSession::config() const
+{
+    return impl_->config();
+}
+
+const std::string &DfOneSession::last_error() const
+{
+    return impl_->last_error();
+}
+
+}  // namespace dfone

@@ -281,6 +281,7 @@ module system_top(
     wire axil_clk;
     wire axil_rst_n;
     wire s2mm_rst_n;
+    wire dma1_s2mm_rst_n;
     wire axi_sample_rst_n;
 
     wire spi0_clk;
@@ -328,13 +329,6 @@ module system_top(
     wire 	[15:0]	ch06_cal_phase ;
     wire 	[15:0]	ch07_cal_phase ;
 
-    // wire 	[15:0]	ch1_user_phase 		;
-    // wire 	[15:0]	ch2_user_phase 		;
-    // wire 	[15:0]	ch3_user_phase 		;
-    // wire 	[15:0]	ch4_user_phase 		;
-    // wire 	[15:0]	ch5_user_phase 		;
-    // wire 	[15:0]	ch6_user_phase 		;
-    // wire 	[15:0]	ch7_user_phase 		;
     wire 	[3:0]	rf_switch_sel 		;
     wire            dma_src_sel         ;
     wire            tx_pa_enable        ;
@@ -346,6 +340,13 @@ module system_top(
     wire        multi_ch_rx_tlast;
     wire        multi_ch_rx_tready;
     wire        multi_ch_rx_tvalid;
+
+
+    wire [31:0] signle_chan_rx_tdata;
+    wire [3:0]  signle_chan_rx_tkeep;
+    wire        signle_chan_rx_tlast;
+    wire        signle_chan_rx_tready;
+    wire        signle_chan_rx_tvalid;
 
     
 
@@ -718,6 +719,7 @@ module system_top(
         .axil_clk(axil_clk),
         .axil_rst_n(axil_rst_n),
         .s2mm_rst_n(s2mm_rst_n),
+        .dma1_s2mm_rst_n(dma1_s2mm_rst_n),
         .bus_clk(bus_clk),
         .gps_uart_rxd(gps_uart_rxd),
         .gps_uart_txd(),

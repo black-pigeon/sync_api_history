@@ -1,0 +1,8 @@
+bootargs=console=ttyPS0,115200 earlycon=cdns,mmio,0xff000000 root=/dev/mmcblk0p2 rootfstype=ext4 rw rootwait clk_ignore_unused
+bitstream_image=dfone_system_top.bit
+bitstream_load_address=0x30000000
+kernel_image=Image
+devicetree_image=devicetree.dtb
+kernel_load_address=0x02000000
+devicetree_load_address=0x10000000
+uenvcmd=if test -z "${boot_mmc}"; then setenv boot_mmc 0; fi; echo Booting DFONE persistent eMMC rootfs from MMC ${boot_mmc}; if fatload mmc ${boot_mmc}:1 ${bitstream_load_address} ${bitstream_image}; then fpga loadb 0 ${bitstream_load_address} ${filesize}; fi; fatload mmc ${boot_mmc}:1 ${kernel_load_address} ${kernel_image}; fatload mmc ${boot_mmc}:1 ${devicetree_load_address} ${devicetree_image}; booti ${kernel_load_address} - ${devicetree_load_address}

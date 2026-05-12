@@ -1,0 +1,315 @@
+#!/bin/sh
+set -eu
+
+EMMC_DEV="${EMMC_DEV:-/dev/mmcblk0}"
+EMMC_BOOTFS_PART="${EMMC_BOOTFS_PART:-/dev/mmcblk0p1}"
+EMMC_ROOTFS_PART="${EMMC_ROOTFS_PART:-/dev/mmcblk0p2}"
+EMMC_BOOT_PART="${EMMC_BOOT_PART:-/dev/mmcblk0boot0}"
+SD_PART="${SD_PART:-/dev/mmcblk1p1}"
+SD_MNT="${SD_MNT:-/mnt/sd}"
+EMMC_BOOT_MNT="${EMMC_BOOT_MNT:-/mnt/emmc_boot}"
+INSTALL_BOOT0=0
+SKIP_PARTITION=0
+YES=0
+SD_MOUNTED_BY_SCRIPT=0
+EMMC_BOOT_MOUNTED_BY_SCRIPT=0
+
+usage() {
+	cat <<EOF
+Usage: prepare-emmc-persistent-rootfs [--yes] [--skip-partition] [--install-boot0]
+
+Install a persistent DFONE eMMC rootfs from the current SD/package partition.
+
+Expected files on SD/package partition:
+  BOOT.BIN
+  Image
+  devicetree.dtb
+  dfone_system_top.bit
+  uEnv-emmc.txt
+  rootfs.ext4
+
+Defaults:
+  EMMC_DEV=$EMMC_DEV
+  EMMC_BOOTFS_PART=$EMMC_BOOTFS_PART
+  EMMC_ROOTFS_PART=$EMMC_ROOTFS_PART
+  EMMC_BOOT_PART=$EMMC_BOOT_PART
+  SD_PART=$SD_PART
+
+Environment overrides:
+  EMMC_DEV=/dev/mmcblk0
+  EMMC_BOOTFS_PART=/dev/mmcblk0p1
+  EMMC_ROOTFS_PART=/dev/mmcblk0p2
+  EMMC_BOOT_PART=/dev/mmcblk0boot0
+  SD_PART=/dev/mmcblk1p1
+  SD_MNT=/mnt/sd
+  EMMC_BOOT_MNT=/mnt/emmc_boot
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--yes|-y)
+			YES=1
+			;;
+		--skip-partition)
+			SKIP_PARTITION=1
+			;;
+		--install-boot0)
+			INSTALL_BOOT0=1
+			;;
+		--help|-h)
+			usage
+			exit 0
+			;;
+		*)
+			echo "Unknown argument: $1" >&2
+			usage >&2
+			exit 2
+			;;
+	esac
+	shift
+done
+
+require_cmd() {
+	if ! command -v "$1" >/dev/null 2>&1; then
+		echo "Missing command: $1" >&2
+		exit 1
+	fi
+}
+
+find_mkfs_fat() {
+	for cmd in mkfs.vfat mkfs.fat mkdosfs; do
+		if command -v "$cmd" >/dev/null 2>&1; then
+			echo "$cmd"
+			return 0
+		fi
+	done
+
+	echo "Missing FAT formatter: install dosfstools." >&2
+	return 1
+}
+
+block_type() {
+	local name
+	name="$(basename "$1")"
+	if [ -r "/sys/block/$name/device/type" ]; then
+		cat "/sys/block/$name/device/type"
+	else
+		echo "unknown"
+	fi
+}
+
+confirm() {
+	if [ "$YES" -eq 1 ]; then
+		return 0
+	fi
+	printf "Continue? Type YES: "
+	read -r answer
+	[ "$answer" = "YES" ]
+}
+
+reread_partitions() {
+	if command -v partprobe >/dev/null 2>&1; then
+		partprobe "$EMMC_DEV" >/dev/null 2>&1 || true
+	fi
+	if command -v blockdev >/dev/null 2>&1; then
+		blockdev --rereadpt "$EMMC_DEV" >/dev/null 2>&1 || true
+	fi
+	sleep 1
+}
+
+cleanup_mounts() {
+	if [ "$EMMC_BOOT_MOUNTED_BY_SCRIPT" -eq 1 ]; then
+		umount "$EMMC_BOOT_MNT" >/dev/null 2>&1 || true
+	fi
+	if [ "$SD_MOUNTED_BY_SCRIPT" -eq 1 ]; then
+		umount "$SD_MNT" >/dev/null 2>&1 || true
+	fi
+}
+
+is_mounted_at() {
+	awk -v mnt="$1" '$2 == mnt { found = 1 } END { exit found ? 0 : 1 }' /proc/mounts
+}
+
+mounted_source_at() {
+	awk -v mnt="$1" '$2 == mnt { print $1; exit }' /proc/mounts
+}
+
+install_boot0() {
+	local boot_sysfs boot_size_sectors boot_size_bytes bootbin_size
+
+	require_cmd dd
+	require_cmd mmc
+	require_cmd wc
+
+	if [ ! -b "$EMMC_BOOT_PART" ]; then
+		echo "Missing eMMC boot partition: $EMMC_BOOT_PART" >&2
+		exit 1
+	fi
+
+	boot_sysfs="/sys/block/$(basename "$EMMC_BOOT_PART")"
+	if [ ! -w "$boot_sysfs/force_ro" ]; then
+		echo "Missing writable force_ro control: $boot_sysfs/force_ro" >&2
+		exit 1
+	fi
+
+	if [ -r "$boot_sysfs/size" ]; then
+		boot_size_sectors="$(cat "$boot_sysfs/size")"
+		boot_size_bytes=$((boot_size_sectors * 512))
+		bootbin_size="$(wc -c < "$SD_MNT/BOOT.BIN")"
+		if [ "$bootbin_size" -gt "$boot_size_bytes" ]; then
+			echo "BOOT.BIN is larger than $EMMC_BOOT_PART: $bootbin_size > $boot_size_bytes bytes" >&2
+			exit 1
+		fi
+	fi
+
+	echo "Installing BOOT.BIN to $EMMC_BOOT_PART..."
+	echo 0 > "$boot_sysfs/force_ro"
+	dd if="$SD_MNT/BOOT.BIN" of="$EMMC_BOOT_PART" bs=512 conv=fsync
+	sync
+	echo 1 > "$boot_sysfs/force_ro"
+
+	echo "Selecting eMMC boot0 as the boot partition..."
+	mmc bootpart enable 1 1 "$EMMC_DEV"
+}
+
+if [ "$(id -u)" -ne 0 ]; then
+	echo "Run as root." >&2
+	exit 1
+fi
+
+case "$EMMC_DEV" in
+	*boot*|*rpmb*)
+		echo "Refusing to operate on eMMC special device: $EMMC_DEV" >&2
+		exit 1
+		;;
+esac
+
+if [ ! -b "$EMMC_DEV" ]; then
+	echo "Missing eMMC block device: $EMMC_DEV" >&2
+	exit 1
+fi
+
+if [ ! -b "$SD_PART" ]; then
+	echo "Missing SD/package partition: $SD_PART" >&2
+	exit 1
+fi
+
+echo "Detected block devices:"
+for d in /sys/block/mmcblk*; do
+	[ -e "$d" ] || continue
+	name="$(basename "$d")"
+	printf "  /dev/%s: %s\n" "$name" "$(block_type "/dev/$name")"
+done
+
+echo
+echo "This will install a persistent rootfs to:"
+echo "  boot files: $EMMC_BOOTFS_PART"
+echo "  rootfs:     $EMMC_ROOTFS_PART"
+echo "  source:     $SD_PART"
+if [ "$SKIP_PARTITION" -eq 0 ]; then
+	echo "WARNING: $EMMC_DEV partition table and data will be overwritten."
+else
+	echo "Using existing partition table; $EMMC_BOOTFS_PART and $EMMC_ROOTFS_PART must already exist."
+fi
+if [ "$INSTALL_BOOT0" -eq 1 ]; then
+	echo "WARNING: $EMMC_BOOT_PART will be overwritten with BOOT.BIN and selected for eMMC boot."
+fi
+
+if ! confirm; then
+	echo "Cancelled."
+	exit 1
+fi
+
+require_cmd mount
+require_cmd umount
+require_cmd cp
+require_cmd dd
+require_cmd sync
+require_cmd wc
+
+trap cleanup_mounts EXIT
+
+mkdir -p "$SD_MNT" "$EMMC_BOOT_MNT"
+cleanup_mounts
+if is_mounted_at "$SD_MNT"; then
+	echo "$SD_MNT is already mounted from $(mounted_source_at "$SD_MNT"); using it as source."
+else
+	mount "$SD_PART" "$SD_MNT"
+	SD_MOUNTED_BY_SCRIPT=1
+fi
+
+for f in BOOT.BIN Image devicetree.dtb dfone_system_top.bit uEnv-emmc.txt rootfs.ext4; do
+	if [ ! -e "$SD_MNT/$f" ]; then
+		echo "Missing required install file on source partition: $f" >&2
+		exit 1
+	fi
+done
+
+if [ "$SKIP_PARTITION" -eq 0 ]; then
+	require_cmd fdisk
+	MKFS_FAT="$(find_mkfs_fat)"
+
+	umount "$EMMC_BOOTFS_PART" >/dev/null 2>&1 || true
+	umount "$EMMC_ROOTFS_PART" >/dev/null 2>&1 || true
+
+	printf "o\nn\np\n1\n\n+256M\nt\nc\nn\np\n2\n\n\nw\n" | fdisk "$EMMC_DEV"
+	reread_partitions
+
+	if [ ! -b "$EMMC_BOOTFS_PART" ] || [ ! -b "$EMMC_ROOTFS_PART" ]; then
+		echo "Expected eMMC partitions did not appear. Reboot Linux and rerun with --skip-partition after verifying partitions." >&2
+		exit 1
+	fi
+
+	"$MKFS_FAT" -F 32 -n BOOT "$EMMC_BOOTFS_PART"
+else
+	if [ ! -b "$EMMC_BOOTFS_PART" ] || [ ! -b "$EMMC_ROOTFS_PART" ]; then
+		echo "Missing existing eMMC partitions: $EMMC_BOOTFS_PART / $EMMC_ROOTFS_PART" >&2
+		exit 1
+	fi
+	MKFS_FAT="$(find_mkfs_fat)"
+	"$MKFS_FAT" -F 32 -n BOOT "$EMMC_BOOTFS_PART"
+fi
+
+if command -v blockdev >/dev/null 2>&1; then
+	rootfs_image_size="$(wc -c < "$SD_MNT/rootfs.ext4")"
+	rootfs_part_size="$(blockdev --getsize64 "$EMMC_ROOTFS_PART" 2>/dev/null || echo 0)"
+	if [ "$rootfs_part_size" -gt 0 ] && [ "$rootfs_image_size" -gt "$rootfs_part_size" ]; then
+		echo "rootfs.ext4 is larger than $EMMC_ROOTFS_PART: $rootfs_image_size > $rootfs_part_size bytes" >&2
+		exit 1
+	fi
+fi
+
+echo "Writing rootfs.ext4 to $EMMC_ROOTFS_PART..."
+dd if="$SD_MNT/rootfs.ext4" of="$EMMC_ROOTFS_PART" bs=4M conv=fsync
+sync
+if command -v e2fsck >/dev/null 2>&1 && command -v resize2fs >/dev/null 2>&1; then
+	e2fsck -f -y "$EMMC_ROOTFS_PART"
+	resize2fs "$EMMC_ROOTFS_PART"
+	e2fsck -f -y "$EMMC_ROOTFS_PART"
+else
+	echo "Warning: e2fsck/resize2fs not found; rootfs was written but not expanded." >&2
+	echo "After booting eMMC, install/run e2fsck and resize2fs if you need to grow it." >&2
+fi
+
+mount "$EMMC_BOOTFS_PART" "$EMMC_BOOT_MNT"
+EMMC_BOOT_MOUNTED_BY_SCRIPT=1
+cp -av "$SD_MNT"/BOOT.BIN \
+	"$SD_MNT"/Image \
+	"$SD_MNT"/devicetree.dtb \
+	"$SD_MNT"/dfone_system_top.bit \
+	"$EMMC_BOOT_MNT"/
+cp -av "$SD_MNT"/uEnv-emmc.txt "$EMMC_BOOT_MNT"/uEnv.txt
+
+if [ "$INSTALL_BOOT0" -eq 1 ]; then
+	install_boot0
+fi
+
+sync
+cleanup_mounts
+trap - EXIT
+
+echo "Persistent eMMC rootfs installed:"
+echo "  boot files: $EMMC_BOOTFS_PART"
+echo "  rootfs:     $EMMC_ROOTFS_PART"
+echo "Set the board boot mode to eMMC and reset the board."

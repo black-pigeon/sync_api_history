@@ -1,0 +1,55 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <string>
+#include <vector>
+
+#include "dfone/internal/iq_processing.hpp"
+#include "dfone/internal/protocol.hpp"
+
+namespace dfone {
+
+enum class DoaAlgorithm {
+    kConventional = 0,
+    kConventionalCircular = 1,
+};
+
+struct DoaConfig {
+    DoaAlgorithm algorithm = DoaAlgorithm::kConventional;
+    double center_freq_hz = 2.4e9;
+    double element_spacing_m = 0.0625;
+    double angle_min_deg = -90.0;
+    double angle_max_deg = 90.0;
+    double angle_step_deg = 0.5;
+    std::size_t start_sample = 0;
+    std::size_t sample_count = 4096;
+    std::size_t peak_count = 3;
+    bool remove_dc = true;
+    bool normalize_channels = true;
+    std::array<bool, kIqChannelCount> enabled_channels = {true, true, true, true, true, true, true, true};
+};
+
+struct DoaPeak {
+    double angle_deg = 0.0;
+    double value_db = 0.0;
+};
+
+struct DoaResult {
+    bool valid = false;
+    DoaAlgorithm algorithm = DoaAlgorithm::kConventional;
+    double center_freq_hz = 0.0;
+    double element_spacing_m = 0.0;
+    double spacing_wavelengths = 0.0;
+    std::size_t channel_count = 0;
+    std::size_t sample_count = 0;
+    std::vector<double> angles_deg;
+    std::vector<double> spectrum_db;
+    std::vector<DoaPeak> peaks;
+    std::string warning;
+    std::string error;
+};
+
+DoaResult estimate_doa(const IqAnalysis &iq, const DoaConfig &config);
+
+}  // namespace dfone

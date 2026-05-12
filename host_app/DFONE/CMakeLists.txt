@@ -1,6 +1,8 @@
 cmake_minimum_required(VERSION 3.16)
 project(dfone_host LANGUAGES CXX)
 
+include(GNUInstallDirs)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -9,14 +11,20 @@ option(DFONE_BUILD_EXAMPLES "Build DFONE example executables" ON)
 option(DFONE_BUILD_GUI "Build DFONE ImGui GUI" ON)
 
 add_library(dfone_host STATIC
-    src/processing/iq_processing.cpp
-    src/device/dfone_host.cpp
-    src/transport/control_client.cpp
-    src/transport/stream_client.cpp
+    internal/src/processing/iq_processing.cpp
+    internal/src/processing/doa_processing.cpp
+    internal/src/device/dfone_host.cpp
+    internal/src/device/session.cpp
+    internal/src/transport/control_client.cpp
+    internal/src/transport/stream_client.cpp
 )
 
-target_include_directories(dfone_host PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/include
+target_include_directories(dfone_host
+    PUBLIC
+        $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/public/include>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/internal/include
 )
 
 target_compile_options(dfone_host PRIVATE
@@ -27,7 +35,11 @@ target_compile_options(dfone_host PRIVATE
 
 if (DFONE_BUILD_EXAMPLES)
     add_executable(dfone_cli
-        src/example/dfone_cli.cpp
+        internal/programs/cli/dfone_cli.cpp
+    )
+
+    target_include_directories(dfone_cli PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/internal/include
     )
 
     target_link_libraries(dfone_cli PRIVATE dfone_host)
@@ -36,6 +48,7 @@ if (DFONE_BUILD_EXAMPLES)
         -Wextra
         -Wpedantic
     )
+
 endif()
 
 if (DFONE_BUILD_GUI)
@@ -47,7 +60,9 @@ if (DFONE_BUILD_GUI)
     set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../T510_AI_DPDK/gui/third_party/imgui)
 
     add_executable(dfone_gui
-        gui/src/dfone_gui.cpp
+        internal/programs/gui/src/dfone_gui.cpp
+        internal/programs/gui/src/dfone_gui_plots.cpp
+        internal/programs/gui/src/dfone_gui_utils.cpp
         ${IMGUI_DIR}/imgui.cpp
         ${IMGUI_DIR}/imgui_draw.cpp
         ${IMGUI_DIR}/imgui_tables.cpp
@@ -57,7 +72,8 @@ if (DFONE_BUILD_GUI)
     )
 
     target_include_directories(dfone_gui PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/public/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/internal/include
         ${IMGUI_DIR}
         ${IMGUI_DIR}/backends
         ${GLFW3_INCLUDE_DIRS}
@@ -85,4 +101,15 @@ if (DFONE_BUILD_GUI)
         ${GLFW3_CFLAGS_OTHER}
         ${GLEW_CFLAGS_OTHER}
     )
+
 endif()
+
+install(TARGETS dfone_host
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+
+install(DIRECTORY public/include/
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+)

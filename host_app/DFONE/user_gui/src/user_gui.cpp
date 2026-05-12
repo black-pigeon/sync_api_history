@@ -1,0 +1,1359 @@
+#define GLFW_INCLUDE_NONE
+#include <GL/glew.h>
+#include <GLFW/glfw3.h>
+
+#include "backends/imgui_impl_glfw.h"
+#include "backends/imgui_impl_opengl3.h"
+#include "imgui.h"
+
+#include "dfone/session.hpp"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <exception>
+#include <fstream>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace {
+
+constexpr int kTextBufLen = 256;
+constexpr std::size_t kPreviewSamples = 2048;
+constexpr std::size_t kPreviewPhaseBlocks = 256;
+constexpr std::size_t kPreviewPhaseBlockFrames = 2048;
+constexpr std::size_t kChannelCount = dfone::kDfOneApiChannelCount;
+constexpr double kPi = 3.14159265358979323846;
+
+constexpr ImU32 kChannelColors[kChannelCount] = {
+    IM_COL32(238, 95, 91, 255),
+    IM_COL32(245, 166, 35, 255),
+    IM_COL32(247, 220, 92, 255),
+    IM_COL32(103, 194, 58, 255),
+    IM_COL32(55, 190, 190, 255),
+    IM_COL32(64, 145, 255, 255),
+    IM_COL32(161, 116, 255, 255),
+    IM_COL32(237, 106, 194, 255),
+};
+
+struct AppState {
+    struct PendingControlUpdate {
+        bool has_reference_clock = false;
+        dfone::DfOneReferenceClock reference_clock = dfone::DfOneReferenceClock::kDefault;
+        bool has_sample_rate_hz = false;
+        std::uint32_t sample_rate_hz = 0;
+        bool has_rx_lo_hz = false;
+        std::uint64_t rx_lo_hz = 0;
+        bool has_rx_gain_db = false;
+        std::uint32_t rx_gain_db = 0;
+    };
+
+    char device_ip[kTextBufLen] = "192.168.7.2";
+    int command_port = 49208;
+    int data_port = 49209;
+    int reference_clock = 0;
+    int rx_gain_db = 30;
+    double sample_rate_msps = 30.72;
+    double rx_lo_mhz = 2400.0;
+    int frames = 65536;
+    int capture_continuous_interval_ms = 0;
+    bool save_to_file = false;
+    char output_path[kTextBufLen] = "dfone_user_iq.cs16";
+    bool busy = false;
+    bool connected = false;
+    bool capture_continuous_running = false;
+    bool capture_continuous_cancel = false;
+    std::uint64_t capture_continuous_iterations = 0;
+    PendingControlUpdate pending_control_update{};
+    std::string status = "Idle";
+    std::string error;
+    dfone::DfOneIqCapture last_capture;
+    std::array<std::array<float, kPreviewSamples>, kChannelCount> preview_i{};
+    std::array<std::array<float, kPreviewSamples>, kChannelCount> preview_q{};
+    std::array<std::array<float, kPreviewPhaseBlocks>, kChannelCount> phase_deg{};
+    std::size_t preview_count = 0;
+    std::size_t phase_count = 0;
+    dfone::DfOneSession session;
+    std::thread worker;
+    std::mutex mutex;
+};
+
+struct AppSnapshot {
+    std::string device_ip;
+    int command_port = 49208;
+    int data_port = 49209;
+    int reference_clock = 0;
+    int rx_gain_db = 30;
+    double sample_rate_msps = 30.72;
+    double rx_lo_mhz = 2400.0;
+    int frames = 65536;
+    int capture_continuous_interval_ms = 0;
+    bool save_to_file = false;
+    std::string output_path;
+};
+
+struct AppUiSnapshot {
+    bool busy = false;
+    bool connected = false;
+    bool capture_continuous_running = false;
+    std::uint64_t capture_continuous_iterations = 0;
+    std::string status;
+    std::string error;
+    bool has_capture = false;
+    dfone::DfOneIqKind capture_kind = dfone::DfOneIqKind::kCalibrated;
+    std::uint32_t sample_rate_hz = 0;
+    std::uint64_t rx_lo_hz = 0;
+    std::size_t frames = 0;
+    std::size_t bytes = 0;
+    std::array<std::array<float, kPreviewSamples>, kChannelCount> preview_i{};
+    std::array<std::array<float, kPreviewSamples>, kChannelCount> preview_q{};
+    std::array<std::array<float, kPreviewPhaseBlocks>, kChannelCount> phase_deg{};
+    std::size_t preview_count = 0;
+    std::size_t phase_count = 0;
+};
+
+void apply_style()
+{
+    ImGui::StyleColorsDark();
+    ImGuiStyle &style = ImGui::GetStyle();
+    style.WindowRounding = 0.0f;
+    style.FrameRounding = 3.0f;
+    style.GrabRounding = 3.0f;
+    style.PopupRounding = 3.0f;
+    style.WindowBorderSize = 0.0f;
+    style.FrameBorderSize = 1.0f;
+    style.ItemSpacing = ImVec2(10.0f, 8.0f);
+    style.WindowPadding = ImVec2(16.0f, 14.0f);
+
+    ImVec4 *colors = style.Colors;
+    colors[ImGuiCol_WindowBg] = ImVec4(0.055f, 0.065f, 0.070f, 1.0f);
+    colors[ImGuiCol_ChildBg] = ImVec4(0.080f, 0.095f, 0.100f, 1.0f);
+    colors[ImGuiCol_FrameBg] = ImVec4(0.115f, 0.130f, 0.135f, 1.0f);
+    colors[ImGuiCol_Button] = ImVec4(0.145f, 0.270f, 0.260f, 1.0f);
+    colors[ImGuiCol_ButtonHovered] = ImVec4(0.190f, 0.360f, 0.340f, 1.0f);
+    colors[ImGuiCol_ButtonActive] = ImVec4(0.110f, 0.220f, 0.210f, 1.0f);
+    colors[ImGuiCol_Header] = ImVec4(0.160f, 0.250f, 0.235f, 1.0f);
+}
+
+std::int16_t read_i16_le(const std::uint8_t *p)
+{
+    const std::uint16_t value = static_cast<std::uint16_t>(p[0]) |
+                                (static_cast<std::uint16_t>(p[1]) << 8U);
+    return static_cast<std::int16_t>(value);
+}
+
+double wrap_degrees(double degrees)
+{
+    while (degrees > 180.0) {
+        degrees -= 360.0;
+    }
+    while (degrees < -180.0) {
+        degrees += 360.0;
+    }
+    return degrees;
+}
+
+void update_preview(AppState &app)
+{
+    std::lock_guard<std::mutex> lock(app.mutex);
+    app.preview_count = 0;
+    app.phase_count = 0;
+    const auto &payload = app.last_capture.payload;
+    const std::size_t frame_bytes = app.last_capture.bytes_per_frame;
+    if (frame_bytes < dfone::kDfOneApiBytesPerFrame || payload.size() < frame_bytes) {
+        return;
+    }
+
+    const std::size_t frames = std::min({app.last_capture.frames,
+                                         payload.size() / frame_bytes});
+    const std::size_t preview_frames = std::min(frames, kPreviewSamples);
+    for (std::size_t frame = 0; frame < preview_frames; ++frame) {
+        const std::uint8_t *base = payload.data() + frame * frame_bytes;
+        for (std::size_t ch = 0; ch < kChannelCount; ++ch) {
+            app.preview_i[ch][frame] = static_cast<float>(read_i16_le(base + ch * 4));
+            app.preview_q[ch][frame] = static_cast<float>(read_i16_le(base + ch * 4 + 2));
+        }
+    }
+    app.preview_count = preview_frames;
+
+    if (frames < 2) {
+        return;
+    }
+
+    const std::size_t phase_blocks =
+        std::min(kPreviewPhaseBlocks,
+                 (frames + kPreviewPhaseBlockFrames - 1) / kPreviewPhaseBlockFrames);
+    for (std::size_t block = 0; block < phase_blocks; ++block) {
+        const std::size_t begin = block * kPreviewPhaseBlockFrames;
+        const std::size_t end = std::min(frames, begin + kPreviewPhaseBlockFrames);
+        if (begin >= end) {
+            break;
+        }
+
+        app.phase_deg[0][block] = 0.0f;
+        for (std::size_t ch = 1; ch < kChannelCount; ++ch) {
+            double sum_re = 0.0;
+            double sum_im = 0.0;
+            for (std::size_t frame = begin; frame < end; ++frame) {
+                const std::uint8_t *base = payload.data() + frame * frame_bytes;
+                const double i0 = static_cast<double>(read_i16_le(base));
+                const double q0 = static_cast<double>(read_i16_le(base + 2));
+                const double ix = static_cast<double>(read_i16_le(base + ch * 4));
+                const double qx = static_cast<double>(read_i16_le(base + ch * 4 + 2));
+                sum_re += ix * i0 + qx * q0;
+                sum_im += qx * i0 - ix * q0;
+            }
+            const double degrees = std::atan2(sum_im, sum_re) * 180.0 / kPi;
+            app.phase_deg[ch][block] = static_cast<float>(wrap_degrees(degrees));
+        }
+        app.phase_count = block + 1;
+    }
+}
+
+float clamp01(float v)
+{
+    return std::max(0.0f, std::min(1.0f, v));
+}
+
+std::uint32_t sample_rate_hz_from_msps(double msps)
+{
+    return static_cast<std::uint32_t>(std::max(1.0, msps * 1.0e6));
+}
+
+std::uint64_t rx_lo_hz_from_mhz(double mhz)
+{
+    return static_cast<std::uint64_t>(std::max(0.0, mhz * 1.0e6));
+}
+
+struct PlotView {
+    bool initialized = false;
+    std::size_t sample_count = 0;
+    double data_min_y = 0.0;
+    double data_max_y = 0.0;
+    double x_min = 0.0;
+    double x_max = 1.0;
+    double y_min = -1.0;
+    double y_max = 1.0;
+};
+
+ImVec2 map_plot_point_view(const ImVec2 &origin,
+                           const ImVec2 &size,
+                           double x,
+                           double y,
+                           const PlotView &view)
+{
+    const double x_range = std::max(view.x_max - view.x_min, 1.0);
+    const double y_range = std::max(view.y_max - view.y_min, 1.0);
+    const float x_norm = static_cast<float>((x - view.x_min) / x_range);
+    const float y_norm = static_cast<float>((y - view.y_min) / y_range);
+    return ImVec2(origin.x + x_norm * size.x, origin.y + (1.0f - y_norm) * size.y);
+}
+
+void clamp_x_view(PlotView &view, std::size_t count)
+{
+    if (count < 2) {
+        view.x_min = 0.0;
+        view.x_max = 1.0;
+        return;
+    }
+
+    const double data_min = 0.0;
+    const double data_max = static_cast<double>(count - 1);
+    double range = view.x_max - view.x_min;
+    if (range < 1.0) {
+        const double center = (view.x_min + view.x_max) * 0.5;
+        view.x_min = center - 0.5;
+        view.x_max = center + 0.5;
+        range = 1.0;
+    }
+    if (range >= data_max - data_min) {
+        view.x_min = data_min;
+        view.x_max = data_max;
+        return;
+    }
+    if (view.x_min < data_min) {
+        view.x_max += data_min - view.x_min;
+        view.x_min = data_min;
+    }
+    if (view.x_max > data_max) {
+        view.x_min -= view.x_max - data_max;
+        view.x_max = data_max;
+    }
+}
+
+void clamp_y_view(PlotView &view, double data_min, double data_max)
+{
+    double range = view.y_max - view.y_min;
+    const double full_range = data_max - data_min;
+    if (range < 1.0) {
+        const double center = (view.y_min + view.y_max) * 0.5;
+        view.y_min = center - 0.5;
+        view.y_max = center + 0.5;
+        range = 1.0;
+    }
+    if (range >= full_range) {
+        view.y_min = data_min;
+        view.y_max = data_max;
+        return;
+    }
+    if (view.y_min < data_min) {
+        view.y_max += data_min - view.y_min;
+        view.y_min = data_min;
+    }
+    if (view.y_max > data_max) {
+        view.y_min -= view.y_max - data_max;
+        view.y_max = data_max;
+    }
+}
+
+void reset_plot_view_fixed_y(PlotView &view,
+                             std::size_t count,
+                             double min_y,
+                             double max_y)
+{
+    view.initialized = true;
+    view.sample_count = count;
+    view.data_min_y = min_y;
+    view.data_max_y = max_y;
+    view.x_min = 0.0;
+    view.x_max = count > 1 ? static_cast<double>(count - 1) : 1.0;
+    view.y_min = min_y;
+    view.y_max = max_y;
+}
+
+void reset_plot_view_auto_y(PlotView &view,
+                            std::size_t count,
+                            double min_y,
+                            double max_y,
+                            double hard_min,
+                            double hard_max)
+{
+    if (min_y > max_y) {
+        std::swap(min_y, max_y);
+    }
+    min_y = std::max(min_y, hard_min);
+    max_y = std::min(max_y, hard_max);
+    double center = (min_y + max_y) * 0.5;
+    double half_range = std::max((max_y - min_y) * 0.5, 1.0);
+    half_range *= 1.20;
+
+    view.initialized = true;
+    view.sample_count = count;
+    view.data_min_y = min_y;
+    view.data_max_y = max_y;
+    view.x_min = 0.0;
+    view.x_max = count > 1 ? static_cast<double>(count - 1) : 1.0;
+    view.y_min = center - half_range;
+    view.y_max = center + half_range;
+    clamp_y_view(view, hard_min, hard_max);
+}
+
+bool plot_data_bounds_changed(const PlotView &view, double min_y, double max_y)
+{
+    return std::abs(view.data_min_y - min_y) > 0.01 ||
+           std::abs(view.data_max_y - max_y) > 0.01;
+}
+
+void draw_plot_grid(ImDrawList *draw_list, const ImVec2 &origin, const ImVec2 &size)
+{
+    const ImU32 border = IM_COL32(82, 100, 100, 255);
+    const ImU32 grid = IM_COL32(48, 60, 60, 255);
+    draw_list->AddRect(origin, ImVec2(origin.x + size.x, origin.y + size.y), border);
+    for (int i = 1; i < 4; ++i) {
+        const float x = origin.x + size.x * static_cast<float>(i) / 4.0f;
+        const float y = origin.y + size.y * static_cast<float>(i) / 4.0f;
+        draw_list->AddLine(ImVec2(x, origin.y), ImVec2(x, origin.y + size.y), grid);
+        draw_list->AddLine(ImVec2(origin.x, y), ImVec2(origin.x + size.x, y), grid);
+    }
+}
+
+void draw_y_axis_labels(ImDrawList *draw_list,
+                        const ImVec2 &origin,
+                        const ImVec2 &size,
+                        const PlotView &view,
+                        const char *unit,
+                        int decimals)
+{
+    const ImU32 text_color = IM_COL32(180, 205, 205, 255);
+    for (int i = 0; i <= 4; ++i) {
+        const double y = view.y_max - (view.y_max - view.y_min) * static_cast<double>(i) / 4.0;
+        const float tick_y = origin.y + size.y * static_cast<float>(i) / 4.0f;
+        char text[64];
+        if (decimals > 0) {
+            std::snprintf(text, sizeof(text), "%.*f%s", decimals, y, unit);
+        } else {
+            std::snprintf(text, sizeof(text), "%.0f%s", y, unit);
+        }
+        const ImVec2 text_size = ImGui::CalcTextSize(text);
+        const float py = std::max(origin.y + 3.0f,
+                                  std::min(tick_y - text_size.y * 0.5f,
+                                           origin.y + size.y - text_size.y - 3.0f));
+        draw_list->AddText(ImVec2(origin.x + 8.0f, py), text_color, text);
+    }
+}
+
+void draw_hover_value(ImDrawList *draw_list,
+                      const ImVec2 &origin,
+                      const ImVec2 &size,
+                      const PlotView &view,
+                      const char *unit,
+                      int decimals)
+{
+    if (!ImGui::IsItemHovered()) {
+        return;
+    }
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    if (mouse.x < origin.x || mouse.x > origin.x + size.x ||
+        mouse.y < origin.y || mouse.y > origin.y + size.y) {
+        return;
+    }
+
+    const double fx = clamp01((mouse.x - origin.x) / size.x);
+    const double fy = clamp01((mouse.y - origin.y) / size.y);
+    const double x = view.x_min + fx * std::max(view.x_max - view.x_min, 1.0);
+    const double y = view.y_max - fy * std::max(view.y_max - view.y_min, 1.0);
+    char text[96];
+    if (decimals > 0) {
+        std::snprintf(text, sizeof(text), "x=%.0f  y=%.*f%s", x, decimals, y, unit);
+    } else {
+        std::snprintf(text, sizeof(text), "x=%.0f  y=%.0f%s", x, y, unit);
+    }
+    const ImVec2 text_pos(mouse.x + 12.0f, mouse.y + 10.0f);
+    const ImVec2 text_size = ImGui::CalcTextSize(text);
+    draw_list->AddRectFilled(text_pos,
+                             ImVec2(text_pos.x + text_size.x + 8.0f,
+                                    text_pos.y + text_size.y + 6.0f),
+                             IM_COL32(7, 10, 11, 230),
+                             3.0f);
+    draw_list->AddText(ImVec2(text_pos.x + 4.0f, text_pos.y + 3.0f),
+                       IM_COL32(230, 240, 240, 255),
+                       text);
+}
+
+bool draw_plot_header(const char *title, const PlotView &view, const char *unit, int decimals)
+{
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(title);
+    ImGui::SameLine();
+    const bool reset_clicked = ImGui::SmallButton("Reset View");
+
+    char range_text[160];
+    if (decimals > 0) {
+        std::snprintf(range_text,
+                      sizeof(range_text),
+                      "x:[%.0f, %.0f]   y:[%.*f%s, %.*f%s]",
+                      view.x_min,
+                      view.x_max,
+                      decimals,
+                      view.y_min,
+                      unit,
+                      decimals,
+                      view.y_max,
+                      unit);
+    } else {
+        std::snprintf(range_text,
+                      sizeof(range_text),
+                      "x:[%.0f, %.0f]   y:[%.0f%s, %.0f%s]",
+                      view.x_min,
+                      view.x_max,
+                      view.y_min,
+                      unit,
+                      view.y_max,
+                      unit);
+    }
+
+    ImGui::TextDisabled("wheel: zoom | left-drag: pan | double-click: reset");
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", range_text);
+    ImGui::Spacing();
+    return reset_clicked;
+}
+
+void update_plot_interaction(PlotView &view,
+                             std::size_t count,
+                             const ImVec2 &origin,
+                             const ImVec2 &canvas_size,
+                             double min_y,
+                             double max_y,
+                             bool fixed_y)
+{
+    const bool hovered = ImGui::IsItemHovered();
+    const bool active = ImGui::IsItemActive();
+    ImGuiIO &io = ImGui::GetIO();
+
+    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        if (fixed_y) {
+            reset_plot_view_fixed_y(view, count, min_y, max_y);
+        } else {
+            reset_plot_view_auto_y(view, count, view.data_min_y, view.data_max_y, min_y, max_y);
+        }
+    }
+    if (hovered && io.MouseWheel != 0.0f) {
+        const ImVec2 mouse = io.MousePos;
+        const double fx = clamp01((mouse.x - origin.x) / canvas_size.x);
+        const double fy = clamp01((mouse.y - origin.y) / canvas_size.y);
+        const double zoom = io.MouseWheel > 0.0f ? 0.82 : 1.22;
+
+        const double x_range = std::max(view.x_max - view.x_min, 1.0);
+        const double y_range = std::max(view.y_max - view.y_min, 1.0);
+        const double x_at_mouse = view.x_min + fx * x_range;
+        const double y_at_mouse = view.y_max - fy * y_range;
+        const double new_x_range = std::max(1.0, x_range * zoom);
+        const double new_y_range = std::max(1.0, y_range * zoom);
+
+        view.x_min = x_at_mouse - fx * new_x_range;
+        view.x_max = view.x_min + new_x_range;
+        view.y_max = y_at_mouse + fy * new_y_range;
+        view.y_min = view.y_max - new_y_range;
+        clamp_x_view(view, count);
+        clamp_y_view(view, min_y, max_y);
+    }
+    if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
+        const ImVec2 delta = io.MouseDelta;
+        const double x_range = std::max(view.x_max - view.x_min, 1.0);
+        const double y_range = std::max(view.y_max - view.y_min, 1.0);
+        const double dx = static_cast<double>(delta.x) / std::max(canvas_size.x, 1.0f) * x_range;
+        const double dy = static_cast<double>(delta.y) / std::max(canvas_size.y, 1.0f) * y_range;
+        view.x_min -= dx;
+        view.x_max -= dx;
+        view.y_min += dy;
+        view.y_max += dy;
+        clamp_x_view(view, count);
+        clamp_y_view(view, min_y, max_y);
+    }
+}
+
+void draw_channel_legend()
+{
+    ImGui::TextDisabled("Channels:");
+    ImGui::SameLine();
+    for (std::size_t ch = 0; ch < kChannelCount; ++ch) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::ColorConvertU32ToFloat4(kChannelColors[ch]));
+        ImGui::Text("CH%zu", ch);
+        ImGui::PopStyleColor();
+        if (ch + 1 < kChannelCount) {
+            ImGui::SameLine();
+        }
+    }
+}
+
+void draw_multichannel_plot(const char *label,
+                            const std::array<std::array<float, kPreviewSamples>, kChannelCount> &series,
+                            std::size_t count,
+                            float min_y,
+                            float max_y,
+                            float height)
+{
+    ImGui::PushID(label);
+    if (count < 2) {
+        ImGui::TextUnformatted(label);
+        ImGui::TextDisabled("No plottable samples");
+        ImGui::PopID();
+        return;
+    }
+
+    static std::unordered_map<std::string, PlotView> views;
+    PlotView &view = views[label];
+    if (!view.initialized || view.sample_count != count ||
+        view.data_min_y != min_y || view.data_max_y != max_y) {
+        reset_plot_view_fixed_y(view, count, min_y, max_y);
+    }
+    if (draw_plot_header(label, view, "", 0)) {
+        reset_plot_view_fixed_y(view, count, min_y, max_y);
+    }
+
+    const ImVec2 canvas_size(ImGui::GetContentRegionAvail().x, height);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImDrawList *draw_list = ImGui::GetWindowDrawList();
+    ImGui::InvisibleButton("canvas", canvas_size);
+    update_plot_interaction(view, count, origin, canvas_size, min_y, max_y, true);
+
+    draw_list->AddRectFilled(origin,
+                             ImVec2(origin.x + canvas_size.x, origin.y + canvas_size.y),
+                             IM_COL32(16, 22, 23, 255));
+    draw_plot_grid(draw_list, origin, canvas_size);
+    draw_y_axis_labels(draw_list, origin, canvas_size, view, "", 0);
+
+    draw_list->PushClipRect(origin,
+                            ImVec2(origin.x + canvas_size.x, origin.y + canvas_size.y),
+                            true);
+    for (std::size_t ch = 0; ch < kChannelCount; ++ch) {
+        const std::size_t first = static_cast<std::size_t>(std::max(0.0, std::floor(view.x_min)));
+        const std::size_t last = std::min(count - 1, static_cast<std::size_t>(std::ceil(view.x_max)));
+        if (last <= first) {
+            continue;
+        }
+        const std::size_t visible_count = last - first + 1;
+        const std::size_t step = std::max<std::size_t>(1, visible_count / 2400U);
+        std::size_t prev = first;
+        for (std::size_t i = first + step; i <= last; i += step) {
+            draw_list->AddLine(map_plot_point_view(origin, canvas_size, static_cast<double>(prev), series[ch][prev], view),
+                               map_plot_point_view(origin, canvas_size, static_cast<double>(i), series[ch][i], view),
+                               kChannelColors[ch],
+                               1.2f);
+            prev = i;
+        }
+        if (prev != last) {
+            draw_list->AddLine(map_plot_point_view(origin, canvas_size, static_cast<double>(prev), series[ch][prev], view),
+                               map_plot_point_view(origin, canvas_size, static_cast<double>(last), series[ch][last], view),
+                               kChannelColors[ch],
+                               1.2f);
+        }
+    }
+    const ImVec2 zero = map_plot_point_view(origin, canvas_size, view.x_min, 0.0, view);
+    if (zero.y >= origin.y && zero.y <= origin.y + canvas_size.y) {
+        draw_list->AddLine(ImVec2(origin.x, zero.y),
+                           ImVec2(origin.x + canvas_size.x, zero.y),
+                           IM_COL32(120, 138, 138, 180));
+    }
+    draw_list->PopClipRect();
+    draw_hover_value(draw_list, origin, canvas_size, view, "", 0);
+    ImGui::Dummy(ImVec2(0.0f, 10.0f));
+    ImGui::PopID();
+}
+
+void draw_phase_plot(const char *label,
+                     const std::array<std::array<float, kPreviewPhaseBlocks>, kChannelCount> &series,
+                     std::size_t count)
+{
+    ImGui::PushID(label);
+    if (count < 1) {
+        ImGui::TextUnformatted(label);
+        ImGui::TextDisabled("No phase data");
+        ImGui::PopID();
+        return;
+    }
+
+    float min_y = 0.0f;
+    float max_y = 0.0f;
+    bool have_samples = false;
+    for (std::size_t ch = 0; ch < kChannelCount; ++ch) {
+        for (std::size_t i = 0; i < count; ++i) {
+            const float v = series[ch][i];
+            if (!have_samples) {
+                min_y = v;
+                max_y = v;
+                have_samples = true;
+            } else {
+                min_y = std::min(min_y, v);
+                max_y = std::max(max_y, v);
+            }
+        }
+    }
+
+    static std::unordered_map<std::string, PlotView> views;
+    PlotView &view = views[label];
+    constexpr double kPhaseMin = -180.0;
+    constexpr double kPhaseMax = 180.0;
+    if (!view.initialized || view.sample_count != count ||
+        plot_data_bounds_changed(view, min_y, max_y)) {
+        reset_plot_view_auto_y(view, count, min_y, max_y, kPhaseMin, kPhaseMax);
+    }
+    if (draw_plot_header(label, view, " deg", 1)) {
+        reset_plot_view_auto_y(view, count, min_y, max_y, kPhaseMin, kPhaseMax);
+    }
+
+    const ImVec2 canvas_size(ImGui::GetContentRegionAvail().x, 210.0f);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImDrawList *draw_list = ImGui::GetWindowDrawList();
+    ImGui::InvisibleButton("phase_canvas", canvas_size);
+    update_plot_interaction(view, count, origin, canvas_size, kPhaseMin, kPhaseMax, false);
+
+    draw_list->AddRectFilled(origin,
+                             ImVec2(origin.x + canvas_size.x, origin.y + canvas_size.y),
+                             IM_COL32(16, 22, 23, 255));
+    draw_plot_grid(draw_list, origin, canvas_size);
+    draw_y_axis_labels(draw_list, origin, canvas_size, view, " deg", 0);
+
+    draw_list->PushClipRect(origin,
+                            ImVec2(origin.x + canvas_size.x, origin.y + canvas_size.y),
+                            true);
+    const ImVec2 zero = map_plot_point_view(origin, canvas_size, view.x_min, 0.0, view);
+    if (zero.y >= origin.y && zero.y <= origin.y + canvas_size.y) {
+        draw_list->AddLine(ImVec2(origin.x, zero.y),
+                           ImVec2(origin.x + canvas_size.x, zero.y),
+                           IM_COL32(120, 138, 138, 180));
+    }
+
+    for (std::size_t ch = 0; ch < kChannelCount; ++ch) {
+        if (count < 2) {
+            const ImVec2 p =
+                map_plot_point_view(origin, canvas_size, 0.0, series[ch][0], view);
+            draw_list->AddCircleFilled(p, 2.5f, kChannelColors[ch]);
+            continue;
+        }
+        const std::size_t first = static_cast<std::size_t>(std::max(0.0, std::floor(view.x_min)));
+        const std::size_t last = std::min(count - 1, static_cast<std::size_t>(std::ceil(view.x_max)));
+        if (last <= first) {
+            continue;
+        }
+        const std::size_t visible_count = last - first + 1;
+        const std::size_t step = std::max<std::size_t>(1, visible_count / 2400U);
+        std::size_t prev = first;
+        for (std::size_t i = first + step; i <= last; i += step) {
+            draw_list->AddLine(map_plot_point_view(origin, canvas_size, static_cast<double>(prev), series[ch][prev], view),
+                               map_plot_point_view(origin, canvas_size, static_cast<double>(i), series[ch][i], view),
+                               kChannelColors[ch],
+                               1.2f);
+            prev = i;
+        }
+        if (prev != last) {
+            draw_list->AddLine(map_plot_point_view(origin, canvas_size, static_cast<double>(prev), series[ch][prev], view),
+                               map_plot_point_view(origin, canvas_size, static_cast<double>(last), series[ch][last], view),
+                               kChannelColors[ch],
+                               1.2f);
+        }
+    }
+    draw_list->PopClipRect();
+    draw_hover_value(draw_list, origin, canvas_size, view, " deg", 1);
+    ImGui::Dummy(ImVec2(0.0f, 10.0f));
+    ImGui::PopID();
+}
+
+bool write_capture_file(const char *path, const std::vector<std::uint8_t> &payload)
+{
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        return false;
+    }
+    if (!payload.empty()) {
+        out.write(reinterpret_cast<const char *>(payload.data()),
+                  static_cast<std::streamsize>(payload.size()));
+    }
+    return static_cast<bool>(out);
+}
+
+dfone::DfOneEndpoint make_endpoint(const AppSnapshot &snapshot)
+{
+    dfone::DfOneEndpoint endpoint;
+    endpoint.device_ip = snapshot.device_ip;
+    endpoint.command_port =
+        static_cast<std::uint16_t>(std::max(1, std::min(65535, snapshot.command_port)));
+    endpoint.data_port =
+        static_cast<std::uint16_t>(std::max(1, std::min(65535, snapshot.data_port)));
+    return endpoint;
+}
+
+dfone::DfOneCaptureConfig make_config(const AppSnapshot &snapshot)
+{
+    dfone::DfOneCaptureConfig config;
+    config.work_mode = dfone::DfOneWorkMode::kSynchronizedCapture;
+    config.reference_clock =
+        static_cast<dfone::DfOneReferenceClock>(
+            std::max(0, std::min(3, snapshot.reference_clock)));
+    config.sample_rate_hz = sample_rate_hz_from_msps(snapshot.sample_rate_msps);
+    config.rx_lo_hz = rx_lo_hz_from_mhz(snapshot.rx_lo_mhz);
+    config.rx_gain_db =
+        static_cast<std::uint32_t>(std::max(0, std::min(76, snapshot.rx_gain_db)));
+    return config;
+}
+
+AppSnapshot snapshot_app(const AppState &app)
+{
+    AppSnapshot snapshot;
+    snapshot.device_ip = app.device_ip;
+    snapshot.command_port = app.command_port;
+    snapshot.data_port = app.data_port;
+    snapshot.reference_clock = app.reference_clock;
+    snapshot.rx_gain_db = app.rx_gain_db;
+    snapshot.sample_rate_msps = app.sample_rate_msps;
+    snapshot.rx_lo_mhz = app.rx_lo_mhz;
+    snapshot.frames = app.frames;
+    snapshot.capture_continuous_interval_ms = app.capture_continuous_interval_ms;
+    snapshot.save_to_file = app.save_to_file;
+    snapshot.output_path = app.output_path;
+    return snapshot;
+}
+
+AppUiSnapshot snapshot_ui(AppState &app)
+{
+    std::lock_guard<std::mutex> lock(app.mutex);
+    AppUiSnapshot snapshot;
+    snapshot.busy = app.busy;
+    snapshot.connected = app.connected;
+    snapshot.capture_continuous_running = app.capture_continuous_running;
+    snapshot.capture_continuous_iterations = app.capture_continuous_iterations;
+    snapshot.status = app.status;
+    snapshot.error = app.error;
+    snapshot.has_capture = !app.last_capture.payload.empty();
+    snapshot.capture_kind = app.last_capture.kind;
+    snapshot.sample_rate_hz = app.last_capture.sample_rate_hz;
+    snapshot.rx_lo_hz = app.last_capture.rx_lo_hz;
+    snapshot.frames = app.last_capture.frames;
+    snapshot.bytes = app.last_capture.payload.size();
+    snapshot.preview_i = app.preview_i;
+    snapshot.preview_q = app.preview_q;
+    snapshot.phase_deg = app.phase_deg;
+    snapshot.preview_count = app.preview_count;
+    snapshot.phase_count = app.phase_count;
+    return snapshot;
+}
+
+bool input_int_commit(const char *label, int *value)
+{
+    ImGui::InputInt(label, value, 0, 0);
+    return ImGui::IsItemDeactivatedAfterEdit();
+}
+
+bool input_double_commit(const char *label, double *value)
+{
+    ImGui::InputDouble(label, value, 0.0, 0.0, "%.6f");
+    return ImGui::IsItemDeactivatedAfterEdit();
+}
+
+template <typename Fn>
+void start_worker(AppState &app, const char *status, Fn fn)
+{
+    std::lock_guard<std::mutex> lock(app.mutex);
+    if (app.busy) {
+        return;
+    }
+
+    if (app.worker.joinable()) {
+        app.worker.join();
+    }
+
+    app.busy = true;
+    app.status = status;
+    app.error.clear();
+
+    app.worker = std::thread([&app, fn]() mutable {
+        std::string local_error;
+        bool ok = false;
+        try {
+            ok = fn(local_error);
+        } catch (const std::exception &e) {
+            local_error = e.what();
+        } catch (...) {
+            local_error = "unknown error";
+        }
+
+        std::lock_guard<std::mutex> done_lock(app.mutex);
+        app.busy = false;
+        app.status = ok ? "Ready" : "Failed";
+        app.error = ok ? std::string{} : local_error;
+    });
+}
+
+bool take_pending_control_update(AppState &app, AppState::PendingControlUpdate &update)
+{
+    std::lock_guard<std::mutex> lock(app.mutex);
+    const auto &pending = app.pending_control_update;
+    const bool has_update = pending.has_reference_clock || pending.has_sample_rate_hz ||
+                            pending.has_rx_lo_hz || pending.has_rx_gain_db;
+    if (has_update) {
+        update = pending;
+        app.pending_control_update = {};
+        return true;
+    }
+    return false;
+}
+
+bool apply_pending_control_update(dfone::DfOneSession &session,
+                                  const AppState::PendingControlUpdate &update,
+                                  std::string &error)
+{
+    if (update.has_reference_clock && !session.set_reference_clock(update.reference_clock)) {
+        error = session.last_error();
+        return false;
+    }
+    if (update.has_sample_rate_hz && !session.set_sample_rate(update.sample_rate_hz)) {
+        error = session.last_error();
+        return false;
+    }
+    if (update.has_rx_lo_hz && !session.set_rx_lo(update.rx_lo_hz)) {
+        error = session.last_error();
+        return false;
+    }
+    if (update.has_rx_gain_db && !session.set_rx_gain(update.rx_gain_db)) {
+        error = session.last_error();
+        return false;
+    }
+    return true;
+}
+
+bool sleep_with_capture_cancel(AppState &app, int interval_ms)
+{
+    const int total_ms = std::max(0, interval_ms);
+    int elapsed_ms = 0;
+    while (elapsed_ms < total_ms) {
+        {
+            std::lock_guard<std::mutex> lock(app.mutex);
+            if (app.capture_continuous_cancel) {
+                return false;
+            }
+        }
+        const int step_ms = std::min(50, total_ms - elapsed_ms);
+        std::this_thread::sleep_for(std::chrono::milliseconds(step_ms));
+        elapsed_ms += step_ms;
+    }
+    return true;
+}
+
+void store_capture(AppState &app, dfone::DfOneIqCapture capture)
+{
+    {
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.last_capture = std::move(capture);
+    }
+    update_preview(app);
+}
+
+void connect_device(AppState &app, const AppSnapshot &snapshot)
+{
+    start_worker(app, "Connecting", [snapshot, &app](std::string &error) {
+        dfone::DfOneSession session;
+        if (!session.connect(make_endpoint(snapshot))) {
+            error = session.last_error();
+            return false;
+        }
+        if (!session.configure(make_config(snapshot))) {
+            error = session.last_error();
+            session.disconnect();
+            return false;
+        }
+
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.session.disconnect();
+        app.session = std::move(session);
+        app.connected = true;
+        app.pending_control_update = {};
+        app.capture_continuous_iterations = 0;
+        return true;
+    });
+}
+
+void disconnect_device(AppState &app)
+{
+    std::lock_guard<std::mutex> lock(app.mutex);
+    if (app.busy) {
+        return;
+    }
+    app.session.disconnect();
+    app.connected = false;
+    app.status = "Disconnected";
+    app.error.clear();
+    app.pending_control_update = {};
+}
+
+void capture_iq(AppState &app, const AppSnapshot &snapshot, bool uncorrected)
+{
+    start_worker(app,
+                 uncorrected ? "Capturing uncorrected IQ" : "Capturing calibrated IQ",
+                 [snapshot, uncorrected, &app](std::string &error) {
+        {
+            std::lock_guard<std::mutex> lock(app.mutex);
+            if (!app.connected) {
+                error = "connect first";
+                return false;
+            }
+        }
+
+        if (!app.session.configure(make_config(snapshot))) {
+            error = app.session.last_error();
+            return false;
+        }
+
+        dfone::DfOneIqCapture capture;
+        const std::size_t frames = static_cast<std::size_t>(std::max(1, snapshot.frames));
+        const bool ok = uncorrected
+                            ? app.session.capture_uncorrected_iq(frames, capture)
+                            : app.session.capture_iq(frames, capture);
+        if (!ok) {
+            error = app.session.last_error();
+            return false;
+        }
+
+        if (snapshot.save_to_file &&
+            !write_capture_file(snapshot.output_path.c_str(), capture.payload)) {
+            error = "write output failed";
+            return false;
+        }
+
+        store_capture(app, std::move(capture));
+        return true;
+    });
+}
+
+void set_reference_clock(AppState &app, dfone::DfOneReferenceClock value)
+{
+    start_worker(app, "Setting reference clock", [value, &app](std::string &error) {
+        if (!app.session.set_reference_clock(value)) {
+            error = app.session.last_error();
+            return false;
+        }
+        return true;
+    });
+}
+
+void set_sample_rate(AppState &app, std::uint32_t value)
+{
+    start_worker(app, "Setting sample rate", [value, &app](std::string &error) {
+        if (!app.session.set_sample_rate(value)) {
+            error = app.session.last_error();
+            return false;
+        }
+        return true;
+    });
+}
+
+void set_rx_lo(AppState &app, std::uint64_t value)
+{
+    start_worker(app, "Setting RX LO", [value, &app](std::string &error) {
+        if (!app.session.set_rx_lo(value)) {
+            error = app.session.last_error();
+            return false;
+        }
+        return true;
+    });
+}
+
+void set_rx_gain(AppState &app, std::uint32_t value)
+{
+    start_worker(app, "Setting RX gain", [value, &app](std::string &error) {
+        if (!app.session.set_rx_gain(value)) {
+            error = app.session.last_error();
+            return false;
+        }
+        return true;
+    });
+}
+
+void start_continuous_capture(AppState &app, const AppSnapshot &snapshot)
+{
+    start_worker(app, "Continuous IQ Capture", [snapshot, &app](std::string &error) {
+        {
+            std::lock_guard<std::mutex> lock(app.mutex);
+            if (!app.connected) {
+                error = "connect first";
+                return false;
+            }
+            app.capture_continuous_running = true;
+            app.capture_continuous_cancel = false;
+            app.capture_continuous_iterations = 0;
+        }
+
+        bool ok = true;
+        while (true) {
+            {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                if (app.capture_continuous_cancel) {
+                    break;
+                }
+            }
+
+            AppState::PendingControlUpdate pending_update{};
+            if (take_pending_control_update(app, pending_update) &&
+                !apply_pending_control_update(app.session, pending_update, error)) {
+                ok = false;
+                break;
+            }
+
+            dfone::DfOneIqCapture capture;
+            const std::size_t frames =
+                static_cast<std::size_t>(std::max(1, snapshot.frames));
+            if (!app.session.capture_iq(frames, capture)) {
+                error = app.session.last_error();
+                ok = false;
+                break;
+            }
+
+            store_capture(app, std::move(capture));
+            {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                ++app.capture_continuous_iterations;
+            }
+
+            if (!sleep_with_capture_cancel(app, snapshot.capture_continuous_interval_ms)) {
+                break;
+            }
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(app.mutex);
+            app.capture_continuous_running = false;
+            app.capture_continuous_cancel = false;
+        }
+        return ok;
+    });
+}
+
+void join_worker_if_idle(AppState &app)
+{
+    std::lock_guard<std::mutex> lock(app.mutex);
+    if (!app.busy && app.worker.joinable()) {
+        app.worker.join();
+    }
+}
+
+void shutdown_app(AppState &app)
+{
+    {
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.capture_continuous_cancel = true;
+    }
+    if (app.worker.joinable()) {
+        app.worker.join();
+    }
+    {
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.session.disconnect();
+        app.connected = false;
+    }
+}
+
+}  // namespace
+
+int main()
+{
+    if (!glfwInit()) {
+        std::fprintf(stderr, "glfwInit failed\n");
+        return 1;
+    }
+
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
+    glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+    glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+    GLFWwindow *window = glfwCreateWindow(1120, 760, "DFONE Public API Example", nullptr, nullptr);
+    if (!window) {
+        std::fprintf(stderr, "glfwCreateWindow failed\n");
+        glfwTerminate();
+        return 1;
+    }
+
+    glfwMakeContextCurrent(window);
+    glfwSwapInterval(1);
+
+    if (glewInit() != GLEW_OK) {
+        std::fprintf(stderr, "glewInit failed\n");
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        return 1;
+    }
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    apply_style();
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplOpenGL3_Init("#version 330");
+
+    AppState app;
+    while (!glfwWindowShouldClose(window)) {
+        join_worker_if_idle(app);
+        glfwPollEvents();
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+
+        const AppUiSnapshot ui = snapshot_ui(app);
+
+        const ImGuiViewport *viewport = ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos(viewport->WorkPos);
+        ImGui::SetNextWindowSize(viewport->WorkSize);
+        ImGui::Begin("DFONE Public API Example", nullptr,
+                     ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
+
+        ImGui::Text("DFONE Public API Example");
+        ImGui::Separator();
+        ImGui::Text("Connection: %s", ui.connected ? "connected" : "disconnected");
+        ImGui::SameLine();
+        ImGui::Text("State: %s%s", ui.status.c_str(), ui.busy ? "..." : "");
+        if (!ui.error.empty()) {
+            ImGui::TextColored(ImVec4(1.0f, 0.38f, 0.28f, 1.0f), "%s", ui.error.c_str());
+        }
+        ImGui::Separator();
+
+        static float settings_width = 540.0f;
+        constexpr float kSplitterWidth = 7.0f;
+        constexpr float kMinSettingsWidth = 420.0f;
+        constexpr float kMinCaptureWidth = 380.0f;
+        const ImVec2 main_avail = ImGui::GetContentRegionAvail();
+        const float max_settings_width =
+            std::max(kMinSettingsWidth, main_avail.x - kSplitterWidth - kMinCaptureWidth);
+        settings_width = std::max(kMinSettingsWidth,
+                                  std::min(settings_width, max_settings_width));
+
+        ImGui::BeginChild("settings", ImVec2(settings_width, 0), true);
+        ImGui::Text("Device");
+        ImGui::InputText("Device IP", app.device_ip, sizeof(app.device_ip));
+        ImGui::InputInt("Command Port", &app.command_port);
+        ImGui::InputInt("Data Port", &app.data_port);
+        app.command_port = std::max(1, std::min(65535, app.command_port));
+        app.data_port = std::max(1, std::min(65535, app.data_port));
+
+        if (ImGui::Button(ui.connected ? "Reconnect" : "Connect", ImVec2(140, 0)) &&
+            !ui.busy) {
+            connect_device(app, snapshot_app(app));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Disconnect", ImVec2(140, 0)) && !ui.busy) {
+            disconnect_device(app);
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Text("Synchronized Capture");
+        if (ImGui::Combo("Reference Clock", &app.reference_clock,
+                         "Default\0External\0Source 2\0Source 3\0")) {
+            app.reference_clock = std::max(0, std::min(3, app.reference_clock));
+            const auto value = static_cast<dfone::DfOneReferenceClock>(app.reference_clock);
+            if (ui.capture_continuous_running && ui.connected) {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                app.pending_control_update.has_reference_clock = true;
+                app.pending_control_update.reference_clock = value;
+            } else if (!ui.busy && ui.connected) {
+                set_reference_clock(app, value);
+            }
+        }
+        if (input_double_commit("Sample Rate MSPS", &app.sample_rate_msps)) {
+            if (app.sample_rate_msps < 0.000001) {
+                app.sample_rate_msps = 0.000001;
+            }
+            const std::uint32_t value = sample_rate_hz_from_msps(app.sample_rate_msps);
+            if (ui.capture_continuous_running && ui.connected) {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                app.pending_control_update.has_sample_rate_hz = true;
+                app.pending_control_update.sample_rate_hz = value;
+            } else if (!ui.busy && ui.connected) {
+                set_sample_rate(app, value);
+            }
+        }
+        if (input_double_commit("RX LO MHz", &app.rx_lo_mhz)) {
+            if (app.rx_lo_mhz < 0.0) {
+                app.rx_lo_mhz = 0.0;
+            }
+            const std::uint64_t value = rx_lo_hz_from_mhz(app.rx_lo_mhz);
+            if (ui.capture_continuous_running && ui.connected) {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                app.pending_control_update.has_rx_lo_hz = true;
+                app.pending_control_update.rx_lo_hz = value;
+            } else if (!ui.busy && ui.connected) {
+                set_rx_lo(app, value);
+            }
+        }
+        if (input_int_commit("RX Gain dB", &app.rx_gain_db)) {
+            app.rx_gain_db = std::max(0, std::min(76, app.rx_gain_db));
+            const std::uint32_t value = static_cast<std::uint32_t>(app.rx_gain_db);
+            if (ui.capture_continuous_running && ui.connected) {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                app.pending_control_update.has_rx_gain_db = true;
+                app.pending_control_update.rx_gain_db = value;
+            } else if (!ui.busy && ui.connected) {
+                set_rx_gain(app, value);
+            }
+        }
+        ImGui::InputInt("Frames", &app.frames);
+        app.frames = std::max(1, app.frames);
+        ImGui::InputInt("Continuous Interval ms", &app.capture_continuous_interval_ms);
+        app.capture_continuous_interval_ms = std::max(0, app.capture_continuous_interval_ms);
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Checkbox("Save app-side CS16", &app.save_to_file);
+        ImGui::InputText("Output Path", app.output_path, sizeof(app.output_path));
+        if (ImGui::Button("Capture Calibrated IQ", ImVec2(210, 0)) &&
+            !ui.busy && ui.connected) {
+            capture_iq(app, snapshot_app(app), false);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Capture Uncorrected IQ", ImVec2(210, 0)) &&
+            !ui.busy && ui.connected) {
+            capture_iq(app, snapshot_app(app), true);
+        }
+        if (ui.capture_continuous_running) {
+            if (ImGui::Button("Stop Continuous IQ", ImVec2(210, 0))) {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                app.capture_continuous_cancel = true;
+            }
+            ImGui::TextDisabled("Continuous IQ running, updates=%llu",
+                                static_cast<unsigned long long>(
+                                    ui.capture_continuous_iterations));
+        } else if (ImGui::Button("Start Continuous IQ", ImVec2(210, 0)) &&
+                   !ui.busy && ui.connected) {
+            start_continuous_capture(app, snapshot_app(app));
+        }
+        ImGui::EndChild();
+
+        ImGui::SameLine(0.0f, 0.0f);
+        const ImVec2 splitter_pos = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("main_splitter", ImVec2(kSplitterWidth, main_avail.y));
+        if (ImGui::IsItemActive()) {
+            settings_width += ImGui::GetIO().MouseDelta.x;
+        }
+        const ImU32 splitter_color =
+            ImGui::IsItemActive() ? IM_COL32(120, 170, 165, 255)
+                                  : (ImGui::IsItemHovered() ? IM_COL32(85, 125, 122, 255)
+                                                            : IM_COL32(48, 60, 60, 255));
+        ImGui::GetWindowDrawList()->AddRectFilled(
+            ImVec2(splitter_pos.x + 2.0f, splitter_pos.y),
+            ImVec2(splitter_pos.x + kSplitterWidth - 2.0f, splitter_pos.y + main_avail.y),
+            splitter_color,
+            2.0f);
+        ImGui::SameLine(0.0f, 0.0f);
+        ImGui::BeginChild("capture", ImVec2(0, 0), true);
+        ImGui::Text("Last Capture");
+        if (!ui.has_capture) {
+            ImGui::TextDisabled("No IQ captured yet");
+        } else {
+            ImGui::Text("kind=%s",
+                        ui.capture_kind == dfone::DfOneIqKind::kCalibrated
+                            ? "calibrated"
+                            : "uncorrected");
+            ImGui::Text("sample_rate=%u  rx_lo=%llu  frames=%zu  bytes=%zu",
+                        ui.sample_rate_hz,
+                        static_cast<unsigned long long>(ui.rx_lo_hz),
+                        ui.frames,
+                        ui.bytes);
+            ImGui::TextDisabled("Payload format: CS16 little-endian, CH0_I CH0_Q ... CH7_I CH7_Q");
+            draw_channel_legend();
+            ImGui::Spacing();
+            if (ui.preview_count > 1) {
+                draw_multichannel_plot("I waveform",
+                                       ui.preview_i,
+                                       ui.preview_count,
+                                       -4096.0f,
+                                       4096.0f,
+                                       190.0f);
+                ImGui::Spacing();
+                draw_multichannel_plot("Q waveform",
+                                       ui.preview_q,
+                                       ui.preview_count,
+                                       -4096.0f,
+                                       4096.0f,
+                                       190.0f);
+                ImGui::Spacing();
+                draw_phase_plot("Relative phase vs CH0", ui.phase_deg, ui.phase_count);
+            }
+        }
+        ImGui::EndChild();
+
+        ImGui::End();
+
+        ImGui::Render();
+        int display_w = 0;
+        int display_h = 0;
+        glfwGetFramebufferSize(window, &display_w, &display_h);
+        glViewport(0, 0, display_w, display_h);
+        glClearColor(0.055f, 0.065f, 0.070f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        glfwSwapBuffers(window);
+    }
+
+    shutdown_app(app);
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+    glfwDestroyWindow(window);
+    glfwTerminate();
+    return 0;
+}

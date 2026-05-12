@@ -64,6 +64,7 @@ BL31_BIN := $(BUILD_DIR)/bl31.bin
 UBOOT_ELF := $(BUILD_DIR)/u-boot.elf
 
 ROOTFS_CPIO := $(BUILDROOT_O)/images/rootfs.cpio.gz
+ROOTFS_EXT4 := $(BUILDROOT_O)/images/rootfs.ext4
 KERNEL_IMAGE := $(CURDIR)/linux-xlnx/arch/arm64/boot/Image
 DT_DIR := $(BUILD_DIR)/devicetree
 DT_SOURCE := $(DT_DIR)/system-top.dts
@@ -76,6 +77,7 @@ BOOT_BIF := $(BUILD_DIR)/boot.bif
 BOOT_BIN := $(BUILD_DIR)/BOOT.BIN
 
 SD_DIR := $(BUILD_DIR)/sd
+EMMC_DIR := $(BUILD_DIR)/emmc
 QSPI_DIR := $(BUILD_DIR)/qspi
 QSPI_IMAGE := $(QSPI_DIR)/flash_$(BOARD).bin
 QSPI_LAYOUT := $(QSPI_DIR)/layout.txt
@@ -86,6 +88,8 @@ CONSOLE_DIR := $(BUILD_DIR)/console-uart$(CONSOLE_UART)
 CONSOLE_STAMP := $(STAMP_DIR)/console-uart$(CONSOLE_UART)
 RENDERED_SYSTEM_USER_DTSI := $(CONSOLE_DIR)/system-user.dtsi
 RENDERED_UENV_FILE := $(CONSOLE_DIR)/uEnv.txt
+EMMC_UENV_FILE ?= $(BOARD_BOOT_DIR)/uEnv-emmc-ext4.txt
+RENDERED_EMMC_UENV_FILE := $(CONSOLE_DIR)/uEnv-emmc-ext4.txt
 RENDERED_UBOOT_CONFIG_FRAGMENT := $(CONSOLE_DIR)/fragment.config
 RENDERED_BUILDROOT_POST_BUILD_SCRIPT := $(CONSOLE_DIR)/post-build.sh
 RENDERED_BUILDROOT_DEFCONFIG_FILE := $(CONSOLE_DIR)/defconfig
@@ -109,7 +113,7 @@ ATF_FETCH_STAMP := $(SOURCE_STAMP_DIR)/arm-trusted-firmware-$(ATF_REPO_REF).stam
 EMBEDDEDSW_FETCH_STAMP := $(SOURCE_STAMP_DIR)/embeddedsw-$(EMBEDDEDSW_REPO_REF).stamp
 DEVICE_TREE_FETCH_STAMP := $(SOURCE_STAMP_DIR)/device-tree-xlnx-$(DEVICE_TREE_REPO_REF).stamp
 
-.PHONY: help list-boards show-config scaffold-board purge-sources reset-sources check-source-board all fetch repos toolchain rootfs ramdisk kernel u-boot fsbl pmufw atf dt imageub bootbin sd qspi clean distclean
+.PHONY: help list-boards show-config scaffold-board purge-sources reset-sources check-source-board all fetch repos toolchain rootfs rootfs-ext4 ramdisk kernel u-boot fsbl pmufw atf dt imageub bootbin sd emmc-package qspi clean distclean
 
 all: check-source-board $(BOOT_BIN) $(IMAGE_UB) sd qspi
 
@@ -124,6 +128,7 @@ help:
 	@echo "  make all       - build BOOT.BIN, image.ub, SD package and QSPI image"
 	@echo "  make sd        - assemble SD card boot files under build/<board>/sd/"
 	@echo "                  outputs: $(SD_BOOT_IMAGE_NAME), Image, uEnv.txt, $(SD_DTB_NAME), $(SD_RAMDISK_NAME)"
+	@echo "  make emmc-package - assemble persistent eMMC ext4 boot package under build/<board>/emmc/"
 	@echo "  make qspi      - assemble raw QSPI image under build/<board>/qspi/"
 	@echo "  make clean     - remove build outputs"
 	@echo "  make distclean - remove build outputs and fetched repositories"
@@ -246,6 +251,9 @@ $(RENDERED_SYSTEM_USER_DTSI): $(SYSTEM_USER_DTSI) $(CONSOLE_RENDER_SCRIPT) | $(C
 $(RENDERED_UENV_FILE): $(UENV_FILE) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
 	python3 "$(CONSOLE_RENDER_SCRIPT)" uenv --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
 
+$(RENDERED_EMMC_UENV_FILE): $(EMMC_UENV_FILE) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
+	python3 "$(CONSOLE_RENDER_SCRIPT)" uenv --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
+
 $(RENDERED_UBOOT_CONFIG_FRAGMENT): $(UBOOT_CONFIG_FRAGMENT) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
 	python3 "$(CONSOLE_RENDER_SCRIPT)" uboot-fragment --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
 
@@ -303,6 +311,9 @@ $(BUILDROOT_DROPBEAR_REFRESH_STAMP): $(BUILDROOT_DEFCONFIG_STAMP) $(BUILDROOT_TO
 
 $(ROOTFS_CPIO): $(BUILDROOT_DEFCONFIG_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(BUILDROOT_DROPBEAR_REFRESH_STAMP) $(EMBEDDEDSW_FETCH_STAMP) $(RENDERED_BUILDROOT_POST_BUILD_SCRIPT) $(ROOTFS_OVERLAY_FILES) | $(BUILDROOT_OUTPUT_PATH_STAMP)
 	$(SAFE_ENV) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C $(BUILDROOT_DIR) O=$(BUILDROOT_O)
+
+$(ROOTFS_EXT4): $(ROOTFS_CPIO)
+	test -s "$@"
 
 $(HARDWARE_FILE): $(HW_FILE) | $(BUILD_DIR)
 	cp $< $@
@@ -435,6 +446,33 @@ $(SD_DIR)/uEnv.txt: $(RENDERED_UENV_FILE) | $(SD_DIR)
 
 sd: check-source-board $(SD_DIR)/$(SD_BOOT_IMAGE_NAME) $(SD_DIR)/$(SD_KERNEL_IMAGE_NAME) $(SD_DIR)/uEnv.txt $(SD_DIR)/$(SD_DTB_NAME) $(SD_DIR)/$(SD_RAMDISK_NAME) $(SD_BITSTREAM_FILE)
 
+$(EMMC_DIR)/$(SD_BOOT_IMAGE_NAME): $(BOOT_BIN) | $(EMMC_DIR)
+	cp $< $@
+
+$(EMMC_DIR)/$(SD_KERNEL_IMAGE_NAME): $(KERNEL_IMAGE) | $(EMMC_DIR)
+	cp $< $@
+
+$(EMMC_DIR)/$(SD_DTB_NAME): $(DTB_FILE) | $(EMMC_DIR)
+	cp $< $@
+
+ifneq ($(strip $(SD_BITSTREAM_NAME)),)
+$(EMMC_DIR)/$(SD_BITSTREAM_NAME): $(BITSTREAM_FILE) | $(EMMC_DIR)
+	cp $< $@
+endif
+
+$(EMMC_DIR)/uEnv-emmc.txt: $(RENDERED_EMMC_UENV_FILE) | $(EMMC_DIR)
+	cp $< $@
+
+$(EMMC_DIR)/rootfs.ext4: $(ROOTFS_EXT4) | $(EMMC_DIR)
+	cp $< $@
+
+$(EMMC_DIR)/prepare-emmc-persistent-rootfs: $(BOARD_DIR)/buildroot/rootfs-overlay/usr/sbin/prepare-emmc-persistent-rootfs | $(EMMC_DIR)
+	cp $< $@
+	chmod +x $@
+
+emmc-package: check-source-board $(EMMC_DIR)/$(SD_BOOT_IMAGE_NAME) $(EMMC_DIR)/$(SD_KERNEL_IMAGE_NAME) $(EMMC_DIR)/uEnv-emmc.txt $(EMMC_DIR)/$(SD_DTB_NAME) $(EMMC_DIR)/rootfs.ext4 $(EMMC_DIR)/prepare-emmc-persistent-rootfs $(if $(strip $(SD_BITSTREAM_NAME)),$(EMMC_DIR)/$(SD_BITSTREAM_NAME))
+	rm -f $(EMMC_DIR)/uEnv.txt
+
 $(QSPI_LAYOUT): | $(QSPI_DIR)
 	printf '%s\n' \
 		'Raw QSPI layout:' \
@@ -463,6 +501,7 @@ dt: check-source-board $(DTB_FILE)
 imageub: check-source-board $(IMAGE_UB)
 bootbin: check-source-board $(BOOT_BIN)
 rootfs: check-source-board $(ROOTFS_CPIO)
+rootfs-ext4: check-source-board $(ROOTFS_EXT4)
 ramdisk: check-source-board $(URAMDISK_FILE)
 
 $(BUILD_DIR):
@@ -472,6 +511,9 @@ $(DT_DIR):
 	mkdir -p $@
 
 $(SD_DIR):
+	mkdir -p $@
+
+$(EMMC_DIR):
 	mkdir -p $@
 
 $(QSPI_DIR):

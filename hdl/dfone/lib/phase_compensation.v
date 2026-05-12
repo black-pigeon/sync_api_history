@@ -99,8 +99,22 @@ module phase_compensation(
         .m_axis_dout_tdata(cmpy_dout)    // output wire [63 : 0] m_axis_dout_tdata
     );
 
-    assign adc_comp_q = {cmpy_dout[63], cmpy_dout[58:44]};
-    assign adc_comp_i = {cmpy_dout[31], cmpy_dout[26:12]};
+    round_sat_iq # (
+        .DIN_WIDTH(32),
+        .DOUT_WIDTH(16),
+        .SHIFT(15)
+    )
+    round_sat_iq_inst (
+        .din_i(cmpy_dout[31:0]),
+        .din_q(cmpy_dout[63:32]),
+        .dout_i(adc_comp_i),
+        .dout_q(adc_comp_q)
+    );
+
+    // assign adc_comp_q = {cmpy_dout[63], cmpy_dout[59:45]};
+    // assign adc_comp_i = {cmpy_dout[31], cmpy_dout[27:13]};
+    // assign adc_comp_q = cmpy_dout[63 : 48];
+    // assign adc_comp_i = cmpy_dout[31 : 16];
     // assign adc_comp_q = {cmpy_dout[63], cmpy_dout[59:45]};
     // assign adc_comp_i = {cmpy_dout[31], cmpy_dout[27:13]};
     assign adc_comp_valid = cmpy_valid;

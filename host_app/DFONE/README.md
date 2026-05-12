@@ -7,7 +7,7 @@
 当前已经建好：
 
 - 独立的 `CMake` 工程
-- `protocol / transport / device / example` 四层目录
+- `public / internal` 两类交付边界，其中内部程序放在 `internal/programs`
 - 一个可编译的 `dfone_cli` 入口
 - 面向后续开发的高层接口和占位实现
 - 功能需求和校准流程记录在 `FUNCTIONAL_PLAN.md`
@@ -27,14 +27,14 @@
 
 所以这里先把职责拆成：
 
-- `protocol`
-  - 放命令字、包类型、默认端口、公共数据结构
-- `transport`
-  - 只管 TCP 会话、收发、超时、错误处理
-- `device`
-  - 对外提供 `DfOneHost` 这种高层业务接口
-- `example`
-  - 放 CLI 或联调程序，优先作为第一阶段的主入口
+- `public/include/dfone`
+  - 客户可交付基础 API，目前入口是 `dfone/session.hpp`
+- `internal/include/dfone/internal` 和 `internal/src`
+  - 内部协议、transport、host、校准、processing 实现
+- `internal/programs/cli`
+  - 内部 CLI 或联调程序
+- `internal/programs/gui`
+  - 内部 ImGui 上位机
 
 ## 第一阶段开发建议
 
@@ -49,18 +49,19 @@
 7. 正常工作模式按当前采样率和频率查表，下发相位差，再获取补偿后的同步 IQ。已实现精确匹配查表。
 8. 接入 ImGui，做连接、配置、校准、采集和显示界面。已实现初版。
 
-建议第一批落地的 API：
+客户侧建议使用的 API：
 
-- `set_rx_gain`
-- `set_tx_attenuation`
-- `set_tx_cal_source`
-- `set_ref_clock_source`
-- `set_sample_rate`
-- `set_rx_lo_frequency`
-- `set_tx_lo_frequency`
-- `set_rf_switch`
-- `run_calibration_once`
-- `capture_once`
+- `dfone::DfOneSession::connect`
+- `dfone::DfOneSession::disconnect`
+- `dfone::DfOneSession::configure`
+- `dfone::DfOneSession::set_reference_clock`
+- `dfone::DfOneSession::set_rx_lo`
+- `dfone::DfOneSession::set_rx_gain`
+- `dfone::DfOneSession::set_sample_rate`
+- `dfone::DfOneSession::capture_iq`
+- `dfone::DfOneSession::capture_uncorrected_iq`
+
+内部 GUI、工厂校准和调试工具可以继续使用 `dfone/internal/*` 下的低层接口。
 
 ## 功能目标摘要
 
@@ -73,6 +74,78 @@ GUI 显示目标：
 
 - 校准模式下绘制内部/外部两组 8 通道 IQ，并在图下方绘制每个通道相对通道 `0` 的相位差。
 - 正常模式下绘制同步后的 8 通道 IQ，并在图下方绘制每个通道相对通道 `0` 的相位差。
+
+## DOA 功能实现路径
+
+DOA 估计基于正常工作模式获取的补偿后同步 IQ，即 GUI 中 `Normal Sync Capture`
+产生的 `synchronized_iq`。上位机先把 8 通道 IQ 解包为 `IqAnalysis::i/q`，再把
+这些复数采样送入 DOA 处理模块。
+
+第一版按线性阵列 `ULA` 实现 Conventional beamforming：
+
+1. 使用当前 RX LO 作为中心频率，结合用户输入的阵元间距计算 `d / lambda`。
+2. 对 8 通道补偿后 IQ 做可选去 DC 和通道 RMS 归一化。
+3. 在 `-90 deg .. +90 deg` 范围内按步进扫描角度。
+4. 对每个角度构造 steering vector，并计算该方向的平均波束功率。
+5. 将谱归一化为 dB，寻找局部峰值并在 GUI 中显示角度谱和峰值表。
+
+第一版的边界：
+
+- 只支持一维 ULA 角度估计。
+- 只实现 Conventional beamforming，不引入新的线性代数依赖。
+- 当阵元间距超过半波长时，GUI 会提示可能存在空间混叠。
+- 后续可在同一处理模块内扩展 MVDR/Capon；MUSIC 建议引入 Eigen 后再实现。
+
+### DOA 天线间距设计
+
+ULA 阵列相邻阵元间距建议满足半波长规则：
+
+```text
+d <= lambda / 2 = c / (2 * f)
+```
+
+其中 `d` 是相邻阵元相位中心间距，`f` 是当前或目标最高工作频率，
+`c = 299792458 m/s`。如果 `d > lambda / 2`，DOA 角度谱会出现 grating lobes，
+也就是多个方向产生相近峰值，造成方向歧义。
+
+常用频点的半波长间距：
+
+| 频率 | 半波长间距 |
+| --- | ---: |
+| 70 MHz | 2.14 m |
+| 433 MHz | 346 mm |
+| 900 MHz | 167 mm |
+| 1 GHz | 150 mm |
+| 2.4 GHz | 62.5 mm |
+| 5.8 GHz | 25.8 mm |
+| 6 GHz | 25.0 mm |
+
+GUI 中 `Element Spacing m` 应填写相邻天线相位中心之间的距离，而不是 SMA
+连接器中心距或 PCB 上的机械距离。对于 8 通道 ULA，总孔径为：
+
+```text
+L = (N - 1) * d = 7d
+```
+
+间距设计的取舍：
+
+- 间距越大，总孔径越大，角度分辨率越好。
+- 间距超过半波长，会产生空间混叠和假峰。
+- 间距越小，宽频段适应性更好，但低频下孔径偏小，角度分辨率会下降。
+
+建议配置：
+
+- 如果主要在 `2.4 GHz` 附近做 DOA，可使用 `d = 62.5 mm`，GUI 填 `0.0625`。
+- 如果主要在 `5.8 GHz` 或 `6 GHz` 附近做 DOA，可使用 `d = 25 mm`，GUI 填 `0.025`。
+- 如果希望覆盖很宽频段，例如 `70 MHz .. 6 GHz`，不建议用一个固定间距 ULA
+  覆盖全部频段；更现实的做法是准备多个阵列，或做可切换子阵列。
+
+实际安装时需要保证：
+
+- 8 个天线尽量排成直线，通道物理顺序与 `CH0..CH7` 一致。
+- 天线极化方向一致。
+- 线缆、连接器、射频前端的相位差尽量一致。
+- 最好用已知角度的远场信号源做 DOA 专用校准，按频点补偿阵列误差。
 
 完整流程见 `FUNCTIONAL_PLAN.md`。
 
@@ -107,6 +180,54 @@ GUI 中的 `Calibration Table` 字段用于指定校准表文件。点击 `Calib
 
 ```text
 # DFONE calibration table v2
+# tx_cal_source 0 zc
 # sample_rate_hz rx_lo_hz switch_phase_delta[7]
 30720000 2400000000 ...
 ```
+
+## 板端 eMMC 校准表
+
+当板子已经使用持久化 eMMC rootfs 启动后，推荐把正式校准表保存在板端：
+
+```text
+/etc/dfone/calibration/dfone_calibration_table.txt
+```
+
+GUI 的 `Board eMMC Calibration Table` 区域提供：
+
+- `Local Table File`：选择本地校准表文件，作为上传源或下载目标。
+- `Use Factory Result`：把左侧工厂校准输出表填入 `Local Table File`。
+- `Use Refined Output`：把左侧补偿验证输出表填入 `Local Table File`。
+- `Download Active to Local`：从板端 eMMC 正式表下载到当前本地表路径。
+- `Upload Selected as Active`：把当前本地表文件上传为板端正式表。
+
+工厂校准表会按 `TX Cal Source` 自动分成两类文件，例如
+`dfone_calibration_zc_70MHz_6000MHz_step1MHz.txt` 和
+`dfone_calibration_tone_70MHz_6000MHz_step1MHz.txt`。
+
+上传和下载使用 `init_ad9361_dfone` 进程内部的校准表 TCP 服务线程，不依赖现有
+控制链路，也不使用 `scp/ssh`。默认连接目标是：
+
+```text
+<Device IP>:49310
+```
+
+板端服务实现在：
+
+```text
+board/dfone/init_ad9361_dfone/dfone_cal_table_service.c
+```
+
+板端会在启动时加载 `/etc/dfone/calibration/dfone_calibration_table.txt`，并在
+`Sample Rate` 或 `RX LO` 更新后按当前 `sample_rate_hz + rx_lo_hz` 查表，把匹配
+到的 `switch_phase_delta[7]` 写入 FPGA switch phase 寄存器。GUI 的 normal IQ、
+continuous IQ 和 DOA 捕获不再从本地 Applied 表下发相位，避免覆盖板端查表结果。
+
+覆盖板端已有表之前，板端服务会先保存一份到：
+
+```text
+/etc/dfone/calibration/backup/
+```
+
+板端写入采用 `*.tmp` 临时文件，传输完成后在板端原子替换目标路径并执行 `sync`，
+避免传输中断时破坏当前正式表。
