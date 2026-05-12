@@ -217,6 +217,20 @@ proc create_root_design { parentCell } {
    CONFIG.TUSER_WIDTH {0} \
    ] $multi_chan_rx
 
+  set signle_chan_rx [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:axis_rtl:1.0 signle_chan_rx ]
+  set_property -dict [ list \
+   CONFIG.FREQ_HZ {250000000} \
+   CONFIG.HAS_TKEEP {1} \
+   CONFIG.HAS_TLAST {1} \
+   CONFIG.HAS_TREADY {1} \
+   CONFIG.HAS_TSTRB {0} \
+   CONFIG.LAYERED_METADATA {undef} \
+   CONFIG.TDATA_NUM_BYTES {4} \
+   CONFIG.TDEST_WIDTH {0} \
+   CONFIG.TID_WIDTH {0} \
+   CONFIG.TUSER_WIDTH {0} \
+   ] $signle_chan_rx
+
 
   # Create ports
   set axil_clk [ create_bd_port -dir O -type clk axil_clk ]
@@ -226,6 +240,7 @@ proc create_root_design { parentCell } {
   set axil_rst_n [ create_bd_port -dir O -from 0 -to 0 -type rst axil_rst_n ]
   set bus_clk [ create_bd_port -dir O -type clk bus_clk ]
   set_property -dict [ list \
+   CONFIG.ASSOCIATED_BUSIF {signle_chan_rx} \
    CONFIG.FREQ_HZ {250000000} \
  ] $bus_clk
   set ch0_ad9361_clk [ create_bd_port -dir O -type clk ch0_ad9361_clk ]
@@ -288,6 +303,7 @@ proc create_root_design { parentCell } {
   set ch3_rx_data_in_p [ create_bd_port -dir I -from 5 -to 0 ch3_rx_data_in_p ]
   set ch3_rx_frame_in_n [ create_bd_port -dir I ch3_rx_frame_in_n ]
   set ch3_rx_frame_in_p [ create_bd_port -dir I ch3_rx_frame_in_p ]
+  set dma1_s2mm_rst_n [ create_bd_port -dir O -type rst dma1_s2mm_rst_n ]
   set gpio_i [ create_bd_port -dir I -from 94 -to 0 gpio_i ]
   set gpio_o [ create_bd_port -dir O -from 94 -to 0 gpio_o ]
   set gpio_t [ create_bd_port -dir O -from 94 -to 0 gpio_t ]
@@ -359,9 +375,21 @@ proc create_root_design { parentCell } {
   ] $axi_dma_0
 
 
+  # Create instance: axi_dma_1, and set properties
+  set axi_dma_1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_dma:7.1 axi_dma_1 ]
+  set_property -dict [list \
+    CONFIG.c_include_mm2s_dre {1} \
+    CONFIG.c_include_s2mm_dre {1} \
+    CONFIG.c_include_sg {0} \
+    CONFIG.c_mm2s_burst_size {256} \
+    CONFIG.c_s2mm_burst_size {256} \
+    CONFIG.c_sg_length_width {26} \
+  ] $axi_dma_1
+
+
   # Create instance: axi_smc, and set properties
   set axi_smc [ create_bd_cell -type ip -vlnv xilinx.com:ip:smartconnect:1.0 axi_smc ]
-  set_property CONFIG.NUM_SI {2} $axi_smc
+  set_property CONFIG.NUM_SI {4} $axi_smc
 
 
   # Create instance: ps, and set properties
@@ -588,7 +616,7 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
 
   # Create instance: ps_axi_periph, and set properties
   set ps_axi_periph [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_interconnect:2.1 ps_axi_periph ]
-  set_property CONFIG.NUM_MI {6} $ps_axi_periph
+  set_property CONFIG.NUM_MI {7} $ps_axi_periph
 
 
   # Create instance: rst_ps_249M, and set properties
@@ -602,6 +630,8 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
 
   # Create instance: xlconcat_0, and set properties
   set xlconcat_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:xlconcat:2.1 xlconcat_0 ]
+  set_property CONFIG.NUM_PORTS {4} $xlconcat_0
+
 
   # Create instance: xlconstant_0, and set properties
   set xlconstant_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant:1.1 xlconstant_0 ]
@@ -614,8 +644,11 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
 
 
   # Create interface connections
+  connect_bd_intf_net -intf_net S_AXIS_S2MM_0_1 [get_bd_intf_ports signle_chan_rx] [get_bd_intf_pins axi_dma_1/S_AXIS_S2MM]
   connect_bd_intf_net -intf_net axi_dma_0_M_AXI_MM2S [get_bd_intf_pins axi_dma_0/M_AXI_MM2S] [get_bd_intf_pins axi_smc/S00_AXI]
   connect_bd_intf_net -intf_net axi_dma_0_M_AXI_S2MM [get_bd_intf_pins axi_dma_0/M_AXI_S2MM] [get_bd_intf_pins axi_smc/S01_AXI]
+  connect_bd_intf_net -intf_net axi_dma_1_M_AXI_MM2S [get_bd_intf_pins axi_dma_1/M_AXI_MM2S] [get_bd_intf_pins axi_smc/S02_AXI]
+  connect_bd_intf_net -intf_net axi_dma_1_M_AXI_S2MM [get_bd_intf_pins axi_dma_1/M_AXI_S2MM] [get_bd_intf_pins axi_smc/S03_AXI]
   connect_bd_intf_net -intf_net axi_smc_M00_AXI [get_bd_intf_pins axi_smc/M00_AXI] [get_bd_intf_pins ps/S_AXI_HPC0_FPD]
   connect_bd_intf_net -intf_net multi_chan_rx_1 [get_bd_intf_ports multi_chan_rx] [get_bd_intf_pins axi_dma_0/S_AXIS_S2MM]
   connect_bd_intf_net -intf_net ps_M_AXI_HPM0_LPD [get_bd_intf_pins ps/M_AXI_HPM0_LPD] [get_bd_intf_pins ps_axi_periph/S00_AXI]
@@ -626,6 +659,7 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
   connect_bd_intf_net -intf_net ps_axi_periph_M03_AXI [get_bd_intf_pins axi_ad9361_3/s_axi] [get_bd_intf_pins ps_axi_periph/M03_AXI]
   connect_bd_intf_net -intf_net ps_axi_periph_M04_AXI [get_bd_intf_pins axi_dma_0/S_AXI_LITE] [get_bd_intf_pins ps_axi_periph/M04_AXI]
   connect_bd_intf_net -intf_net ps_axi_periph_M05_AXI [get_bd_intf_ports m_sdr_ctrl] [get_bd_intf_pins ps_axi_periph/M05_AXI]
+  connect_bd_intf_net -intf_net ps_axi_periph_M06_AXI [get_bd_intf_pins axi_dma_1/S_AXI_LITE] [get_bd_intf_pins ps_axi_periph/M06_AXI]
 
   # Create port connections
   connect_bd_net -net axi_ad9361_0_adc_data_i0 [get_bd_ports ch0_adc_data_i0] [get_bd_pins axi_ad9361_0/adc_data_i0]
@@ -663,6 +697,9 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
   connect_bd_net -net axi_dma_0_mm2s_introut [get_bd_pins axi_dma_0/mm2s_introut] [get_bd_pins xlconcat_0/In0]
   connect_bd_net -net axi_dma_0_s2mm_introut [get_bd_pins axi_dma_0/s2mm_introut] [get_bd_pins xlconcat_0/In1]
   connect_bd_net -net axi_dma_0_s2mm_prmry_reset_out_n [get_bd_ports s2mm_rst_n] [get_bd_pins axi_dma_0/s2mm_prmry_reset_out_n]
+  connect_bd_net -net axi_dma_1_mm2s_introut [get_bd_pins axi_dma_1/mm2s_introut] [get_bd_pins xlconcat_0/In2]
+  connect_bd_net -net axi_dma_1_s2mm_introut [get_bd_pins axi_dma_1/s2mm_introut] [get_bd_pins xlconcat_0/In3]
+  connect_bd_net -net axi_dma_1_s2mm_prmry_reset_out_n [get_bd_ports dma1_s2mm_rst_n] [get_bd_pins axi_dma_1/s2mm_prmry_reset_out_n]
   connect_bd_net -net ch0_rx_clk_in_n_1 [get_bd_ports ch0_rx_clk_in_n] [get_bd_pins axi_ad9361_0/rx_clk_in_n]
   connect_bd_net -net ch0_rx_clk_in_p_1 [get_bd_ports ch0_rx_clk_in_p] [get_bd_pins axi_ad9361_0/rx_clk_in_p]
   connect_bd_net -net ch0_rx_data_in_n_1 [get_bd_ports ch0_rx_data_in_n] [get_bd_pins axi_ad9361_0/rx_data_in_n]
@@ -699,12 +736,12 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
   connect_bd_net -net ps_emio_spi0_ss1_o_n [get_bd_ports spi_csn_1] [get_bd_pins ps/emio_spi0_ss1_o_n]
   connect_bd_net -net ps_emio_spi0_ss2_o_n [get_bd_ports spi_csn_2] [get_bd_pins ps/emio_spi0_ss2_o_n]
   connect_bd_net -net ps_emio_spi0_ss_o_n [get_bd_ports spi_csn_0] [get_bd_pins ps/emio_spi0_ss_o_n]
-  connect_bd_net -net ps_pl_clk0 [get_bd_ports axil_clk] [get_bd_pins axi_ad9361_0/s_axi_aclk] [get_bd_pins axi_ad9361_1/s_axi_aclk] [get_bd_pins axi_ad9361_2/s_axi_aclk] [get_bd_pins axi_ad9361_3/s_axi_aclk] [get_bd_pins axi_dma_0/s_axi_lite_aclk] [get_bd_pins ps/maxihpm0_lpd_aclk] [get_bd_pins ps/pl_clk0] [get_bd_pins ps_axi_periph/ACLK] [get_bd_pins ps_axi_periph/M00_ACLK] [get_bd_pins ps_axi_periph/M01_ACLK] [get_bd_pins ps_axi_periph/M02_ACLK] [get_bd_pins ps_axi_periph/M03_ACLK] [get_bd_pins ps_axi_periph/M04_ACLK] [get_bd_pins ps_axi_periph/M05_ACLK] [get_bd_pins ps_axi_periph/S00_ACLK] [get_bd_pins rst_ps_99M/slowest_sync_clk]
-  connect_bd_net -net ps_pl_clk1 [get_bd_ports bus_clk] [get_bd_pins axi_dma_0/m_axi_mm2s_aclk] [get_bd_pins axi_dma_0/m_axi_s2mm_aclk] [get_bd_pins axi_smc/aclk] [get_bd_pins ps/pl_clk1] [get_bd_pins ps/saxihpc0_fpd_aclk] [get_bd_pins rst_ps_249M/slowest_sync_clk]
+  connect_bd_net -net ps_pl_clk0 [get_bd_ports axil_clk] [get_bd_pins axi_ad9361_0/s_axi_aclk] [get_bd_pins axi_ad9361_1/s_axi_aclk] [get_bd_pins axi_ad9361_2/s_axi_aclk] [get_bd_pins axi_ad9361_3/s_axi_aclk] [get_bd_pins axi_dma_0/s_axi_lite_aclk] [get_bd_pins axi_dma_1/s_axi_lite_aclk] [get_bd_pins ps/maxihpm0_lpd_aclk] [get_bd_pins ps/pl_clk0] [get_bd_pins ps_axi_periph/ACLK] [get_bd_pins ps_axi_periph/M00_ACLK] [get_bd_pins ps_axi_periph/M01_ACLK] [get_bd_pins ps_axi_periph/M02_ACLK] [get_bd_pins ps_axi_periph/M03_ACLK] [get_bd_pins ps_axi_periph/M04_ACLK] [get_bd_pins ps_axi_periph/M05_ACLK] [get_bd_pins ps_axi_periph/M06_ACLK] [get_bd_pins ps_axi_periph/S00_ACLK] [get_bd_pins rst_ps_99M/slowest_sync_clk]
+  connect_bd_net -net ps_pl_clk1 [get_bd_ports bus_clk] [get_bd_pins axi_dma_0/m_axi_mm2s_aclk] [get_bd_pins axi_dma_0/m_axi_s2mm_aclk] [get_bd_pins axi_dma_1/m_axi_mm2s_aclk] [get_bd_pins axi_dma_1/m_axi_s2mm_aclk] [get_bd_pins axi_smc/aclk] [get_bd_pins ps/pl_clk1] [get_bd_pins ps/saxihpc0_fpd_aclk] [get_bd_pins rst_ps_249M/slowest_sync_clk]
   connect_bd_net -net ps_pl_clk2 [get_bd_pins axi_ad9361_0/delay_clk] [get_bd_pins axi_ad9361_1/delay_clk] [get_bd_pins axi_ad9361_2/delay_clk] [get_bd_pins axi_ad9361_3/delay_clk] [get_bd_pins ps/pl_clk2] [get_bd_pins rst_ps_99M1/slowest_sync_clk]
   connect_bd_net -net ps_pl_resetn0 [get_bd_pins ps/pl_resetn0] [get_bd_pins rst_ps_249M/ext_reset_in] [get_bd_pins rst_ps_99M/ext_reset_in] [get_bd_pins rst_ps_99M1/ext_reset_in]
   connect_bd_net -net rst_ps_249M_peripheral_aresetn [get_bd_pins axi_smc/aresetn] [get_bd_pins rst_ps_249M/peripheral_aresetn]
-  connect_bd_net -net rst_ps_99M_peripheral_aresetn [get_bd_ports axil_rst_n] [get_bd_pins axi_ad9361_0/s_axi_aresetn] [get_bd_pins axi_ad9361_1/s_axi_aresetn] [get_bd_pins axi_ad9361_2/s_axi_aresetn] [get_bd_pins axi_ad9361_3/s_axi_aresetn] [get_bd_pins axi_dma_0/axi_resetn] [get_bd_pins ps_axi_periph/ARESETN] [get_bd_pins ps_axi_periph/M00_ARESETN] [get_bd_pins ps_axi_periph/M01_ARESETN] [get_bd_pins ps_axi_periph/M02_ARESETN] [get_bd_pins ps_axi_periph/M03_ARESETN] [get_bd_pins ps_axi_periph/M04_ARESETN] [get_bd_pins ps_axi_periph/M05_ARESETN] [get_bd_pins ps_axi_periph/S00_ARESETN] [get_bd_pins rst_ps_99M/peripheral_aresetn]
+  connect_bd_net -net rst_ps_99M_peripheral_aresetn [get_bd_ports axil_rst_n] [get_bd_pins axi_ad9361_0/s_axi_aresetn] [get_bd_pins axi_ad9361_1/s_axi_aresetn] [get_bd_pins axi_ad9361_2/s_axi_aresetn] [get_bd_pins axi_ad9361_3/s_axi_aresetn] [get_bd_pins axi_dma_0/axi_resetn] [get_bd_pins axi_dma_1/axi_resetn] [get_bd_pins ps_axi_periph/ARESETN] [get_bd_pins ps_axi_periph/M00_ARESETN] [get_bd_pins ps_axi_periph/M01_ARESETN] [get_bd_pins ps_axi_periph/M02_ARESETN] [get_bd_pins ps_axi_periph/M03_ARESETN] [get_bd_pins ps_axi_periph/M04_ARESETN] [get_bd_pins ps_axi_periph/M05_ARESETN] [get_bd_pins ps_axi_periph/M06_ARESETN] [get_bd_pins ps_axi_periph/S00_ARESETN] [get_bd_pins rst_ps_99M/peripheral_aresetn]
   connect_bd_net -net spi_miso_1 [get_bd_ports spi_miso] [get_bd_pins ps/emio_spi0_m_i]
   connect_bd_net -net xlconcat_0_dout [get_bd_pins ps/pl_ps_irq0] [get_bd_pins xlconcat_0/dout]
   connect_bd_net -net xlconstant_0_dout [get_bd_pins axi_ad9361_0/up_enable] [get_bd_pins axi_ad9361_0/up_txnrx] [get_bd_pins axi_ad9361_1/up_enable] [get_bd_pins axi_ad9361_1/up_txnrx] [get_bd_pins axi_ad9361_2/dac_dunf] [get_bd_pins axi_ad9361_2/up_enable] [get_bd_pins axi_ad9361_2/up_txnrx] [get_bd_pins axi_ad9361_3/up_enable] [get_bd_pins axi_ad9361_3/up_txnrx] [get_bd_pins ps/emio_spi0_s_i] [get_bd_pins ps/emio_spi0_sclk_i] [get_bd_pins xlconstant_0/dout]
@@ -715,16 +752,23 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
   assign_bd_address -offset 0xC0000000 -range 0x20000000 -target_address_space [get_bd_addr_spaces axi_dma_0/Data_MM2S] [get_bd_addr_segs ps/SAXIGP0/HPC0_QSPI] -force
   assign_bd_address -offset 0x00000000 -range 0x80000000 -target_address_space [get_bd_addr_spaces axi_dma_0/Data_S2MM] [get_bd_addr_segs ps/SAXIGP0/HPC0_DDR_LOW] -force
   assign_bd_address -offset 0xC0000000 -range 0x20000000 -target_address_space [get_bd_addr_spaces axi_dma_0/Data_S2MM] [get_bd_addr_segs ps/SAXIGP0/HPC0_QSPI] -force
+  assign_bd_address -offset 0x00000000 -range 0x80000000 -target_address_space [get_bd_addr_spaces axi_dma_1/Data_MM2S] [get_bd_addr_segs ps/SAXIGP0/HPC0_DDR_LOW] -force
+  assign_bd_address -offset 0xC0000000 -range 0x20000000 -target_address_space [get_bd_addr_spaces axi_dma_1/Data_MM2S] [get_bd_addr_segs ps/SAXIGP0/HPC0_QSPI] -force
+  assign_bd_address -offset 0x00000000 -range 0x80000000 -target_address_space [get_bd_addr_spaces axi_dma_1/Data_S2MM] [get_bd_addr_segs ps/SAXIGP0/HPC0_DDR_LOW] -force
+  assign_bd_address -offset 0xC0000000 -range 0x20000000 -target_address_space [get_bd_addr_spaces axi_dma_1/Data_S2MM] [get_bd_addr_segs ps/SAXIGP0/HPC0_QSPI] -force
   assign_bd_address -offset 0x80000000 -range 0x00010000 -target_address_space [get_bd_addr_spaces ps/Data] [get_bd_addr_segs axi_ad9361_0/s_axi/axi_lite] -force
   assign_bd_address -offset 0x80010000 -range 0x00010000 -target_address_space [get_bd_addr_spaces ps/Data] [get_bd_addr_segs axi_ad9361_1/s_axi/axi_lite] -force
   assign_bd_address -offset 0x80020000 -range 0x00010000 -target_address_space [get_bd_addr_spaces ps/Data] [get_bd_addr_segs axi_ad9361_2/s_axi/axi_lite] -force
   assign_bd_address -offset 0x80030000 -range 0x00010000 -target_address_space [get_bd_addr_spaces ps/Data] [get_bd_addr_segs axi_ad9361_3/s_axi/axi_lite] -force
   assign_bd_address -offset 0x80040000 -range 0x00010000 -target_address_space [get_bd_addr_spaces ps/Data] [get_bd_addr_segs axi_dma_0/S_AXI_LITE/Reg] -force
+  assign_bd_address -offset 0x80060000 -range 0x00010000 -target_address_space [get_bd_addr_spaces ps/Data] [get_bd_addr_segs axi_dma_1/S_AXI_LITE/Reg] -force
   assign_bd_address -offset 0x80050000 -range 0x00010000 -target_address_space [get_bd_addr_spaces ps/Data] [get_bd_addr_segs m_sdr_ctrl/Reg] -force
 
   # Exclude Address Segments
   exclude_bd_addr_seg -offset 0xFF000000 -range 0x01000000 -target_address_space [get_bd_addr_spaces axi_dma_0/Data_MM2S] [get_bd_addr_segs ps/SAXIGP0/HPC0_LPS_OCM]
   exclude_bd_addr_seg -offset 0xFF000000 -range 0x01000000 -target_address_space [get_bd_addr_spaces axi_dma_0/Data_S2MM] [get_bd_addr_segs ps/SAXIGP0/HPC0_LPS_OCM]
+  exclude_bd_addr_seg -offset 0xFF000000 -range 0x01000000 -target_address_space [get_bd_addr_spaces axi_dma_1/Data_MM2S] [get_bd_addr_segs ps/SAXIGP0/HPC0_LPS_OCM]
+  exclude_bd_addr_seg -offset 0xFF000000 -range 0x01000000 -target_address_space [get_bd_addr_spaces axi_dma_1/Data_S2MM] [get_bd_addr_segs ps/SAXIGP0/HPC0_LPS_OCM]
 
 
   # Restore current instance

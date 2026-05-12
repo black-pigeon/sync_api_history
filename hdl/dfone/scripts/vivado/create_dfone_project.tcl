@@ -13,29 +13,7 @@ set_property ip_repo_paths [list \
 ] [current_project]
 update_ip_catalog
 
-add_files -fileset sources_1 -norecurse [list \
-  [file join $root_dir "lib" "ad9361_clock_convert.v"] \
-  [file join $root_dir "lib" "ad_iobuf.v"] \
-  [file join $root_dir "lib" "center_control_1.0" "center_control_v1_0_S00_AXI.v"] \
-  [file join $root_dir "lib" "internal_cal_src.v"] \
-  [file join $root_dir "lib" "multi_channel_phase_compensation.v"] \
-  [file join $root_dir "lib" "phase_compensation.v"] \
-  [file join $root_dir "lib" "pingpong_fifo.v"] \
-  [file join $root_dir "lib" "pingpong_fifo_wrapper.v"] \
-  [file join $root_dir "lib" "sys_rst_gen.v"] \
-  [file join $root_dir "lib" "system_top.v"] \
-  [file join $root_dir "lib" "center_control_1.0" "center_control_v1_0.v"] \
-]
-
-add_files -fileset sources_1 -norecurse [list \
-  [file join $root_dir "lib" "coes" "src_block_i.coe"] \
-  [file join $root_dir "lib" "coes" "src_block_q.coe"] \
-  [file join $root_dir "lib" "coes" "phase_lut_cos.coe"] \
-  [file join $root_dir "lib" "coes" "phase_lut_sin.coe"] \
-]
-
-add_files -fileset sources_1 [glob -nocomplain [file join $root_dir "lib" "ip" "*" "*.xci"]]
-add_files -fileset constrs_1 -norecurse [file join $root_dir "xdc" "pinmap.xdc"]
+source [file join $script_dir create_dfone_sources.tcl]
 
 source [file join $script_dir create_dfone_bd.tcl]
 if {[llength [info commands create_dfone_bd]]} {

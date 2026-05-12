@@ -29,7 +29,8 @@ Usage: scripts/export_current_project_scripts.sh [options]
 Options:
   --project <xpr>   Vivado project to export from
   --out-dir <dir>   Directory for generated Tcl output
-  --apply           Replace scripts/vivado/create_dfone_bd.tcl with exported BD Tcl
+  --apply           Replace create_dfone_bd.tcl and create_dfone_sources.tcl
+                    with Tcl exported from the current Vivado project
 EOF
 			exit 0
 			;;
