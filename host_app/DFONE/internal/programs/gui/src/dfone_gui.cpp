@@ -471,26 +471,48 @@ void draw_doa_window(GuiModel &model, GuiRuntime &runtime)
     }
 
     ImGui::Text("DOA Input");
-    model.doa_algorithm = std::max(0, std::min(1, model.doa_algorithm));
-    if (ImGui::Combo("Algorithm", &model.doa_algorithm, "Conventional ULA\0Conventional UCA\0")) {
-        model.doa_algorithm = std::max(0, std::min(1, model.doa_algorithm));
+    model.doa_algorithm = std::max(0, std::min(2, model.doa_algorithm));
+    const int previous_doa_algorithm = model.doa_algorithm;
+    if (ImGui::Combo("Algorithm",
+                     &model.doa_algorithm,
+                     "Conventional ULA\0Conventional UCA\0MUSIC UCA\0")) {
+        model.doa_algorithm = std::max(0, std::min(2, model.doa_algorithm));
+        const bool previous_uses_uca =
+            previous_doa_algorithm == 1 || previous_doa_algorithm == 2;
+        const bool next_uses_uca = model.doa_algorithm == 1 || model.doa_algorithm == 2;
+        if (!previous_uses_uca && next_uses_uca) {
+            model.doa_angle_min_deg = -180.0;
+            model.doa_angle_max_deg = 180.0;
+        } else if (previous_uses_uca && !next_uses_uca) {
+            model.doa_angle_min_deg = -90.0;
+            model.doa_angle_max_deg = 90.0;
+        }
     }
+    const bool doa_uses_uca = model.doa_algorithm == 1 || model.doa_algorithm == 2;
+    const bool doa_uses_music = model.doa_algorithm == 2;
     ImGui::InputDouble("Center MHz", &model.doa_center_mhz, 0.0, 0.0, "%.6f");
     ImGui::SameLine();
     if (ImGui::SmallButton("Use RX LO")) {
         model.doa_center_mhz = model.rx_lo_mhz;
     }
-    ImGui::InputDouble(model.doa_algorithm == 1 ? "Adjacent Spacing m" : "Element Spacing m",
-                       &model.doa_element_spacing_m,
-                       0.0,
-                       0.0,
-                       "%.6f");
+    if (doa_uses_uca) {
+        ImGui::InputDouble("Array Radius m", &model.doa_array_radius_m, 0.0, 0.0, "%.6f");
+    } else {
+        ImGui::InputDouble("Element Spacing m",
+                           &model.doa_element_spacing_m,
+                           0.0,
+                           0.0,
+                           "%.6f");
+    }
     ImGui::InputDouble("Angle Min deg", &model.doa_angle_min_deg, 0.0, 0.0, "%.3f");
     ImGui::InputDouble("Angle Max deg", &model.doa_angle_max_deg, 0.0, 0.0, "%.3f");
     ImGui::InputDouble("Angle Step deg", &model.doa_angle_step_deg, 0.0, 0.0, "%.3f");
     ImGui::InputInt("Start Sample", &model.doa_start_sample);
     ImGui::InputInt("DOA Samples", &model.doa_sample_count);
     ImGui::InputInt("Peak Count", &model.doa_peak_count);
+    if (doa_uses_music) {
+        ImGui::InputInt("Signal Count", &model.doa_signal_count);
+    }
     ImGui::InputInt("Continuous Interval ms", &model.doa_continuous_interval_ms);
     ImGui::Checkbox("Remove DC", &model.doa_remove_dc);
     ImGui::SameLine();
@@ -511,6 +533,9 @@ void draw_doa_window(GuiModel &model, GuiRuntime &runtime)
     if (model.doa_element_spacing_m < 0.000001) {
         model.doa_element_spacing_m = 0.000001;
     }
+    if (model.doa_array_radius_m < 0.000001) {
+        model.doa_array_radius_m = 0.000001;
+    }
     if (model.doa_angle_step_deg < 0.001) {
         model.doa_angle_step_deg = 0.001;
     }
@@ -520,6 +545,7 @@ void draw_doa_window(GuiModel &model, GuiRuntime &runtime)
     model.doa_start_sample = std::max(0, model.doa_start_sample);
     model.doa_sample_count = std::max(0, model.doa_sample_count);
     model.doa_peak_count = std::max(1, std::min(16, model.doa_peak_count));
+    model.doa_signal_count = std::max(1, std::min(7, model.doa_signal_count));
     model.doa_continuous_interval_ms = std::max(0, model.doa_continuous_interval_ms);
     int doa_enabled_count = 0;
     for (bool enabled : model.doa_enabled_channels) {
@@ -532,12 +558,19 @@ void draw_doa_window(GuiModel &model, GuiRuntime &runtime)
                            "Select at least two channels for DOA estimation.");
     }
 
+    const double adjacent_spacing_m =
+        doa_uses_uca
+            ? 2.0 * model.doa_array_radius_m *
+                  std::sin(3.14159265358979323846 / static_cast<double>(dfone::kIqChannelCount))
+            : model.doa_element_spacing_m;
     const double spacing_lambda =
-        model.doa_element_spacing_m * model.doa_center_mhz * 1.0e6 / 299792458.0;
+        adjacent_spacing_m * model.doa_center_mhz * 1.0e6 / 299792458.0;
     ImGui::TextDisabled("latest corrected IQ: %s",
                         doa_analysis && doa_analysis->valid ? "available" : "not captured");
     ImGui::SameLine();
-    ImGui::TextDisabled("d/lambda=%.3f", spacing_lambda);
+    ImGui::TextDisabled("%s=%.3f",
+                        doa_uses_uca ? "adjacent d/lambda" : "d/lambda",
+                        spacing_lambda);
     if (spacing_lambda > 0.5) {
         ImGui::TextColored(ImVec4(1.0f, 0.70f, 0.25f, 1.0f),
                            "Element spacing exceeds half wavelength; spatial aliasing may occur.");

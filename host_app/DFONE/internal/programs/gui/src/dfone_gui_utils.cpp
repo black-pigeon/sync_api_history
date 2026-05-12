@@ -48,17 +48,27 @@ dfone::CaptureRequest make_capture_request(const GuiModel &model)
 dfone::DoaConfig make_doa_config(const GuiModel &model)
 {
     dfone::DoaConfig config;
-    config.algorithm = model.doa_algorithm == 1
-                           ? dfone::DoaAlgorithm::kConventionalCircular
-                           : dfone::DoaAlgorithm::kConventional;
+    switch (model.doa_algorithm) {
+    case 1:
+        config.algorithm = dfone::DoaAlgorithm::kConventionalCircular;
+        break;
+    case 2:
+        config.algorithm = dfone::DoaAlgorithm::kMusicCircular;
+        break;
+    default:
+        config.algorithm = dfone::DoaAlgorithm::kConventional;
+        break;
+    }
     config.center_freq_hz = model.doa_center_mhz * 1.0e6;
     config.element_spacing_m = model.doa_element_spacing_m;
+    config.array_radius_m = model.doa_array_radius_m;
     config.angle_min_deg = model.doa_angle_min_deg;
     config.angle_max_deg = model.doa_angle_max_deg;
     config.angle_step_deg = model.doa_angle_step_deg;
     config.start_sample = static_cast<std::size_t>(std::max(0, model.doa_start_sample));
     config.sample_count = static_cast<std::size_t>(std::max(0, model.doa_sample_count));
     config.peak_count = static_cast<std::size_t>(std::max(1, model.doa_peak_count));
+    config.signal_count = static_cast<std::size_t>(std::max(1, model.doa_signal_count));
     config.remove_dc = model.doa_remove_dc;
     config.normalize_channels = model.doa_normalize_channels;
     for (std::size_t ch = 0; ch < dfone::kIqChannelCount; ++ch) {

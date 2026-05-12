@@ -9,6 +9,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(DFONE_BUILD_EXAMPLES "Build DFONE example executables" ON)
 option(DFONE_BUILD_GUI "Build DFONE ImGui GUI" ON)
+option(DFONE_BUILD_TESTS "Build DFONE tests" ON)
 
 add_library(dfone_host STATIC
     internal/src/processing/iq_processing.cpp
@@ -49,6 +50,28 @@ if (DFONE_BUILD_EXAMPLES)
         -Wpedantic
     )
 
+endif()
+
+if (DFONE_BUILD_TESTS)
+    enable_testing()
+
+    add_executable(dfone_doa_processing_test
+        internal/tests/doa_processing_test.cpp
+    )
+
+    target_include_directories(dfone_doa_processing_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/internal/include
+        ${CMAKE_CURRENT_SOURCE_DIR}/public/include
+    )
+
+    target_link_libraries(dfone_doa_processing_test PRIVATE dfone_host)
+    target_compile_options(dfone_doa_processing_test PRIVATE
+        -Wall
+        -Wextra
+        -Wpedantic
+    )
+
+    add_test(NAME dfone_doa_processing_test COMMAND dfone_doa_processing_test)
 endif()
 
 if (DFONE_BUILD_GUI)

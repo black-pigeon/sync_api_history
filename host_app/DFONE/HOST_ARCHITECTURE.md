@@ -507,11 +507,12 @@ internal_phase[7] external_phase[7] switch_phase_delta[7]
 | --- | --- |
 | `DoaAlgorithm::kConventional` | 一维 ULA conventional beamforming |
 | `DoaAlgorithm::kConventionalCircular` | 8 通道圆阵 conventional beamforming |
+| `DoaAlgorithm::kMusicCircular` | 8 通道圆阵 MUSIC 子空间 DOA，使用协方差矩阵和信号/噪声子空间伪谱 |
 
 输入：
 
 - `IqAnalysis`，通常来自校准后同步 IQ。
-- `DoaConfig`，包含中心频率、阵元间距、角度扫描范围、样本范围、通道使能等。
+- `DoaConfig`，包含中心频率、阵元间距或圆阵半径、MUSIC 信号数、角度扫描范围、样本范围、通道使能等。
 
 输出：
 
