@@ -14,6 +14,10 @@ enum class DoaAlgorithm {
     kConventional = 0,
     kConventionalCircular = 1,
     kMusicCircular = 2,
+    kCaponCircular = 3,
+    kConventionalCustom = 4,
+    kMusicCustom = 5,
+    kCaponCustom = 6,
 };
 
 struct DoaConfig {
@@ -26,11 +30,13 @@ struct DoaConfig {
     double angle_step_deg = 0.5;
     std::size_t start_sample = 0;
     std::size_t sample_count = 4096;
-    std::size_t peak_count = 3;
+    std::size_t peak_count = 1;
     std::size_t signal_count = 1;
     bool remove_dc = true;
     bool normalize_channels = true;
     std::array<bool, kIqChannelCount> enabled_channels = {true, true, true, true, true, true, true, true};
+    std::array<double, kIqChannelCount> custom_x_m = {};
+    std::array<double, kIqChannelCount> custom_y_m = {};
 };
 
 struct DoaPeak {
@@ -51,6 +57,12 @@ struct DoaResult {
     std::vector<double> angles_deg;
     std::vector<double> spectrum_db;
     std::vector<DoaPeak> peaks;
+    double estimated_snr_db = 0.0;
+    double peak_margin_db = 0.0;
+    double peak_width_deg = 0.0;
+    std::size_t covariance_rank = 0;
+    std::size_t estimated_source_count = 0;
+    std::string confidence;
     std::string warning;
     std::string error;
 };

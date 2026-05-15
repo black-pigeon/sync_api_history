@@ -329,6 +329,13 @@ module system_top(
     wire 	[15:0]	ch06_cal_phase ;
     wire 	[15:0]	ch07_cal_phase ;
 
+    wire            ssd_exist           ;
+    wire 	[3:0]	record_enable_chan 	;
+    wire 	[63:0]	record_byte_len 	;
+    wire 			record_start 		;
+    wire 			record_done 		;
+    wire 	[31:0]	dma_block_size		;
+
     wire 	[3:0]	rf_switch_sel 		;
     wire            dma_src_sel         ;
     wire            tx_pa_enable        ;
@@ -342,11 +349,12 @@ module system_top(
     wire        multi_ch_rx_tvalid;
 
 
-    wire [31:0] signle_chan_rx_tdata;
-    wire [3:0]  signle_chan_rx_tkeep;
+    wire [127:0] signle_chan_rx_tdata;
+    wire [15:0]  signle_chan_rx_tkeep;
     wire        signle_chan_rx_tlast;
     wire        signle_chan_rx_tready;
     wire        signle_chan_rx_tvalid;
+
 
     
 
@@ -386,6 +394,8 @@ module system_top(
     assign ch2_txnrx    = 1'b0;
     assign ch3_enable   = 1'b1;
     assign ch3_txnrx    = 1'b0;
+
+    assign ssd_exist = 1'b0;
 
     // assign gps_rst_n = 1'b1;
     // assign adf4002_spi_csn = 1'b0;
@@ -537,6 +547,12 @@ module system_top(
         .ch06_cal_phase(ch06_cal_phase),
         .ch07_cal_phase(ch07_cal_phase),
         .ref_clk_sel({ref_clk_sel1, ref_clk_sel0}),
+        .ssd_exist(ssd_exist),
+        .record_enable_chan(record_enable_chan),
+        .record_byte_len(record_byte_len),
+        .record_start(record_start),
+        .record_done(record_done),
+        .dma_block_size(dma_block_size),
         // .ch1_user_phase(ch1_user_phase),
         // .ch2_user_phase(ch2_user_phase),
         // .ch3_user_phase(ch3_user_phase),
@@ -711,6 +727,32 @@ module system_top(
         .adc_tready(multi_ch_rx_tready)
     );
 
+
+    sample_record  sample_record_inst (
+        .radio_clk(radio_clk),
+        .rst(~dma1_s2mm_rst_n),
+        .ch0_adc_i(ch0_sample_rx_ext_i0),
+        .ch0_adc_q(ch0_sample_rx_ext_q0),
+        .ch2_adc_i(ch1_sample_rx_ext_i0),
+        .ch2_adc_q(ch1_sample_rx_ext_q0),
+        .ch4_adc_i(ch2_sample_rx_ext_i0),
+        .ch4_adc_q(ch2_sample_rx_ext_q0),
+        .ch6_adc_i(ch3_sample_rx_ext_i0),
+        .ch6_adc_q(ch3_sample_rx_ext_q0),
+        .ssd_exist(ssd_exist),
+        .record_enable_chan(record_enable_chan),
+        .record_byte_len(record_byte_len),
+        .record_start(record_start),
+        .record_done(record_done),
+        .dma_block_size(dma_block_size),
+        .bus_clk(bus_clk),
+        .dma_tready(signle_chan_rx_tready),
+        .dma_tvalid(signle_chan_rx_tvalid),
+        .dma_tdata(signle_chan_rx_tdata),
+        .dma_tkeep(signle_chan_rx_tkeep),
+        .dma_tlast(signle_chan_rx_tlast)
+    );
+
     dfone_ps_bd_wrapper  dfone_ps_bd_wrapper_inst (
         .gpio_i(gpio_i),
         .gpio_o(gpio_o),
@@ -817,6 +859,12 @@ module system_top(
         .multi_chan_rx_tlast(multi_ch_rx_tlast),
         .multi_chan_rx_tready(multi_ch_rx_tready),
         .multi_chan_rx_tvalid(multi_ch_rx_tvalid),
+
+        .signle_chan_rx_tdata(signle_chan_rx_tdata),
+        .signle_chan_rx_tkeep(signle_chan_rx_tkeep),
+        .signle_chan_rx_tlast(signle_chan_rx_tlast),
+        .signle_chan_rx_tready(signle_chan_rx_tready),
+        .signle_chan_rx_tvalid(signle_chan_rx_tvalid),
         
         .spi_csn_0(spi0_cs_n[0]),
         .spi_csn_1(spi0_cs_n[1]),

@@ -38,6 +38,13 @@
 		output 	wire 	[15:0]	ch05_cal_phase 		,
 		output 	wire 	[15:0]	ch06_cal_phase 		,
 		output 	wire 	[15:0]	ch07_cal_phase 		,
+		input	wire 			ssd_exist			,
+		output 	wire 	[3:0]	record_enable_chan 	,
+		output 	wire 	[63:0]	record_byte_len 	,
+		output 	wire 			record_start 		,
+		input 	wire 			record_done 		,
+		output 	wire 	[31:0]	dma_block_size		,
+
 
 		// output 	wire 	[15:0]	ch1_user_phase 		,
 		// output 	wire 	[15:0]	ch2_user_phase 		,
@@ -713,8 +720,8 @@
 	        5'h15   : reg_data_out <= {31'd0, adf4002_ref_locked};
 	        5'h16   : reg_data_out <= slv_reg22;
 	        5'h17   : reg_data_out <= slv_reg23;
-	        5'h18   : reg_data_out <= slv_reg24;
-	        5'h19   : reg_data_out <= slv_reg25;
+	        5'h18   : reg_data_out <= {31'd0, ssd_exist};
+	        5'h19   : reg_data_out <= {31'd0, record_done};
 	        5'h1A   : reg_data_out <= slv_reg26;
 	        5'h1B   : reg_data_out <= slv_reg27;
 	        5'h1C   : reg_data_out <= slv_reg28;
@@ -769,6 +776,14 @@
 	assign ch05_cal_phase = slv_reg18[15:0];
 	assign ch06_cal_phase = slv_reg19[15:0];
 	assign ch07_cal_phase = slv_reg20[15:0];
+	assign ref_clk_sel 	 = slv_reg21[1:0];
+
+	assign record_enable_chan		= slv_reg22[3:0]; 
+	assign record_byte_len[31:0]	= slv_reg23;
+	assign record_byte_len[63:32]	= slv_reg24;
+	assign record_start				= slv_reg25[0]; 
+	// assign record_done	= 
+	assign dma_block_size			= slv_reg26; 
 
 	// assign ch1_user_phase = slv_reg21[15:0];
 	// assign ch2_user_phase = slv_reg22[15:0];
@@ -777,7 +792,7 @@
 	// assign ch5_user_phase = slv_reg25[15:0];
 	// assign ch6_user_phase = slv_reg26[15:0];
 	// assign ch7_user_phase = slv_reg27[15:0];
-	assign ref_clk_sel 	 = slv_reg21[1:0];
+	
 	assign rf_switch_sel = slv_reg28[3:0];
 	assign dma_src_sel  = slv_reg29[0];
 	assign tx_pa_en = slv_reg30[0];

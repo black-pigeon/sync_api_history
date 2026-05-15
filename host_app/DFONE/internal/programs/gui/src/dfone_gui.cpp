@@ -471,31 +471,43 @@ void draw_doa_window(GuiModel &model, GuiRuntime &runtime)
     }
 
     ImGui::Text("DOA Input");
-    model.doa_algorithm = std::max(0, std::min(2, model.doa_algorithm));
+    model.doa_algorithm = std::max(0, std::min(6, model.doa_algorithm));
     const int previous_doa_algorithm = model.doa_algorithm;
     if (ImGui::Combo("Algorithm",
                      &model.doa_algorithm,
-                     "Conventional ULA\0Conventional UCA\0MUSIC UCA\0")) {
-        model.doa_algorithm = std::max(0, std::min(2, model.doa_algorithm));
+                     "Conventional ULA\0Conventional UCA\0MUSIC UCA\0Capon UCA\0"
+                     "Conventional Custom\0MUSIC Custom\0Capon Custom\0")) {
+        model.doa_algorithm = std::max(0, std::min(6, model.doa_algorithm));
         const bool previous_uses_uca =
-            previous_doa_algorithm == 1 || previous_doa_algorithm == 2;
-        const bool next_uses_uca = model.doa_algorithm == 1 || model.doa_algorithm == 2;
+            previous_doa_algorithm == 1 || previous_doa_algorithm == 2 ||
+            previous_doa_algorithm == 3;
+        const bool next_uses_uca =
+            model.doa_algorithm == 1 || model.doa_algorithm == 2 ||
+            model.doa_algorithm == 3;
+        const bool previous_uses_custom = previous_doa_algorithm >= 4;
+        const bool next_uses_custom = model.doa_algorithm >= 4;
         if (!previous_uses_uca && next_uses_uca) {
             model.doa_angle_min_deg = -180.0;
             model.doa_angle_max_deg = 180.0;
-        } else if (previous_uses_uca && !next_uses_uca) {
+        } else if (!previous_uses_custom && next_uses_custom) {
+            model.doa_angle_min_deg = -180.0;
+            model.doa_angle_max_deg = 180.0;
+        } else if ((previous_uses_uca || previous_uses_custom) && !next_uses_uca &&
+                   !next_uses_custom) {
             model.doa_angle_min_deg = -90.0;
             model.doa_angle_max_deg = 90.0;
         }
     }
-    const bool doa_uses_uca = model.doa_algorithm == 1 || model.doa_algorithm == 2;
-    const bool doa_uses_music = model.doa_algorithm == 2;
+    const bool doa_uses_uca =
+        model.doa_algorithm == 1 || model.doa_algorithm == 2 || model.doa_algorithm == 3;
+    const bool doa_uses_custom = model.doa_algorithm >= 4;
+    const bool doa_uses_music = model.doa_algorithm == 2 || model.doa_algorithm == 5;
     ImGui::InputDouble("Center MHz", &model.doa_center_mhz, 0.0, 0.0, "%.6f");
     ImGui::SameLine();
     if (ImGui::SmallButton("Use RX LO")) {
         model.doa_center_mhz = model.rx_lo_mhz;
     }
-    if (doa_uses_uca) {
+    if (doa_uses_uca || doa_uses_custom) {
         ImGui::InputDouble("Array Radius m", &model.doa_array_radius_m, 0.0, 0.0, "%.6f");
     } else {
         ImGui::InputDouble("Element Spacing m",
@@ -503,6 +515,29 @@ void draw_doa_window(GuiModel &model, GuiRuntime &runtime)
                            0.0,
                            0.0,
                            "%.6f");
+    }
+    if (doa_uses_custom) {
+        if (ImGui::SmallButton("Reset Custom From Radius")) {
+            for (std::size_t ch = 0; ch < dfone::kIqChannelCount; ++ch) {
+                const double element_angle =
+                    2.0 * 3.14159265358979323846 * static_cast<double>(ch) /
+                    static_cast<double>(dfone::kIqChannelCount);
+                model.doa_custom_x_m[ch] = model.doa_array_radius_m * std::cos(element_angle);
+                model.doa_custom_y_m[ch] = model.doa_array_radius_m * std::sin(element_angle);
+            }
+        }
+        ImGui::Text("Custom Coordinates m");
+        for (std::size_t ch = 0; ch < dfone::kIqChannelCount; ++ch) {
+            ImGui::PushID(static_cast<int>(ch));
+            ImGui::Text("CH%zu", ch);
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(120.0f);
+            ImGui::InputDouble("X", &model.doa_custom_x_m[ch], 0.0, 0.0, "%.6f");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(120.0f);
+            ImGui::InputDouble("Y", &model.doa_custom_y_m[ch], 0.0, 0.0, "%.6f");
+            ImGui::PopID();
+        }
     }
     ImGui::InputDouble("Angle Min deg", &model.doa_angle_min_deg, 0.0, 0.0, "%.3f");
     ImGui::InputDouble("Angle Max deg", &model.doa_angle_max_deg, 0.0, 0.0, "%.3f");
@@ -558,18 +593,34 @@ void draw_doa_window(GuiModel &model, GuiRuntime &runtime)
                            "Select at least two channels for DOA estimation.");
     }
 
-    const double adjacent_spacing_m =
+    double adjacent_spacing_m =
         doa_uses_uca
             ? 2.0 * model.doa_array_radius_m *
                   std::sin(3.14159265358979323846 / static_cast<double>(dfone::kIqChannelCount))
             : model.doa_element_spacing_m;
+    if (doa_uses_custom) {
+        adjacent_spacing_m = 0.0;
+        for (std::size_t i = 0; i < dfone::kIqChannelCount; ++i) {
+            if (!model.doa_enabled_channels[i]) {
+                continue;
+            }
+            for (std::size_t j = i + 1; j < dfone::kIqChannelCount; ++j) {
+                if (!model.doa_enabled_channels[j]) {
+                    continue;
+                }
+                const double dx = model.doa_custom_x_m[i] - model.doa_custom_x_m[j];
+                const double dy = model.doa_custom_y_m[i] - model.doa_custom_y_m[j];
+                adjacent_spacing_m = std::max(adjacent_spacing_m, std::sqrt(dx * dx + dy * dy));
+            }
+        }
+    }
     const double spacing_lambda =
         adjacent_spacing_m * model.doa_center_mhz * 1.0e6 / 299792458.0;
     ImGui::TextDisabled("latest corrected IQ: %s",
                         doa_analysis && doa_analysis->valid ? "available" : "not captured");
     ImGui::SameLine();
     ImGui::TextDisabled("%s=%.3f",
-                        doa_uses_uca ? "adjacent d/lambda" : "d/lambda",
+                        (doa_uses_uca || doa_uses_custom) ? "adjacent d/lambda" : "d/lambda",
                         spacing_lambda);
     if (spacing_lambda > 0.5) {
         ImGui::TextColored(ImVec4(1.0f, 0.70f, 0.25f, 1.0f),
@@ -647,6 +698,15 @@ void draw_doa_window(GuiModel &model, GuiRuntime &runtime)
                         doa_result->sample_count,
                         doa_result->center_freq_hz / 1.0e6,
                         doa_result->spacing_wavelengths);
+    ImGui::TextDisabled("confidence=%s  SNR=%.1f dB  rank=%zu/%zu  sources=%zu",
+                        doa_result->confidence.empty() ? "N/A" : doa_result->confidence.c_str(),
+                        doa_result->estimated_snr_db,
+                        doa_result->covariance_rank,
+                        doa_result->channel_count,
+                        doa_result->estimated_source_count);
+    ImGui::TextDisabled("peak margin=%.1f dB  peak width=%.2f deg",
+                        doa_result->peak_margin_db,
+                        doa_result->peak_width_deg);
     if (!doa_result->warning.empty()) {
         ImGui::TextColored(ImVec4(1.0f, 0.70f, 0.25f, 1.0f), "%s", doa_result->warning.c_str());
     }
@@ -795,16 +855,6 @@ int main()
 
         ImGui::Spacing();
         ImGui::Text("RF Configuration");
-        if (ImGui::Button("Configure ADF4002", ImVec2(190, 0)) && !busy && connected) {
-            start_host_worker(runtime, "Configuring ADF4002", [](dfone::DfOneHost &host,
-                                                                 std::string &error) {
-                if (!host.configure_adf4002()) {
-                    error = "configure ADF4002 failed";
-                    return false;
-                }
-                return true;
-            });
-        }
         if (ImGui::Combo("Reference Clock", &model.ref_clock_source,
                          "Default\0External\0Source 2\0Source 3\0")) {
             model.ref_clock_source = std::max(0, std::min(3, model.ref_clock_source));

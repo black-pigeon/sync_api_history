@@ -130,6 +130,8 @@ scripts/vivado/generated/
 其中包含：
 
 - Vivado 自动生成的 block design Tcl
+- 从当前工程复制回 `lib/ip/` 的顶层 `.xci/.xcix` IP 配置
+- `create_dfone_sources.tcl`，包含 HDL、约束和顶层 IP 文件列表
 - `PROJECT_STATE.txt`，记录 top、part、sources、constraints、IP 文件等工程状态
 
 确认导出的 Tcl 无误后，再覆盖当前跟踪的 block design 创建脚本：
@@ -144,10 +146,27 @@ bash scripts/export_current_project_scripts.sh \
 
 ```text
 scripts/vivado/create_dfone_bd.tcl
+scripts/vivado/create_dfone_sources.tcl
 ```
 
 同时保留备份：
 
 ```text
 scripts/vivado/create_dfone_bd.tcl.bak
+scripts/vivado/create_dfone_sources.tcl.bak
+```
+
+默认情况下，当前工程中位于 `vivado/project/.../sources_1/ip/` 且不属于 block design
+内部自动生成的 IP 会被复制到：
+
+```text
+lib/ip/<ip_name>/<ip_name>.xci
+```
+
+如果需要导出到其他目录，可以使用：
+
+```bash
+bash scripts/export_current_project_scripts.sh \
+  --project vivado/project/dfone/dfone.xpr \
+  --ip-dir /path/to/ip_dir
 ```

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "dfone/internal/protocol.hpp"
+#include "dfone/internal/socket_compat.hpp"
 
 namespace dfone {
 
@@ -25,13 +26,13 @@ public:
     bool set_tx_attenuation(std::uint32_t atten_db);
     bool set_tx_cal_source(std::uint32_t source);
     bool set_ref_clock_source(std::uint32_t source);
-    bool configure_adf4002();
     bool set_sample_rate(std::uint32_t sample_rate_hz);
     bool set_rx_lo_frequency(std::uint64_t rx_lo_hz);
     bool set_calibration_rx_lo_frequency(std::uint64_t rx_lo_hz);
     bool set_tx_lo_frequency(std::uint64_t tx_lo_hz);
     bool set_rf_switch(RfSwitchMode mode);
     bool set_factory_phase(const std::array<std::int16_t, kPhaseCompCount> &phase_comp);
+    bool get_record_storage_has_ssd(bool &has_ssd);
     bool request_internal_uncalibrated_iq(IqCapture &capture,
                                           StreamClient &stream,
                                           std::size_t sample_count = 0);
@@ -44,6 +45,7 @@ public:
     bool request_uncorrected_iq(IqCapture &capture,
                                 StreamClient &stream,
                                 std::size_t sample_count = 0);
+    bool start_record(const RecordRequest &request, StreamClient &stream);
 
 private:
     bool send_command(CommandAddress addr, std::uint32_t value);
@@ -56,7 +58,7 @@ private:
     bool read_response(std::uint64_t &response);
 
     DeviceEndpoint endpoint_;
-    int socket_fd_ = -1;
+    net::SocketHandle socket_fd_ = net::kInvalidSocket;
     std::uint16_t next_seq_ = 0;
     bool connected_ = false;
 };

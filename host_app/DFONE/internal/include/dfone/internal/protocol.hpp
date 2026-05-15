@@ -20,6 +20,7 @@ enum class PacketType : std::uint16_t {
     kTxIq = 0x5504,
     kTxFlowControl = 0x5505,
     kCalibration = 0x5506,
+    kRecordIq = 0x5507,
 };
 
 enum class CommandAddress : std::uint32_t {
@@ -47,7 +48,9 @@ enum class CommandAddress : std::uint32_t {
     kSetCalRxLoFreqLow = 0x001C,
     kSetCalRxLoFreqHigh = 0x001D,
     kSetRefClockSource = 0x001E,
-    kConfigureAdf4002 = 0x001F,
+    kSetRecordEnableChan = 0x0020,
+    kGetRecordStorageHasSsd = 0x0021,
+    kStartRecordMb = 0x0022,
 };
 
 enum class WorkMode {
@@ -104,6 +107,12 @@ struct CaptureRequest {
     // Explicit opt-in for writing .cs16 files. Captures normally stay in memory.
     bool save_to_file = false;
     bool continuous = false;
+};
+
+struct RecordRequest {
+    std::uint8_t channel_mask = 0x1;
+    std::uint32_t length_mb = 4;
+    std::string output_path = "dfone_record.cs16";
 };
 
 struct PacketHeader {

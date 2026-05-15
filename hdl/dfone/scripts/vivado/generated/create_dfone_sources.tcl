@@ -30,6 +30,7 @@ set dfone_source_rel_files [list \
   "lib/coes/src_block_i.coe" \
   "lib/coes/src_block_q.coe" \
   "lib/internal_cal_src.v" \
+  "lib/iq_record/sample_record.v" \
   "lib/multi_channel_phase_compensation.v" \
   "lib/phase_compensation.v" \
   "lib/pingpong_fifo.v" \
@@ -46,11 +47,13 @@ set dfone_ip_rel_files [list \
   "lib/ip/cal_src_q/cal_src_q.xci" \
   "lib/ip/cal_src_rom_i/cal_src_rom_i.xci" \
   "lib/ip/cmpy_corr/cmpy_corr.xci" \
+  "lib/ip/cross_clk_fifo/cross_clk_fifo.xci" \
   "lib/ip/dds_compiler_0/dds_compiler_0.xci" \
   "lib/ip/fifo_pingpong/fifo_pingpong.xci" \
   "lib/ip/ila_0/ila_0.xci" \
   "lib/ip/rom_cos/rom_cos.xci" \
   "lib/ip/rom_sin/rom_sin.xci" \
+  "lib/ip/util_cpack2_0/util_cpack2_0.xci" \
 ]
 
 set dfone_constraint_rel_files [list \

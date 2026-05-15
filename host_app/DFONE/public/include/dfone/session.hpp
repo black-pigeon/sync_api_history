@@ -57,6 +57,12 @@ struct DfOneIqCapture {
     std::vector<std::uint8_t> payload;
 };
 
+struct DfOneRecordConfig {
+    std::uint8_t channel_mask = 0x1;
+    std::uint32_t length_mb = 4;
+    std::string output_path = "dfone_record.cs16";
+};
+
 class DfOneSession {
 public:
     DfOneSession();
@@ -98,9 +104,11 @@ public:
     bool set_rx_lo(std::uint64_t rx_lo_hz);
     bool set_rx_gain(std::uint32_t gain_db);
     bool set_sample_rate(std::uint32_t sample_rate_hz);
+    bool get_record_storage_has_ssd(bool &has_ssd);
 
     bool capture_iq(std::size_t frames, DfOneIqCapture &out);
     bool capture_uncorrected_iq(std::size_t frames, DfOneIqCapture &out);
+    bool record_iq(const DfOneRecordConfig &record);
 
     const DfOneCaptureConfig &config() const;
     const std::string &last_error() const;

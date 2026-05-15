@@ -66,12 +66,32 @@ struct GuiModel {
     double doa_center_mhz = 2400.0;
     double doa_element_spacing_m = 0.0625;
     double doa_array_radius_m = 0.065;
+    double doa_custom_x_m[dfone::kIqChannelCount] = {
+        0.065000,
+        0.045962,
+        0.000000,
+        -0.045962,
+        -0.065000,
+        -0.045962,
+        0.000000,
+        0.045962,
+    };
+    double doa_custom_y_m[dfone::kIqChannelCount] = {
+        0.000000,
+        0.045962,
+        0.065000,
+        0.045962,
+        0.000000,
+        -0.045962,
+        -0.065000,
+        -0.045962,
+    };
     double doa_angle_min_deg = -90.0;
     double doa_angle_max_deg = 90.0;
     double doa_angle_step_deg = 0.5;
     int doa_start_sample = 0;
     int doa_sample_count = 4096;
-    int doa_peak_count = 3;
+    int doa_peak_count = 1;
     int doa_signal_count = 1;
     int doa_continuous_interval_ms = 0;
     bool doa_remove_dc = true;

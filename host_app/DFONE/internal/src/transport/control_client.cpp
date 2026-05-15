@@ -1,14 +1,8 @@
 #include "dfone/internal/control_client.hpp"
 
-#include <arpa/inet.h>
 #include <algorithm>
-#include <cerrno>
-#include <cstring>
 #include <limits>
-#include <netinet/in.h>
 #include <sstream>
-#include <sys/socket.h>
-#include <unistd.h>
 #include <utility>
 
 #include "dfone/internal/log.hpp"
@@ -38,13 +32,13 @@ void write_u32_le(std::uint8_t *p, std::uint32_t v)
     p[3] = static_cast<std::uint8_t>((v >> 24U) & 0xffU);
 }
 
-bool write_all(int fd, const std::uint8_t *data, std::size_t len)
+bool write_all(net::SocketHandle socket, const std::uint8_t *data, std::size_t len)
 {
     std::size_t sent = 0;
     while (sent < len) {
-        const ssize_t n = ::send(fd, data + sent, len - sent, MSG_NOSIGNAL);
+        const int n = net::send_socket(socket, data + sent, len - sent);
         if (n < 0) {
-            if (errno == EINTR) {
+            if (net::is_interrupted(net::last_error_code())) {
                 continue;
             }
             return false;
@@ -57,13 +51,13 @@ bool write_all(int fd, const std::uint8_t *data, std::size_t len)
     return true;
 }
 
-bool read_exact(int fd, std::uint8_t *data, std::size_t len)
+bool read_exact(net::SocketHandle socket, std::uint8_t *data, std::size_t len)
 {
     std::size_t got = 0;
     while (got < len) {
-        const ssize_t n = ::recv(fd, data + got, len - got, 0);
+        const int n = net::recv_socket(socket, data + got, len - got);
         if (n < 0) {
-            if (errno == EINTR) {
+            if (net::is_interrupted(net::last_error_code())) {
                 continue;
             }
             return false;
@@ -98,17 +92,19 @@ bool ControlClient::connect()
         return true;
     }
 
-    socket_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (socket_fd_ < 0) {
-        log(LogLevel::Error, std::string("create TCP socket failed: ") + std::strerror(errno));
+    if (!net::initialize_sockets()) {
+        log(LogLevel::Error, "initialize WinSock failed");
         return false;
     }
 
-    timeval timeout{};
-    timeout.tv_sec = 10;
-    timeout.tv_usec = 0;
-    (void)::setsockopt(socket_fd_, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    (void)::setsockopt(socket_fd_, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    socket_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (!net::is_valid(socket_fd_)) {
+        log(LogLevel::Error,
+            std::string("create TCP socket failed: ") + net::last_error_message());
+        return false;
+    }
+
+    net::set_socket_timeouts(socket_fd_, 10000);
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -120,7 +116,7 @@ bool ControlClient::connect()
     }
 
     if (::connect(socket_fd_, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
-        log(LogLevel::Error, std::string("connect failed: ") + std::strerror(errno));
+        log(LogLevel::Error, std::string("connect failed: ") + net::last_error_message());
         disconnect();
         return false;
     }
@@ -136,9 +132,9 @@ bool ControlClient::connect()
 
 void ControlClient::disconnect()
 {
-    if (socket_fd_ >= 0) {
-        ::close(socket_fd_);
-        socket_fd_ = -1;
+    if (net::is_valid(socket_fd_)) {
+        net::close_socket(socket_fd_);
+        socket_fd_ = net::kInvalidSocket;
     }
     connected_ = false;
 }
@@ -171,11 +167,6 @@ bool ControlClient::set_tx_cal_source(std::uint32_t source)
 bool ControlClient::set_ref_clock_source(std::uint32_t source)
 {
     return send_command(CommandAddress::kSetRefClockSource, source & 0x3U);
-}
-
-bool ControlClient::configure_adf4002()
-{
-    return send_command(CommandAddress::kConfigureAdf4002, 0);
 }
 
 bool ControlClient::set_sample_rate(std::uint32_t sample_rate_hz)
@@ -238,6 +229,22 @@ bool ControlClient::set_factory_phase(
     return true;
 }
 
+bool ControlClient::get_record_storage_has_ssd(bool &has_ssd)
+{
+    has_ssd = false;
+    if (!send_command_frame(CommandAddress::kGetRecordStorageHasSsd, 0)) {
+        return false;
+    }
+
+    std::uint64_t response = 0;
+    if (!read_response(response)) {
+        return false;
+    }
+
+    has_ssd = (response & 0x1ULL) != 0;
+    return true;
+}
+
 bool ControlClient::request_internal_uncalibrated_iq(IqCapture &capture,
                                                      StreamClient &stream,
                                                      std::size_t sample_count)
@@ -276,6 +283,45 @@ bool ControlClient::request_uncorrected_iq(IqCapture &capture,
                                     encode_capture_sample_count(sample_count),
                                     stream,
                                     capture);
+}
+
+bool ControlClient::start_record(const RecordRequest &request, StreamClient &stream)
+{
+    bool has_ssd = false;
+    if (!get_record_storage_has_ssd(has_ssd)) {
+        return false;
+    }
+
+    const auto mask = static_cast<std::uint32_t>(request.channel_mask & 0x0FU);
+    if (mask != 0x1U && mask != 0x3U && mask != 0xFU) {
+        log(LogLevel::Error, "unsupported record channel mask");
+        return false;
+    }
+    if (request.length_mb == 0 || (request.length_mb % 4U) != 0) {
+        log(LogLevel::Error, "record length must be a non-zero multiple of 4 MB");
+        return false;
+    }
+
+    const std::uint32_t max_mb = has_ssd ? (1024U * 1024U) : 1024U;
+    if (request.length_mb > max_mb) {
+        log(LogLevel::Error, "record length exceeds selected storage limit");
+        return false;
+    }
+
+    if (!send_command(CommandAddress::kSetRecordEnableChan, mask)) {
+        return false;
+    }
+    if (!send_command_frame(CommandAddress::kStartRecordMb, request.length_mb)) {
+        return false;
+    }
+
+    std::uint64_t response = 1;
+    if (!read_response(response) || response != 0) {
+        log(LogLevel::Error, "record start command returned non-zero response");
+        return false;
+    }
+
+    return stream.read_record_packets(request);
 }
 
 bool ControlClient::send_command(CommandAddress addr, std::uint32_t value)
@@ -328,7 +374,7 @@ bool ControlClient::send_command_for_capture(CommandAddress addr,
 
 bool ControlClient::send_command_frame(CommandAddress addr, std::uint32_t value)
 {
-    if (!connected_ || socket_fd_ < 0) {
+    if (!connected_ || !net::is_valid(socket_fd_)) {
         log(LogLevel::Error, "control channel is not connected");
         return false;
     }
@@ -344,7 +390,7 @@ bool ControlClient::send_command_frame(CommandAddress addr, std::uint32_t value)
     write_u32_le(frame + 20, static_cast<std::uint32_t>(addr));
 
     if (!write_all(socket_fd_, frame, sizeof(frame))) {
-        log(LogLevel::Error, std::string("send command failed: ") + std::strerror(errno));
+        log(LogLevel::Error, std::string("send command failed: ") + net::last_error_message());
         disconnect();
         return false;
     }
@@ -356,7 +402,8 @@ bool ControlClient::read_packet(PacketHeader &header, std::vector<std::uint8_t> 
 {
     std::uint8_t raw_header[kHeaderBytes] = {};
     if (!read_exact(socket_fd_, raw_header, sizeof(raw_header))) {
-        log(LogLevel::Error, std::string("read packet header failed: ") + std::strerror(errno));
+        log(LogLevel::Error,
+            std::string("read packet header failed: ") + net::last_error_message());
         disconnect();
         return false;
     }
@@ -381,7 +428,8 @@ bool ControlClient::read_packet(PacketHeader &header, std::vector<std::uint8_t> 
 
     payload.resize(header.packet_len - kHeaderBytes);
     if (!payload.empty() && !read_exact(socket_fd_, payload.data(), payload.size())) {
-        log(LogLevel::Error, std::string("read packet payload failed: ") + std::strerror(errno));
+        log(LogLevel::Error,
+            std::string("read packet payload failed: ") + net::last_error_message());
         disconnect();
         return false;
     }

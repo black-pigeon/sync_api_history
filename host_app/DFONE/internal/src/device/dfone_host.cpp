@@ -355,15 +355,6 @@ bool DfOneHost::set_ref_clock_source(std::uint32_t source)
     return true;
 }
 
-bool DfOneHost::configure_adf4002()
-{
-    if (!initialized_) {
-        log(LogLevel::Error, "device is not initialized");
-        return false;
-    }
-    return control_.configure_adf4002();
-}
-
 bool DfOneHost::set_rx_lo_frequency(std::uint64_t rx_lo_hz)
 {
     if (!initialized_) {
@@ -459,6 +450,17 @@ bool DfOneHost::set_work_mode(WorkMode mode)
 
     work_mode_ = mode;
     return true;
+}
+
+bool DfOneHost::get_record_storage_has_ssd(bool &has_ssd)
+{
+    has_ssd = false;
+    if (!initialized_) {
+        log(LogLevel::Error, "device is not initialized");
+        return false;
+    }
+
+    return control_.get_record_storage_has_ssd(has_ssd);
 }
 
 bool DfOneHost::run_calibration_once(const CaptureRequest &request)
@@ -655,6 +657,17 @@ bool DfOneHost::capture_uncorrected_once(const CaptureRequest &request)
     }
 
     return true;
+}
+
+bool DfOneHost::record_iq(const RecordRequest &request)
+{
+    if (!initialized_) {
+        log(LogLevel::Error, "device is not initialized");
+        return false;
+    }
+
+    work_mode_ = WorkMode::kNormal;
+    return control_.start_record(request, stream_);
 }
 
 void DfOneHost::set_calibration_entry(const CalibrationEntry &entry)

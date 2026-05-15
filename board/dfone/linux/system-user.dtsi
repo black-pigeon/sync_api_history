@@ -128,3 +128,8 @@
 &axi_dma_0 {
 	compatible = "xlnx,my-axi-dma-wrapper-zynquplus-1.0";
 };
+
+&axi_dma_1 {
+	compatible = "xlnx,my-axi-dma-wrapper-zynquplus-1.0";
+};
+

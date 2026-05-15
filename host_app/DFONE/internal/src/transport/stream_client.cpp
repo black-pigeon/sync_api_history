@@ -1,14 +1,8 @@
 #include "dfone/internal/stream_client.hpp"
 
-#include <arpa/inet.h>
-#include <cerrno>
-#include <cstring>
+#include <fstream>
 #include <limits>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
 #include <sstream>
-#include <sys/socket.h>
-#include <unistd.h>
 
 #include "dfone/internal/log.hpp"
 
@@ -26,19 +20,18 @@ std::uint32_t read_u32_le(const std::uint8_t *p)
            (static_cast<std::uint32_t>(p[3]) << 24U);
 }
 
-bool read_exact(int fd, std::uint8_t *data, std::size_t len)
+bool read_exact(net::SocketHandle socket, std::uint8_t *data, std::size_t len)
 {
     std::size_t got = 0;
     while (got < len) {
-        const ssize_t n = ::recv(fd, data + got, len - got, 0);
+        const int n = net::recv_socket(socket, data + got, len - got);
         if (n < 0) {
-            if (errno == EINTR) {
+            if (net::is_interrupted(net::last_error_code())) {
                 continue;
             }
             return false;
         }
         if (n == 0) {
-            errno = ECONNRESET;
             return false;
         }
         got += static_cast<std::size_t>(n);
@@ -59,24 +52,26 @@ bool StreamClient::open()
         return true;
     }
 
-    socket_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (socket_fd_ < 0) {
-        log(LogLevel::Error, std::string("create TCP data socket failed: ") + std::strerror(errno));
+    if (!net::initialize_sockets()) {
+        log(LogLevel::Error, "initialize WinSock failed");
         return false;
     }
 
-    timeval timeout{};
-    timeout.tv_sec = 10;
-    timeout.tv_usec = 0;
-    (void)::setsockopt(socket_fd_, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    (void)::setsockopt(socket_fd_, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    socket_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (!net::is_valid(socket_fd_)) {
+        log(LogLevel::Error,
+            std::string("create TCP data socket failed: ") + net::last_error_message());
+        return false;
+    }
+
+    net::set_socket_timeouts(socket_fd_, 10000);
 
     const int recv_buf = 8 << 20;
     const int send_buf = 1 << 20;
     const int enable = 1;
-    (void)::setsockopt(socket_fd_, SOL_SOCKET, SO_RCVBUF, &recv_buf, sizeof(recv_buf));
-    (void)::setsockopt(socket_fd_, SOL_SOCKET, SO_SNDBUF, &send_buf, sizeof(send_buf));
-    (void)::setsockopt(socket_fd_, IPPROTO_TCP, TCP_NODELAY, &enable, sizeof(enable));
+    net::set_socket_buffer(socket_fd_, SO_RCVBUF, recv_buf);
+    net::set_socket_buffer(socket_fd_, SO_SNDBUF, send_buf);
+    net::set_tcp_no_delay(socket_fd_, enable);
 
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -88,7 +83,8 @@ bool StreamClient::open()
     }
 
     if (::connect(socket_fd_, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) < 0) {
-        log(LogLevel::Error, std::string("connect data socket failed: ") + std::strerror(errno));
+        log(LogLevel::Error,
+            std::string("connect data socket failed: ") + net::last_error_message());
         close();
         return false;
     }
@@ -104,9 +100,9 @@ bool StreamClient::open()
 
 void StreamClient::close()
 {
-    if (socket_fd_ >= 0) {
-        ::close(socket_fd_);
-        socket_fd_ = -1;
+    if (net::is_valid(socket_fd_)) {
+        net::close_socket(socket_fd_);
+        socket_fd_ = net::kInvalidSocket;
     }
     open_ = false;
 }
@@ -152,16 +148,70 @@ bool StreamClient::read_capture_packet(IqCapture &capture)
     return true;
 }
 
+bool StreamClient::read_record_packets(const RecordRequest &request)
+{
+    if (!open_) {
+        log(LogLevel::Error, "data channel is not open");
+        return false;
+    }
+    if (request.output_path.empty()) {
+        log(LogLevel::Error, "record output path is empty");
+        return false;
+    }
+
+    std::ofstream out(request.output_path, std::ios::binary);
+    if (!out) {
+        log(LogLevel::Error, "open record output file failed: " + request.output_path);
+        return false;
+    }
+
+    const std::uint64_t expected_bytes =
+        static_cast<std::uint64_t>(request.length_mb) * 1024ULL * 1024ULL;
+    std::uint64_t received_bytes = 0;
+
+    while (received_bytes < expected_bytes) {
+        PacketHeader header{};
+        std::vector<std::uint8_t> payload;
+        if (!read_packet(header, payload)) {
+            return false;
+        }
+
+        if (static_cast<PacketType>(header.magic_type) != PacketType::kRecordIq) {
+            log(LogLevel::Error, "unexpected packet type while reading record IQ");
+            return false;
+        }
+        if (payload.empty()) {
+            log(LogLevel::Error, "empty record IQ packet");
+            return false;
+        }
+        if (received_bytes + payload.size() > expected_bytes) {
+            log(LogLevel::Error, "record IQ stream exceeded requested length");
+            return false;
+        }
+
+        out.write(reinterpret_cast<const char *>(payload.data()),
+                  static_cast<std::streamsize>(payload.size()));
+        if (!out) {
+            log(LogLevel::Error, "write record output file failed: " + request.output_path);
+            return false;
+        }
+        received_bytes += payload.size();
+    }
+
+    return true;
+}
+
 bool StreamClient::read_packet(PacketHeader &header, std::vector<std::uint8_t> &payload)
 {
-    if (!open_ || socket_fd_ < 0) {
+    if (!open_ || !net::is_valid(socket_fd_)) {
         log(LogLevel::Error, "data channel is not open");
         return false;
     }
 
     std::uint8_t raw_header[kHeaderBytes] = {};
     if (!read_exact(socket_fd_, raw_header, sizeof(raw_header))) {
-        log(LogLevel::Error, std::string("read data packet header failed: ") + std::strerror(errno));
+        log(LogLevel::Error,
+            std::string("read data packet header failed: ") + net::last_error_message());
         close();
         return false;
     }
@@ -186,7 +236,8 @@ bool StreamClient::read_packet(PacketHeader &header, std::vector<std::uint8_t> &
 
     payload.resize(header.packet_len - kHeaderBytes);
     if (!payload.empty() && !read_exact(socket_fd_, payload.data(), payload.size())) {
-        log(LogLevel::Error, std::string("read data packet payload failed: ") + std::strerror(errno));
+        log(LogLevel::Error,
+            std::string("read data packet payload failed: ") + net::last_error_message());
         close();
         return false;
     }

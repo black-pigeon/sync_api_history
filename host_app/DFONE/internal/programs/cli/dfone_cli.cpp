@@ -14,9 +14,9 @@ void print_usage(const char *prog)
     std::cout
         << "Usage:\n"
         << "  " << prog << " status [options]\n"
-        << "  " << prog << " configure-adf4002 [options]\n"
         << "  " << prog << " calibrate-once [options]\n"
         << "  " << prog << " capture-once [options]\n\n"
+        << "  " << prog << " record-iq [options]\n\n"
         << "Options:\n"
         << "  --device-ip <ip>\n"
         << "  --cmd-port <port>\n"
@@ -29,7 +29,9 @@ void print_usage(const char *prog)
         << "  --tx-atten <db>\n"
         << "  --tx-cal-source <0|1>  0=ZC sequence, 1=tone\n"
         << "  --output <path>  explicitly save captured IQ to .cs16\n"
-        << "  --samples <count>\n";
+        << "  --samples <count>\n"
+        << "  --record-channels <1|2|4>\n"
+        << "  --record-mb <mb>  multiple of 4; max depends on FPGA SSD status\n";
 }
 
 bool parse_u16(const std::string &text, std::uint16_t &value)
@@ -100,6 +102,7 @@ int main(int argc, char **argv)
     dfone::DeviceEndpoint endpoint;
     dfone::StreamConfig stream_config;
     dfone::CaptureRequest capture_request;
+    dfone::RecordRequest record_request;
 
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
@@ -166,10 +169,28 @@ int main(int argc, char **argv)
                 std::cerr << "invalid sample count: " << value << '\n';
                 return 1;
             }
+        } else if (arg == "--record-channels") {
+            std::uint32_t channels = 0;
+            if (!parse_u32(value, channels) ||
+                (channels != 1U && channels != 2U && channels != 4U)) {
+                std::cerr << "invalid record channel count: " << value << '\n';
+                return 1;
+            }
+            record_request.channel_mask =
+                channels == 1U ? 0x1U : (channels == 2U ? 0x3U : 0xFU);
+        } else if (arg == "--record-mb") {
+            if (!parse_u32(value, record_request.length_mb)) {
+                std::cerr << "invalid record length MB: " << value << '\n';
+                return 1;
+            }
         } else {
             std::cerr << "unknown option: " << arg << '\n';
             return 1;
         }
+    }
+
+    if (capture_request.save_to_file) {
+        record_request.output_path = capture_request.output_path;
     }
 
     dfone::DfOneHost host(endpoint);
@@ -188,16 +209,16 @@ int main(int argc, char **argv)
         return 0;
     }
 
-    if (command == "configure-adf4002") {
-        const bool ok = host.configure_adf4002();
-        host.shutdown();
-        return ok ? 0 : 6;
-    }
-
     if (command == "capture-once") {
         const bool ok = host.capture_once(capture_request);
         host.shutdown();
         return ok ? 0 : 4;
+    }
+
+    if (command == "record-iq") {
+        const bool ok = host.record_iq(record_request);
+        host.shutdown();
+        return ok ? 0 : 7;
     }
 
     if (command == "calibrate-once") {

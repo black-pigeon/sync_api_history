@@ -67,6 +67,10 @@ struct AppState {
     int capture_continuous_interval_ms = 0;
     bool save_to_file = false;
     char output_path[kTextBufLen] = "dfone_user_iq.cs16";
+    int record_channel_index = 0;
+    int record_length_mb = 4;
+    bool record_has_ssd = false;
+    char record_output_path[kTextBufLen] = "dfone_record.cs16";
     bool busy = false;
     bool connected = false;
     bool capture_continuous_running = false;
@@ -98,6 +102,10 @@ struct AppSnapshot {
     int capture_continuous_interval_ms = 0;
     bool save_to_file = false;
     std::string output_path;
+    int record_channel_index = 0;
+    int record_length_mb = 4;
+    bool record_has_ssd = false;
+    std::string record_output_path;
 };
 
 struct AppUiSnapshot {
@@ -756,6 +764,19 @@ dfone::DfOneCaptureConfig make_config(const AppSnapshot &snapshot)
     return config;
 }
 
+dfone::DfOneRecordConfig make_record_config(const AppSnapshot &snapshot)
+{
+    static constexpr std::uint8_t kRecordMasks[] = {0x1, 0x3, 0xF};
+    const int index = std::max(0, std::min(2, snapshot.record_channel_index));
+
+    dfone::DfOneRecordConfig config;
+    config.channel_mask = kRecordMasks[index];
+    config.length_mb =
+        static_cast<std::uint32_t>(std::max(4, snapshot.record_length_mb));
+    config.output_path = snapshot.record_output_path;
+    return config;
+}
+
 AppSnapshot snapshot_app(const AppState &app)
 {
     AppSnapshot snapshot;
@@ -770,6 +791,10 @@ AppSnapshot snapshot_app(const AppState &app)
     snapshot.capture_continuous_interval_ms = app.capture_continuous_interval_ms;
     snapshot.save_to_file = app.save_to_file;
     snapshot.output_path = app.output_path;
+    snapshot.record_channel_index = app.record_channel_index;
+    snapshot.record_length_mb = app.record_length_mb;
+    snapshot.record_has_ssd = app.record_has_ssd;
+    snapshot.record_output_path = app.record_output_path;
     return snapshot;
 }
 
@@ -920,11 +945,18 @@ void connect_device(AppState &app, const AppSnapshot &snapshot)
             session.disconnect();
             return false;
         }
+        bool record_has_ssd = false;
+        if (!session.get_record_storage_has_ssd(record_has_ssd)) {
+            error = session.last_error();
+            session.disconnect();
+            return false;
+        }
 
         std::lock_guard<std::mutex> lock(app.mutex);
         app.session.disconnect();
         app.session = std::move(session);
         app.connected = true;
+        app.record_has_ssd = record_has_ssd;
         app.pending_control_update = {};
         app.capture_continuous_iterations = 0;
         return true;
@@ -979,6 +1011,46 @@ void capture_iq(AppState &app, const AppSnapshot &snapshot, bool uncorrected)
         }
 
         store_capture(app, std::move(capture));
+        return true;
+    });
+}
+
+void record_iq(AppState &app, const AppSnapshot &snapshot)
+{
+    start_worker(app, "Recording IQ", [snapshot, &app](std::string &error) {
+        {
+            std::lock_guard<std::mutex> lock(app.mutex);
+            if (!app.connected) {
+                error = "connect first";
+                return false;
+            }
+        }
+
+        if (!app.session.configure(make_config(snapshot))) {
+            error = app.session.last_error();
+            return false;
+        }
+
+        if (!app.session.record_iq(make_record_config(snapshot))) {
+            error = app.session.last_error();
+            return false;
+        }
+
+        return true;
+    });
+}
+
+void refresh_record_storage_status(AppState &app)
+{
+    start_worker(app, "Reading FPGA SSD status", [&app](std::string &error) {
+        bool record_has_ssd = false;
+        if (!app.session.get_record_storage_has_ssd(record_has_ssd)) {
+            error = app.session.last_error();
+            return false;
+        }
+
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.record_has_ssd = record_has_ssd;
         return true;
     });
 }
@@ -1280,6 +1352,26 @@ int main()
         } else if (ImGui::Button("Start Continuous IQ", ImVec2(210, 0)) &&
                    !ui.busy && ui.connected) {
             start_continuous_capture(app, snapshot_app(app));
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Text("IQ Record");
+        ImGui::Combo("Record Channels", &app.record_channel_index, "1\0 2\0 4\0");
+        app.record_channel_index = std::max(0, std::min(2, app.record_channel_index));
+        ImGui::Text("FPGA SSD Status: %s", app.record_has_ssd ? "present" : "not present");
+        ImGui::SameLine();
+        if (ImGui::Button("Refresh SSD", ImVec2(120, 0)) && !ui.busy && ui.connected) {
+            refresh_record_storage_status(app);
+        }
+        ImGui::InputInt("Record Length MB", &app.record_length_mb);
+        const int record_max_mb = app.record_has_ssd ? (1024 * 1024) : 1024;
+        app.record_length_mb = std::max(4, std::min(record_max_mb, app.record_length_mb));
+        app.record_length_mb = ((app.record_length_mb + 3) / 4) * 4;
+        app.record_length_mb = std::min(record_max_mb, app.record_length_mb);
+        ImGui::InputText("Record Output", app.record_output_path, sizeof(app.record_output_path));
+        if (ImGui::Button("Start IQ Record", ImVec2(210, 0)) && !ui.busy && ui.connected) {
+            record_iq(app, snapshot_app(app));
         }
         ImGui::EndChild();
 

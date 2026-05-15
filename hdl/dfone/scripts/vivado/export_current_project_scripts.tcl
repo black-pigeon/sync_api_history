@@ -1,5 +1,5 @@
 if {$argc < 4} {
-  puts "usage: export_current_project_scripts.tcl <project.xpr> <out_dir> <apply:0|1> <hdl_dir>"
+  puts "usage: export_current_project_scripts.tcl <project.xpr> <out_dir> <apply:0|1> <hdl_dir> ?ip_dir?"
   exit 2
 }
 
@@ -7,6 +7,11 @@ set project_file [file normalize [lindex $argv 0]]
 set out_dir      [file normalize [lindex $argv 1]]
 set apply        [lindex $argv 2]
 set hdl_dir      [file normalize [lindex $argv 3]]
+if {$argc >= 5} {
+  set ip_dir [file normalize [lindex $argv 4]]
+} else {
+  set ip_dir [file normalize [file join $hdl_dir "lib" "ip"]]
+}
 
 proc dfone_path_is_under {path root} {
   set path [string map {\\ /} [file normalize $path]]
@@ -41,7 +46,8 @@ proc dfone_should_export_relpath {rel allowed_exts} {
   # Vivado may report in sources_1. Recreating the project should add only the
   # .xci; Vivado will regenerate/manage the IP-owned files from there.
   if {[string match "lib/ip/*" $rel]} {
-    return [expr {$ext eq ".xci" && [lsearch -exact $allowed_exts ".xci"] >= 0}]
+    return [expr {($ext eq ".xci" && [lsearch -exact $allowed_exts ".xci"] >= 0) ||
+                  ($ext eq ".xcix" && [lsearch -exact $allowed_exts ".xcix"] >= 0)}]
   }
 
   # lib/library is used as an IP repository. Its HDL sources are owned by the
@@ -65,6 +71,56 @@ proc dfone_collect_fileset_relpaths {fileset hdl_dir allowed_exts} {
       continue
     }
     lappend out $rel
+  }
+  return [lsort -unique $out]
+}
+
+proc dfone_is_bd_generated_ip {path hdl_dir} {
+  set rel [dfone_relative_to $path $hdl_dir]
+  set rel [string map {\\ /} $rel]
+  return [string match "vivado/project/*/*.srcs/sources_1/bd/*/ip/*" $rel]
+}
+
+proc dfone_stage_project_ip_files {hdl_dir ip_dir} {
+  set out [list]
+  foreach f [get_files -quiet -filter {FILE_TYPE == "IP"}] {
+    set nf [file normalize $f]
+    set ext [string tolower [file extension $nf]]
+    if {$ext ne ".xci" && $ext ne ".xcix"} {
+      continue
+    }
+
+    if {[dfone_path_is_under $nf [file join $hdl_dir "lib" "ip"]]} {
+      lappend out [dfone_relative_to $nf $hdl_dir]
+      continue
+    }
+
+    if {![dfone_path_is_under $nf $hdl_dir]} {
+      puts "WARNING: skipping IP outside HDL tree: $nf"
+      continue
+    }
+
+    if {[dfone_is_bd_generated_ip $nf $hdl_dir]} {
+      continue
+    }
+
+    set ip_name [file rootname [file tail $nf]]
+    set dest_dir [file join $ip_dir $ip_name]
+    set dest_file [file join $dest_dir "${ip_name}${ext}"]
+    file mkdir $dest_dir
+
+    if {[file normalize $nf] ne [file normalize $dest_file]} {
+      file copy -force $nf $dest_file
+      puts "Exported project IP:"
+      puts "  $nf"
+      puts "  -> $dest_file"
+    }
+
+    if {[dfone_path_is_under $dest_file $hdl_dir]} {
+      lappend out [dfone_relative_to $dest_file $hdl_dir]
+    } else {
+      lappend out [string map {\\ /} [file normalize $dest_file]]
+    }
   }
   return [lsort -unique $out]
 }
@@ -134,7 +190,11 @@ set generated_sources_tcl [file join $out_dir "create_dfone_sources.tcl"]
 write_bd_tcl -force $generated_bd_tcl
 
 set source_relpaths [dfone_collect_fileset_relpaths sources_1 $hdl_dir [list ".v" ".sv" ".vh" ".coe"]]
-set ip_relpaths [dfone_collect_fileset_relpaths sources_1 $hdl_dir [list ".xci"]]
+set ip_relpaths [concat \
+  [dfone_collect_fileset_relpaths sources_1 $hdl_dir [list ".xci" ".xcix"]] \
+  [dfone_stage_project_ip_files $hdl_dir $ip_dir] \
+]
+set ip_relpaths [lsort -unique $ip_relpaths]
 set constraint_relpaths [dfone_collect_fileset_relpaths constrs_1 $hdl_dir [list ".xdc"]]
 dfone_write_sources_tcl $generated_sources_tcl $source_relpaths $ip_relpaths $constraint_relpaths
 

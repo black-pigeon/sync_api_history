@@ -28,6 +28,15 @@ StreamConfig to_internal_config(const DfOneCaptureConfig &config)
     return out;
 }
 
+RecordRequest to_internal_record_request(const DfOneRecordConfig &record)
+{
+    RecordRequest out;
+    out.channel_mask = record.channel_mask;
+    out.length_mb = record.length_mb;
+    out.output_path = record.output_path;
+    return out;
+}
+
 std::size_t payload_frames(const std::vector<std::uint8_t> &payload)
 {
     return payload.size() / kDfOneApiBytesPerFrame;
@@ -152,6 +161,20 @@ public:
         return true;
     }
 
+    bool get_record_storage_has_ssd(bool &has_ssd)
+    {
+        has_ssd = false;
+        if (!require_connected()) {
+            return false;
+        }
+        if (!host_->get_record_storage_has_ssd(has_ssd)) {
+            last_error_ = "get record SSD status failed";
+            return false;
+        }
+        last_error_.clear();
+        return true;
+    }
+
     bool capture_iq(std::size_t frames, DfOneIqCapture &out)
     {
         if (!require_synchronized_mode()) {
@@ -192,6 +215,21 @@ public:
         fill_capture(DfOneIqKind::kUncorrected,
                      host_->last_capture_snapshot().uncorrected_iq,
                      out);
+        last_error_.clear();
+        return true;
+    }
+
+    bool record_iq(const DfOneRecordConfig &record)
+    {
+        if (!require_synchronized_mode()) {
+            return false;
+        }
+
+        if (!host_->record_iq(to_internal_record_request(record))) {
+            last_error_ = "record IQ failed";
+            return false;
+        }
+
         last_error_.clear();
         return true;
     }
@@ -380,6 +418,11 @@ bool DfOneSession::set_sample_rate(std::uint32_t sample_rate_hz)
     return impl_->set_sample_rate(sample_rate_hz);
 }
 
+bool DfOneSession::get_record_storage_has_ssd(bool &has_ssd)
+{
+    return impl_->get_record_storage_has_ssd(has_ssd);
+}
+
 bool DfOneSession::capture_iq(std::size_t frames, DfOneIqCapture &out)
 {
     return impl_->capture_iq(frames, out);
@@ -388,6 +431,11 @@ bool DfOneSession::capture_iq(std::size_t frames, DfOneIqCapture &out)
 bool DfOneSession::capture_uncorrected_iq(std::size_t frames, DfOneIqCapture &out)
 {
     return impl_->capture_uncorrected_iq(frames, out);
+}
+
+bool DfOneSession::record_iq(const DfOneRecordConfig &record)
+{
+    return impl_->record_iq(record);
 }
 
 const DfOneCaptureConfig &DfOneSession::config() const

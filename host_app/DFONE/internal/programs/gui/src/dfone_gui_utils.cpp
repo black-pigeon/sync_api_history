@@ -55,6 +55,18 @@ dfone::DoaConfig make_doa_config(const GuiModel &model)
     case 2:
         config.algorithm = dfone::DoaAlgorithm::kMusicCircular;
         break;
+    case 3:
+        config.algorithm = dfone::DoaAlgorithm::kCaponCircular;
+        break;
+    case 4:
+        config.algorithm = dfone::DoaAlgorithm::kConventionalCustom;
+        break;
+    case 5:
+        config.algorithm = dfone::DoaAlgorithm::kMusicCustom;
+        break;
+    case 6:
+        config.algorithm = dfone::DoaAlgorithm::kCaponCustom;
+        break;
     default:
         config.algorithm = dfone::DoaAlgorithm::kConventional;
         break;
@@ -73,6 +85,8 @@ dfone::DoaConfig make_doa_config(const GuiModel &model)
     config.normalize_channels = model.doa_normalize_channels;
     for (std::size_t ch = 0; ch < dfone::kIqChannelCount; ++ch) {
         config.enabled_channels[ch] = model.doa_enabled_channels[ch];
+        config.custom_x_m[ch] = model.doa_custom_x_m[ch];
+        config.custom_y_m[ch] = model.doa_custom_y_m[ch];
     }
     return config;
 }

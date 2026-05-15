@@ -7,6 +7,7 @@ REPO_ROOT="$(cd "${HDL_DIR}/../.." && pwd)"
 APPLY=0
 PROJECT_FILE="${HDL_DIR}/vivado/project/dfone/dfone.xpr"
 OUT_DIR="${HDL_DIR}/scripts/vivado/generated"
+IP_DIR="${HDL_DIR}/lib/ip"
 
 while [ "$#" -gt 0 ]; do
 	case "$1" in
@@ -22,6 +23,10 @@ while [ "$#" -gt 0 ]; do
 			OUT_DIR="$2"
 			shift 2
 			;;
+		--ip-dir)
+			IP_DIR="$2"
+			shift 2
+			;;
 		-h|--help)
 			cat <<'EOF'
 Usage: scripts/export_current_project_scripts.sh [options]
@@ -29,6 +34,7 @@ Usage: scripts/export_current_project_scripts.sh [options]
 Options:
   --project <xpr>   Vivado project to export from
   --out-dir <dir>   Directory for generated Tcl output
+  --ip-dir <dir>    Directory to copy non-BD project IP .xci/.xcix files into
   --apply           Replace create_dfone_bd.tcl and create_dfone_sources.tcl
                     with Tcl exported from the current Vivado project
 EOF
@@ -60,4 +66,4 @@ fi
 
 vivado -mode batch \
 	-source "${HDL_DIR}/scripts/vivado/export_current_project_scripts.tcl" \
-	-tclargs "${PROJECT_FILE}" "${OUT_DIR}" "${APPLY}" "${HDL_DIR}"
+	-tclargs "${PROJECT_FILE}" "${OUT_DIR}" "${APPLY}" "${HDL_DIR}" "${IP_DIR}"

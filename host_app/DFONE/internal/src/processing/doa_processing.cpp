@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <complex>
+#include <functional>
 #include <limits>
 #include <vector>
 
@@ -14,6 +15,9 @@ constexpr double kSpeedOfLight = 299792458.0;
 constexpr double kPowerFloor = 1.0e-24;
 constexpr int kMusicPowerIterations = 100;
 constexpr double kVectorNormFloor = 1.0e-18;
+constexpr double kCaponDiagonalLoading = 1.0e-6;
+constexpr int kDiagnosticsPowerIterations = 80;
+constexpr double kRankEigenThreshold = 1.0e-3;
 
 using Complex = std::complex<double>;
 using ComplexVector = std::vector<Complex>;
@@ -113,6 +117,61 @@ ComplexVector mat_vec(const ComplexMatrix &m, const ComplexVector &v)
     return out;
 }
 
+bool solve_linear_system(ComplexMatrix a, ComplexVector b, ComplexVector &x)
+{
+    const std::size_t n = a.size();
+    if (n == 0 || b.size() != n) {
+        return false;
+    }
+    for (const auto &row : a) {
+        if (row.size() != n) {
+            return false;
+        }
+    }
+
+    for (std::size_t col = 0; col < n; ++col) {
+        std::size_t pivot = col;
+        double pivot_abs = std::abs(a[col][col]);
+        for (std::size_t row = col + 1; row < n; ++row) {
+            const double candidate_abs = std::abs(a[row][col]);
+            if (candidate_abs > pivot_abs) {
+                pivot = row;
+                pivot_abs = candidate_abs;
+            }
+        }
+        if (pivot_abs <= kVectorNormFloor) {
+            return false;
+        }
+        if (pivot != col) {
+            std::swap(a[pivot], a[col]);
+            std::swap(b[pivot], b[col]);
+        }
+
+        for (std::size_t row = col + 1; row < n; ++row) {
+            const Complex factor = a[row][col] / a[col][col];
+            a[row][col] = {};
+            for (std::size_t k = col + 1; k < n; ++k) {
+                a[row][k] -= factor * a[col][k];
+            }
+            b[row] -= factor * b[col];
+        }
+    }
+
+    x.assign(n, {});
+    for (std::size_t offset = 0; offset < n; ++offset) {
+        const std::size_t row = n - 1 - offset;
+        Complex sum = b[row];
+        for (std::size_t col = row + 1; col < n; ++col) {
+            sum -= a[row][col] * x[col];
+        }
+        if (std::abs(a[row][row]) <= kVectorNormFloor) {
+            return false;
+        }
+        x[row] = sum / a[row][row];
+    }
+    return true;
+}
+
 ComplexVector make_initial_music_vector(std::size_t size, std::size_t index)
 {
     ComplexVector v(size);
@@ -155,6 +214,77 @@ std::vector<ComplexVector> estimate_signal_subspace(const ComplexMatrix &covaria
     }
 
     return basis;
+}
+
+std::vector<double> estimate_dominant_eigenvalues(const ComplexMatrix &covariance)
+{
+    const std::size_t channel_count = covariance.size();
+    std::vector<double> eigenvalues;
+    std::vector<ComplexVector> basis;
+    eigenvalues.reserve(channel_count);
+    basis.reserve(channel_count);
+
+    for (std::size_t idx = 0; idx < channel_count; ++idx) {
+        ComplexVector v = make_initial_music_vector(channel_count, idx);
+        orthogonalize_against(v, basis);
+        if (!normalize_vector(v)) {
+            continue;
+        }
+
+        for (int iter = 0; iter < kDiagnosticsPowerIterations; ++iter) {
+            ComplexVector next = mat_vec(covariance, v);
+            orthogonalize_against(next, basis);
+            if (!normalize_vector(next)) {
+                break;
+            }
+            v = std::move(next);
+        }
+
+        orthogonalize_against(v, basis);
+        if (!normalize_vector(v)) {
+            continue;
+        }
+
+        const ComplexVector cv = mat_vec(covariance, v);
+        const double lambda = std::max(0.0, std::real(dot_conj(v, cv)));
+        eigenvalues.push_back(lambda);
+        basis.push_back(std::move(v));
+    }
+
+    std::sort(eigenvalues.begin(), eigenvalues.end(), std::greater<double>());
+    return eigenvalues;
+}
+
+ComplexMatrix build_covariance_matrix(const ComplexMatrix &samples,
+                                      std::size_t sample_count,
+                                      double diagonal_loading)
+{
+    const std::size_t channel_count = samples.size();
+    ComplexMatrix covariance(channel_count, ComplexVector(channel_count));
+    for (std::size_t row = 0; row < channel_count; ++row) {
+        for (std::size_t col = 0; col < channel_count; ++col) {
+            Complex sum{};
+            for (std::size_t n = 0; n < sample_count; ++n) {
+                sum += samples[row][n] * std::conj(samples[col][n]);
+            }
+            covariance[row][col] = sum / static_cast<double>(sample_count);
+        }
+    }
+
+    if (diagonal_loading > 0.0 && channel_count > 0) {
+        double trace_power = 0.0;
+        for (std::size_t ch = 0; ch < channel_count; ++ch) {
+            trace_power += std::real(covariance[ch][ch]);
+        }
+        const double loading = std::max(trace_power / static_cast<double>(channel_count),
+                                        kPowerFloor) *
+                               diagonal_loading;
+        for (std::size_t ch = 0; ch < channel_count; ++ch) {
+            covariance[ch][ch] += loading;
+        }
+    }
+
+    return covariance;
 }
 
 struct DoaPreparedInput {
@@ -248,6 +378,62 @@ Complex steering_uca(double wavelength,
     return Complex(std::cos(phase), std::sin(phase));
 }
 
+Complex steering_custom(double wavelength, double x_m, double y_m, double theta)
+{
+    const double phase = (2.0 * kPi / wavelength) *
+                         (x_m * std::cos(theta) + y_m * std::sin(theta));
+    return Complex(std::cos(phase), std::sin(phase));
+}
+
+bool algorithm_uses_circular_array(DoaAlgorithm algorithm)
+{
+    return algorithm == DoaAlgorithm::kConventionalCircular ||
+           algorithm == DoaAlgorithm::kMusicCircular ||
+           algorithm == DoaAlgorithm::kCaponCircular;
+}
+
+bool algorithm_uses_custom_array(DoaAlgorithm algorithm)
+{
+    return algorithm == DoaAlgorithm::kConventionalCustom ||
+           algorithm == DoaAlgorithm::kMusicCustom ||
+           algorithm == DoaAlgorithm::kCaponCustom;
+}
+
+Complex make_array_steering(const DoaConfig &config,
+                            const DoaPreparedInput &prepared,
+                            double wavelength,
+                            double spacing_wavelengths,
+                            std::size_t out_ch,
+                            double theta)
+{
+    const std::size_t src_ch = prepared.selected_channels[out_ch];
+    if (algorithm_uses_custom_array(config.algorithm)) {
+        return steering_custom(wavelength,
+                               config.custom_x_m[src_ch],
+                               config.custom_y_m[src_ch],
+                               theta);
+    }
+    if (algorithm_uses_circular_array(config.algorithm)) {
+        return steering_uca(wavelength, config.array_radius_m, src_ch, theta);
+    }
+    return steering_ula(spacing_wavelengths, out_ch, theta);
+}
+
+double custom_max_spacing_m(const DoaConfig &config, const DoaPreparedInput &prepared)
+{
+    double max_spacing = 0.0;
+    for (std::size_t i = 0; i < prepared.selected_channels.size(); ++i) {
+        const std::size_t ch_i = prepared.selected_channels[i];
+        for (std::size_t j = i + 1; j < prepared.selected_channels.size(); ++j) {
+            const std::size_t ch_j = prepared.selected_channels[j];
+            const double dx = config.custom_x_m[ch_i] - config.custom_x_m[ch_j];
+            const double dy = config.custom_y_m[ch_i] - config.custom_y_m[ch_j];
+            max_spacing = std::max(max_spacing, std::sqrt(dx * dx + dy * dy));
+        }
+    }
+    return max_spacing;
+}
+
 void find_peaks(DoaResult &result, std::size_t peak_count)
 {
     struct PeakCandidate {
@@ -304,6 +490,108 @@ void find_peaks(DoaResult &result, std::size_t peak_count)
     }
 }
 
+double estimate_peak_width_deg(const DoaResult &result)
+{
+    if (result.peaks.empty() || result.angles_deg.size() < 2 ||
+        result.spectrum_db.size() != result.angles_deg.size()) {
+        return 0.0;
+    }
+
+    const double peak_angle = result.peaks.front().angle_deg;
+    auto peak_it = std::min_element(result.angles_deg.begin(),
+                                    result.angles_deg.end(),
+                                    [peak_angle](double lhs, double rhs) {
+                                        return std::abs(lhs - peak_angle) <
+                                               std::abs(rhs - peak_angle);
+                                    });
+    const std::size_t peak_index =
+        static_cast<std::size_t>(std::distance(result.angles_deg.begin(), peak_it));
+    const double threshold_db = result.spectrum_db[peak_index] - 3.0;
+
+    std::size_t left = peak_index;
+    while (left > 0 && result.spectrum_db[left - 1] >= threshold_db) {
+        --left;
+    }
+    std::size_t right = peak_index;
+    while (right + 1 < result.spectrum_db.size() &&
+           result.spectrum_db[right + 1] >= threshold_db) {
+        ++right;
+    }
+
+    return std::max(0.0, result.angles_deg[right] - result.angles_deg[left]);
+}
+
+void update_result_diagnostics(DoaResult &result, const ComplexMatrix &covariance)
+{
+    const auto eigenvalues = estimate_dominant_eigenvalues(covariance);
+    if (!eigenvalues.empty()) {
+        const double max_eigen = std::max(eigenvalues.front(), kPowerFloor);
+        const double min_eigen = std::max(eigenvalues.back(), kPowerFloor);
+        result.estimated_snr_db =
+            10.0 * std::log10(std::max((max_eigen - min_eigen) / min_eigen, kPowerFloor));
+
+        for (const double value : eigenvalues) {
+            if (value >= max_eigen * kRankEigenThreshold) {
+                ++result.covariance_rank;
+            }
+        }
+
+        if (eigenvalues.size() > 1) {
+            double noise_floor = 0.0;
+            std::size_t noise_count = 0;
+            const std::size_t start = eigenvalues.size() / 2;
+            for (std::size_t i = start; i < eigenvalues.size(); ++i) {
+                noise_floor += eigenvalues[i];
+                ++noise_count;
+            }
+            noise_floor = noise_count > 0
+                              ? std::max(noise_floor / static_cast<double>(noise_count),
+                                         kPowerFloor)
+                              : min_eigen;
+            const double source_threshold = noise_floor * 10.0;
+            for (const double value : eigenvalues) {
+                if (value > source_threshold) {
+                    ++result.estimated_source_count;
+                }
+            }
+            if (result.estimated_source_count == 0 && result.estimated_snr_db > 6.0) {
+                result.estimated_source_count = 1;
+            }
+        }
+    }
+
+    if (!result.peaks.empty()) {
+        result.peak_margin_db =
+            result.peaks.size() > 1
+                ? result.peaks[0].value_db - result.peaks[1].value_db
+                : std::max(0.0, result.peaks.front().value_db -
+                                    *std::min_element(result.spectrum_db.begin(),
+                                                      result.spectrum_db.end()));
+        result.peak_width_deg = estimate_peak_width_deg(result);
+    }
+
+    int score = 0;
+    if (result.estimated_snr_db >= 15.0) {
+        score += 2;
+    } else if (result.estimated_snr_db >= 8.0) {
+        score += 1;
+    }
+    if (result.peak_margin_db >= 8.0) {
+        score += 2;
+    } else if (result.peak_margin_db >= 3.0) {
+        score += 1;
+    }
+    if (result.peak_width_deg > 0.0 && result.peak_width_deg <= 12.0) {
+        score += 1;
+    }
+    if (result.estimated_source_count == 0 ||
+        (result.signal_count > 0 && result.estimated_source_count <= result.signal_count + 1)) {
+        score += 1;
+    }
+
+    result.confidence = score >= 5 ? "High" : (score >= 3 ? "Medium" : "Low");
+}
+
 DoaResult estimate_conventional_doa(const IqAnalysis &iq, const DoaConfig &config)
 {
     DoaResult result;
@@ -320,7 +608,7 @@ DoaResult estimate_conventional_doa(const IqAnalysis &iq, const DoaConfig &confi
         result.error = "element spacing must be positive";
         return result;
     }
-    if (config.algorithm == DoaAlgorithm::kConventionalCircular && config.array_radius_m <= 0.0) {
+    if (algorithm_uses_circular_array(config.algorithm) && config.array_radius_m <= 0.0) {
         result.error = "array radius must be positive";
         return result;
     }
@@ -337,13 +625,18 @@ DoaResult estimate_conventional_doa(const IqAnalysis &iq, const DoaConfig &confi
     const std::size_t sample_count = prepared.sample_count;
 
     const double wavelength = kSpeedOfLight / config.center_freq_hz;
-    const double adjacent_spacing_m =
-        config.algorithm == DoaAlgorithm::kConventionalCircular
-            ? 2.0 * config.array_radius_m *
-                  std::sin(kPi / static_cast<double>(kIqChannelCount))
-            : config.element_spacing_m;
+    double adjacent_spacing_m = config.element_spacing_m;
+    if (algorithm_uses_circular_array(config.algorithm)) {
+        adjacent_spacing_m = 2.0 * config.array_radius_m *
+                             std::sin(kPi / static_cast<double>(kIqChannelCount));
+    } else if (algorithm_uses_custom_array(config.algorithm)) {
+        adjacent_spacing_m = custom_max_spacing_m(config, prepared);
+        if (adjacent_spacing_m <= 0.0) {
+            result.error = "custom array coordinates must contain at least two distinct positions";
+            return result;
+        }
+    }
     const double spacing_wavelengths = adjacent_spacing_m / wavelength;
-    const double circular_radius_m = config.array_radius_m;
     result.element_spacing_m = adjacent_spacing_m;
     result.spacing_wavelengths = spacing_wavelengths;
     result.channel_count = channel_count;
@@ -351,6 +644,9 @@ DoaResult estimate_conventional_doa(const IqAnalysis &iq, const DoaConfig &confi
     if (spacing_wavelengths > 0.5) {
         result.warning = "element spacing is greater than half wavelength; spatial aliasing may occur";
     }
+
+    const ComplexMatrix covariance =
+        build_covariance_matrix(prepared.samples, prepared.sample_count, 0.0);
 
     std::vector<double> power;
     for (double angle = config.angle_min_deg;
@@ -361,13 +657,12 @@ DoaResult estimate_conventional_doa(const IqAnalysis &iq, const DoaConfig &confi
         for (std::size_t n = 0; n < sample_count; ++n) {
             Complex y{};
             for (std::size_t out_ch = 0; out_ch < channel_count; ++out_ch) {
-                const Complex steering =
-                    config.algorithm == DoaAlgorithm::kConventionalCircular
-                        ? steering_uca(wavelength,
-                                       circular_radius_m,
-                                       prepared.selected_channels[out_ch],
-                                       theta)
-                        : steering_ula(spacing_wavelengths, out_ch, theta);
+                const Complex steering = make_array_steering(config,
+                                                             prepared,
+                                                             wavelength,
+                                                             spacing_wavelengths,
+                                                             out_ch,
+                                                             theta);
                 y += std::conj(steering) * prepared.samples[out_ch][n];
             }
             y /= static_cast<double>(channel_count);
@@ -385,11 +680,12 @@ DoaResult estimate_conventional_doa(const IqAnalysis &iq, const DoaConfig &confi
     }
 
     find_peaks(result, std::max<std::size_t>(1, config.peak_count));
+    update_result_diagnostics(result, covariance);
     result.valid = true;
     return result;
 }
 
-DoaResult estimate_music_circular_doa(const IqAnalysis &iq, const DoaConfig &config)
+DoaResult estimate_subspace_doa(const IqAnalysis &iq, const DoaConfig &config)
 {
     DoaResult result;
     result.algorithm = config.algorithm;
@@ -401,7 +697,7 @@ DoaResult estimate_music_circular_doa(const IqAnalysis &iq, const DoaConfig &con
         result.error = "center frequency must be positive";
         return result;
     }
-    if (config.array_radius_m <= 0.0) {
+    if (algorithm_uses_circular_array(config.algorithm) && config.array_radius_m <= 0.0) {
         result.error = "array radius must be positive";
         return result;
     }
@@ -423,26 +719,25 @@ DoaResult estimate_music_circular_doa(const IqAnalysis &iq, const DoaConfig &con
     result.signal_count = signal_count;
 
     const double wavelength = kSpeedOfLight / config.center_freq_hz;
-    const double adjacent_spacing_m =
-        2.0 * config.array_radius_m *
-        std::sin(kPi / static_cast<double>(kIqChannelCount));
+    double adjacent_spacing_m =
+        2.0 * config.array_radius_m * std::sin(kPi / static_cast<double>(kIqChannelCount));
+    if (algorithm_uses_custom_array(config.algorithm)) {
+        adjacent_spacing_m = custom_max_spacing_m(config, prepared);
+        if (adjacent_spacing_m <= 0.0) {
+            result.error = "custom array coordinates must contain at least two distinct positions";
+            return result;
+        }
+    }
+    const double spacing_wavelengths = adjacent_spacing_m / wavelength;
     result.element_spacing_m = adjacent_spacing_m;
-    result.spacing_wavelengths = adjacent_spacing_m / wavelength;
+    result.spacing_wavelengths = spacing_wavelengths;
     if (result.spacing_wavelengths > 0.5) {
         result.warning =
             "adjacent element spacing is greater than half wavelength; spatial aliasing may occur";
     }
 
-    ComplexMatrix covariance(channel_count, ComplexVector(channel_count));
-    for (std::size_t row = 0; row < channel_count; ++row) {
-        for (std::size_t col = 0; col < channel_count; ++col) {
-            Complex sum{};
-            for (std::size_t n = 0; n < prepared.sample_count; ++n) {
-                sum += prepared.samples[row][n] * std::conj(prepared.samples[col][n]);
-            }
-            covariance[row][col] = sum / static_cast<double>(prepared.sample_count);
-        }
-    }
+    const ComplexMatrix covariance =
+        build_covariance_matrix(prepared.samples, prepared.sample_count, 0.0);
 
     const auto signal_subspace = estimate_signal_subspace(covariance, signal_count);
     if (signal_subspace.empty()) {
@@ -457,10 +752,12 @@ DoaResult estimate_music_circular_doa(const IqAnalysis &iq, const DoaConfig &con
         const double theta = deg_to_rad(angle);
         ComplexVector steering(channel_count);
         for (std::size_t out_ch = 0; out_ch < channel_count; ++out_ch) {
-            steering[out_ch] = steering_uca(wavelength,
-                                           config.array_radius_m,
-                                           prepared.selected_channels[out_ch],
-                                           theta);
+            steering[out_ch] = make_array_steering(config,
+                                                   prepared,
+                                                   wavelength,
+                                                   spacing_wavelengths,
+                                                   out_ch,
+                                                   theta);
         }
 
         double denominator = static_cast<double>(channel_count);
@@ -480,6 +777,96 @@ DoaResult estimate_music_circular_doa(const IqAnalysis &iq, const DoaConfig &con
     }
 
     find_peaks(result, std::max<std::size_t>(1, config.peak_count));
+    update_result_diagnostics(result, covariance);
+    result.valid = true;
+    return result;
+}
+
+DoaResult estimate_capon_doa(const IqAnalysis &iq, const DoaConfig &config)
+{
+    DoaResult result;
+    result.algorithm = config.algorithm;
+    result.center_freq_hz = config.center_freq_hz;
+    result.element_spacing_m = config.element_spacing_m;
+    result.array_radius_m = config.array_radius_m;
+
+    if (config.center_freq_hz <= 0.0) {
+        result.error = "center frequency must be positive";
+        return result;
+    }
+    if (algorithm_uses_circular_array(config.algorithm) && config.array_radius_m <= 0.0) {
+        result.error = "array radius must be positive";
+        return result;
+    }
+    if (config.angle_step_deg <= 0.0 || config.angle_max_deg <= config.angle_min_deg) {
+        result.error = "invalid angle sweep";
+        return result;
+    }
+
+    DoaPreparedInput prepared;
+    if (!prepare_doa_input(iq, config, prepared, result)) {
+        return result;
+    }
+
+    const std::size_t channel_count = prepared.selected_channels.size();
+    result.channel_count = channel_count;
+    result.sample_count = prepared.sample_count;
+
+    const double wavelength = kSpeedOfLight / config.center_freq_hz;
+    double adjacent_spacing_m =
+        2.0 * config.array_radius_m * std::sin(kPi / static_cast<double>(kIqChannelCount));
+    if (algorithm_uses_custom_array(config.algorithm)) {
+        adjacent_spacing_m = custom_max_spacing_m(config, prepared);
+        if (adjacent_spacing_m <= 0.0) {
+            result.error = "custom array coordinates must contain at least two distinct positions";
+            return result;
+        }
+    }
+    const double spacing_wavelengths = adjacent_spacing_m / wavelength;
+    result.element_spacing_m = adjacent_spacing_m;
+    result.spacing_wavelengths = spacing_wavelengths;
+    if (result.spacing_wavelengths > 0.5) {
+        result.warning =
+            "adjacent element spacing is greater than half wavelength; spatial aliasing may occur";
+    }
+
+    const ComplexMatrix covariance =
+        build_covariance_matrix(prepared.samples, prepared.sample_count, kCaponDiagonalLoading);
+
+    std::vector<double> power;
+    for (double angle = config.angle_min_deg;
+         angle <= config.angle_max_deg + config.angle_step_deg * 0.5;
+         angle += config.angle_step_deg) {
+        const double theta = deg_to_rad(angle);
+        ComplexVector steering(channel_count);
+        for (std::size_t out_ch = 0; out_ch < channel_count; ++out_ch) {
+            steering[out_ch] = make_array_steering(config,
+                                                   prepared,
+                                                   wavelength,
+                                                   spacing_wavelengths,
+                                                   out_ch,
+                                                   theta);
+        }
+
+        ComplexVector solved;
+        if (!solve_linear_system(covariance, steering, solved)) {
+            result.error = "Capon covariance solve failed";
+            return result;
+        }
+
+        const double denominator = std::max(std::real(dot_conj(steering, solved)), kPowerFloor);
+        result.angles_deg.push_back(angle);
+        power.push_back(1.0 / denominator);
+    }
+
+    const double max_power = *std::max_element(power.begin(), power.end());
+    result.spectrum_db.reserve(power.size());
+    for (const double value : power) {
+        result.spectrum_db.push_back(10.0 * std::log10(value / max_power));
+    }
+
+    find_peaks(result, std::max<std::size_t>(1, config.peak_count));
+    update_result_diagnostics(result, covariance);
     result.valid = true;
     return result;
 }
@@ -491,9 +878,14 @@ DoaResult estimate_doa(const IqAnalysis &iq, const DoaConfig &config)
     switch (config.algorithm) {
     case DoaAlgorithm::kConventional:
     case DoaAlgorithm::kConventionalCircular:
+    case DoaAlgorithm::kConventionalCustom:
         return estimate_conventional_doa(iq, config);
     case DoaAlgorithm::kMusicCircular:
-        return estimate_music_circular_doa(iq, config);
+    case DoaAlgorithm::kMusicCustom:
+        return estimate_subspace_doa(iq, config);
+    case DoaAlgorithm::kCaponCircular:
+    case DoaAlgorithm::kCaponCustom:
+        return estimate_capon_doa(iq, config);
     }
 
     DoaResult result;

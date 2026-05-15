@@ -26,14 +26,15 @@ public:
     bool set_tx_attenuation(std::uint32_t atten_db);
     bool set_tx_cal_source(std::uint32_t source);
     bool set_ref_clock_source(std::uint32_t source);
-    bool configure_adf4002();
     bool set_rx_lo_frequency(std::uint64_t rx_lo_hz);
     bool set_tx_lo_frequency(std::uint64_t tx_lo_hz);
     bool tune_lo_frequency(std::uint64_t lo_hz);
     bool set_work_mode(WorkMode mode);
+    bool get_record_storage_has_ssd(bool &has_ssd);
     bool run_calibration_once(const CaptureRequest &request);
     bool capture_once(const CaptureRequest &request);
     bool capture_uncorrected_once(const CaptureRequest &request);
+    bool record_iq(const RecordRequest &request);
     void set_calibration_entry(const CalibrationEntry &entry);
     // Host-side table I/O is for factory/refinement workflows; normal capture
     // uses the board active calibration table.

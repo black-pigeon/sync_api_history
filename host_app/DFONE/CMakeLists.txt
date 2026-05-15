@@ -2,14 +2,29 @@ cmake_minimum_required(VERSION 3.16)
 project(dfone_host LANGUAGES CXX)
 
 include(GNUInstallDirs)
+find_package(Threads REQUIRED)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 option(DFONE_BUILD_EXAMPLES "Build DFONE example executables" ON)
-option(DFONE_BUILD_GUI "Build DFONE ImGui GUI" ON)
+if (WIN32)
+    set(DFONE_BUILD_GUI_DEFAULT OFF)
+else()
+    set(DFONE_BUILD_GUI_DEFAULT ON)
+endif()
+option(DFONE_BUILD_GUI "Build DFONE ImGui GUI" ${DFONE_BUILD_GUI_DEFAULT})
 option(DFONE_BUILD_TESTS "Build DFONE tests" ON)
+option(DFONE_INSTALL_SDK "Install the DFONE host SDK library and public headers" ON)
+
+function(dfone_target_warnings target)
+    if (MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
 
 add_library(dfone_host STATIC
     internal/src/processing/iq_processing.cpp
@@ -28,11 +43,11 @@ target_include_directories(dfone_host
         ${CMAKE_CURRENT_SOURCE_DIR}/internal/include
 )
 
-target_compile_options(dfone_host PRIVATE
-    -Wall
-    -Wextra
-    -Wpedantic
-)
+dfone_target_warnings(dfone_host)
+
+if (WIN32)
+    target_link_libraries(dfone_host PUBLIC ws2_32)
+endif()
 
 if (DFONE_BUILD_EXAMPLES)
     add_executable(dfone_cli
@@ -43,12 +58,8 @@ if (DFONE_BUILD_EXAMPLES)
         ${CMAKE_CURRENT_SOURCE_DIR}/internal/include
     )
 
-    target_link_libraries(dfone_cli PRIVATE dfone_host)
-    target_compile_options(dfone_cli PRIVATE
-        -Wall
-        -Wextra
-        -Wpedantic
-    )
+    target_link_libraries(dfone_cli PRIVATE dfone_host Threads::Threads)
+    dfone_target_warnings(dfone_cli)
 
 endif()
 
@@ -65,11 +76,7 @@ if (DFONE_BUILD_TESTS)
     )
 
     target_link_libraries(dfone_doa_processing_test PRIVATE dfone_host)
-    target_compile_options(dfone_doa_processing_test PRIVATE
-        -Wall
-        -Wextra
-        -Wpedantic
-    )
+    dfone_target_warnings(dfone_doa_processing_test)
 
     add_test(NAME dfone_doa_processing_test COMMAND dfone_doa_processing_test)
 endif()
@@ -111,28 +118,29 @@ if (DFONE_BUILD_GUI)
     target_link_libraries(dfone_gui PRIVATE
         dfone_host
         OpenGL::GL
+        Threads::Threads
         ${GLFW3_LIBRARIES}
         ${GLEW_LIBRARIES}
         ${CMAKE_DL_LIBS}
     )
 
     target_compile_definitions(dfone_gui PRIVATE IMGUI_IMPL_OPENGL_LOADER_GLEW)
+    dfone_target_warnings(dfone_gui)
     target_compile_options(dfone_gui PRIVATE
-        -Wall
-        -Wextra
-        -Wpedantic
         ${GLFW3_CFLAGS_OTHER}
         ${GLEW_CFLAGS_OTHER}
     )
 
 endif()
 
-install(TARGETS dfone_host
-    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-)
+if (DFONE_INSTALL_SDK)
+    install(TARGETS dfone_host
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    )
 
-install(DIRECTORY public/include/
-    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
-)
+    install(DIRECTORY public/include/
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    )
+endif()
