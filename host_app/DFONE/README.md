@@ -12,18 +12,18 @@
 - 面向后续开发的高层接口和占位实现
 - 功能需求和校准流程记录在 `FUNCTIONAL_PLAN.md`
 
-当前已经接入下位机现有 TCP 控制/数据复用协议，并实现了 IQ 接收、文件保存、相位差计算、ImGui 界面和校准表文件加载/保存。
+当前已经接入下位机现有 TCP 控制/数据协议，并实现了 IQ 接收、文件保存、相位差计算、ImGui 界面、校准表文件加载/保存和 IQ 录制。
 
 ## 为什么这样分层
 
-结合板侧 `board/dfone/init_ad9361_dfone/main.c` 和 `dfone_manager.c`，DFONE 下位机当前实际使用一条 TCP 链路：
+结合板侧 `board/dfone/init_ad9361_dfone/main.c` 和 `dfone_manager.c`，DFONE 下位机当前使用控制和数据两条 TCP 链路：
 
-- 控制/数据复用链路
+- 控制链路
   - 默认命令口 `49208`
-  - 负责 `rx_lo`、`rx_gain`、`sample_rate`、相位补偿、触发采集、IQ 数据传输等
-- 数据端口字段
+  - 负责 `rx_lo`、`rx_gain`、`sample_rate`、相位补偿、触发采集和控制响应等
+- 数据链路
   - 默认数据口 `49209`
-  - 当前下位机保留了这个字段，但没有单独建立数据 socket
+  - 负责普通 IQ、校准 IQ 和 record IQ payload 传输；板端在没有 data socket 时可回退到 command socket 发送部分 IQ 数据
 
 所以这里先把职责拆成：
 
@@ -74,6 +74,46 @@ GUI 显示目标：
 
 - 校准模式下绘制内部/外部两组 8 通道 IQ，并在图下方绘制每个通道相对通道 `0` 的相位差。
 - 正常模式下绘制同步后的 8 通道 IQ，并在图下方绘制每个通道相对通道 `0` 的相位差。
+
+## IQ 录制流程
+
+IQ 录制用于长时间、大长度地把 FPGA 侧打包后的 IQ 数据通过 record DMA 和 TCP
+发送到上位机文件。当前实现先走“FPGA -> record DMA -> PS DDR buffer -> TCP ->
+Host 文件”的直通链路；后续如果 FPGA 内部加入 NVMe/SSD 控制器，SSD 是否存在仍由
+FPGA 寄存器上报，上位机不通过 Linux `/dev/sda`、`/dev/sdb` 判断。
+
+```mermaid
+flowchart TD
+    A["用户在 GUI/CLI 选择录制参数"] --> B["选择通道数\n1 / 2 / 4"]
+    B --> C["转换为 channel_mask\n1ch=0x1\n2ch=0x3\n4ch=0xF"]
+    C --> D["读取 FPGA SSD 状态\nCUSTOM_GET_RECORD_STORAGE_HAS_SSD"]
+    D --> E{"FPGA 上报 SSD 存在?"}
+    E -- "否" --> F["最大录制长度 1024 MB"]
+    E -- "是" --> G["最大录制长度 1024 * 1024 MB"]
+    F --> H["校验 record length\n非 0 且 4 MB 整数倍"]
+    G --> H
+    H --> I["Host 下发通道掩码\nCUSTOM_SET_RECORD_ENABLE_CHAN"]
+    I --> J["Host 下发开始录制\nCUSTOM_SET_RECORD_START_MB\n参数单位: MB"]
+
+    J --> K["板端 main.c 校验参数"]
+    K --> L["写 center_control 寄存器\nrecord_enable_chan\nrecord_byte_len\nrecord_start"]
+    L --> M["FPGA sample_record\n按通道使能打包 IQ\n生成 AXI-Stream"]
+    M --> N["record DMA S2MM\n/dev/my-axi-dma-driver_10\n每次突发 4 MB"]
+    N --> O["PS mmap DMA buffer"]
+    O --> P["板端封装 PACKET_TYPE_RECORD_IQ"]
+    P --> Q["TCP data port 49209\n分包发送到 Host"]
+    Q --> R["StreamClient::read_record_packets"]
+    R --> S["Host 按期望字节数写入 .cs16 文件"]
+```
+
+关键限制和约定：
+
+- 录制通道当前只支持 `0x1`、`0x3`、`0xF` 三种掩码，对应单通道、双通道和 4 通道。
+- 上位机界面用 MB 配置录制长度，下位机再转换为 64 bit 字节长度写入 FPGA。
+- 录制长度必须是 `4 MB` 的整数倍；record DMA 每个突发块大小固定为 `4 MB`。
+- 无 FPGA SSD 时最大 `1 GB`；有 FPGA SSD 时最大 `1 TB`。
+- IQ 数据包类型为 `PACKET_TYPE_RECORD_IQ`，Host 收满 `record_length_mb * 1024 * 1024`
+  字节后结束写文件。
 
 ## DOA 功能实现路径
 

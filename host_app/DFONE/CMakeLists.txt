@@ -87,7 +87,7 @@ if (DFONE_BUILD_GUI)
     pkg_check_modules(GLFW3 REQUIRED glfw3)
     pkg_check_modules(GLEW REQUIRED glew)
 
-    set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../T510_AI_DPDK/gui/third_party/imgui)
+    set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui)
 
     add_executable(dfone_gui
         internal/programs/gui/src/dfone_gui.cpp

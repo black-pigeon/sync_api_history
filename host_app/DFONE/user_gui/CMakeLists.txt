@@ -59,8 +59,8 @@ if (DFONE_USER_BUILD_GUI)
         pkg_check_modules(GLEW REQUIRED glew)
     endif()
 
-    set(IMGUI_DIR "${DFONE_ROOT}/../T510_AI_DPDK/gui/third_party/imgui"
-        CACHE PATH "Path to Dear ImGui")
+    set(IMGUI_DIR "${DFONE_ROOT}/third_party/imgui"
+        CACHE PATH "Path to Dear ImGui" FORCE)
 
     set(DFONE_USER_GUI_TYPE)
     if (WIN32)

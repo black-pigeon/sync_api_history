@@ -28,15 +28,9 @@ rsync -a \
   --exclude 'dfone_calibration*.txt' \
   --exclude 'dfone_gain*.txt' \
   --exclude 'imgui.ini' \
+  --exclude 'third_party/imgui/examples/' \
   "${repo_dir}/host_app/DFONE" \
   "${package_root}/host_app/"
-
-cmake -E make_directory "${package_root}/host_app/T510_AI_DPDK/gui/third_party"
-rsync -a \
-  --exclude '.git/' \
-  --exclude 'examples/' \
-  "${repo_dir}/host_app/T510_AI_DPDK/gui/third_party/imgui" \
-  "${package_root}/host_app/T510_AI_DPDK/gui/third_party/"
 
 cat > "${package_root}/BUILD_ON_UBUNTU.md" <<'EOF'
 # Build DFONE User GUI on Ubuntu
