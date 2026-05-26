@@ -11,8 +11,6 @@
 namespace dfone {
 namespace {
 
-constexpr std::size_t kHeaderBytes = 16;
-constexpr std::size_t kCommandBytes = 24;
 constexpr std::size_t kMaxPacketBytes = 64U * 1024U * 1024U;
 constexpr std::uint8_t kDefaultSid = 0x70;
 
@@ -176,20 +174,12 @@ bool ControlClient::set_sample_rate(std::uint32_t sample_rate_hz)
 
 bool ControlClient::set_rx_lo_frequency(std::uint64_t rx_lo_hz)
 {
-    const std::uint32_t lo_low = static_cast<std::uint32_t>(rx_lo_hz & 0xffffffffULL);
-    const std::uint32_t lo_high = static_cast<std::uint32_t>((rx_lo_hz >> 32U) & 0xffffffffULL);
-
-    return send_command(CommandAddress::kSetRxLoFreqLow, lo_low) &&
-           send_command(CommandAddress::kSetRxLoFreqHigh, lo_high);
+    return send_command(CommandAddress::kSetRxLoFreq, rx_lo_hz);
 }
 
 bool ControlClient::set_calibration_rx_lo_frequency(std::uint64_t rx_lo_hz)
 {
-    const std::uint32_t lo_low = static_cast<std::uint32_t>(rx_lo_hz & 0xffffffffULL);
-    const std::uint32_t lo_high = static_cast<std::uint32_t>((rx_lo_hz >> 32U) & 0xffffffffULL);
-
-    return send_command(CommandAddress::kSetCalRxLoFreqLow, lo_low) &&
-           send_command(CommandAddress::kSetCalRxLoFreqHigh, lo_high);
+    return send_command(CommandAddress::kSetCalRxLoFreq, rx_lo_hz);
 }
 
 bool ControlClient::set_tx_lo_frequency(std::uint64_t tx_lo_hz)
@@ -275,6 +265,16 @@ bool ControlClient::request_synchronized_iq(IqCapture &capture,
                                     capture);
 }
 
+bool ControlClient::request_internal_calibrated_iq(IqCapture &capture,
+                                                   StreamClient &stream,
+                                                   std::size_t sample_count)
+{
+    return send_command_for_capture(CommandAddress::kGetInternalCalOnlyIq,
+                                    encode_capture_sample_count(sample_count),
+                                    stream,
+                                    capture);
+}
+
 bool ControlClient::request_uncorrected_iq(IqCapture &capture,
                                            StreamClient &stream,
                                            std::size_t sample_count)
@@ -324,7 +324,7 @@ bool ControlClient::start_record(const RecordRequest &request, StreamClient &str
     return stream.read_record_packets(request);
 }
 
-bool ControlClient::send_command(CommandAddress addr, std::uint32_t value)
+bool ControlClient::send_command(CommandAddress addr, std::uint64_t value)
 {
     if (!send_command_frame(addr, value)) {
         return false;
@@ -372,22 +372,24 @@ bool ControlClient::send_command_for_capture(CommandAddress addr,
     return true;
 }
 
-bool ControlClient::send_command_frame(CommandAddress addr, std::uint32_t value)
+bool ControlClient::send_command_frame(CommandAddress addr, std::uint64_t value)
 {
     if (!connected_ || !net::is_valid(socket_fd_)) {
         log(LogLevel::Error, "control channel is not connected");
         return false;
     }
 
-    std::uint8_t frame[kCommandBytes] = {};
+    std::uint8_t frame[kControlFrameBytes] = {};
     write_u32_le(frame + 0, (static_cast<std::uint32_t>(kDefaultSid) << 24U) |
-                              static_cast<std::uint32_t>(kCommandBytes));
+                              static_cast<std::uint32_t>(kControlFrameBytes));
     write_u32_le(frame + 4, (static_cast<std::uint32_t>(PacketType::kControl) << 16U) |
                               static_cast<std::uint32_t>(next_seq_++));
     write_u32_le(frame + 8, 0);
     write_u32_le(frame + 12, 0);
-    write_u32_le(frame + 16, value);
+    write_u32_le(frame + 16, kCommandWriteReg | (kCommandFlagWrite << 16U));
     write_u32_le(frame + 20, static_cast<std::uint32_t>(addr));
+    write_u32_le(frame + 24, static_cast<std::uint32_t>(value & 0xffffffffULL));
+    write_u32_le(frame + 28, static_cast<std::uint32_t>((value >> 32U) & 0xffffffffULL));
 
     if (!write_all(socket_fd_, frame, sizeof(frame))) {
         log(LogLevel::Error, std::string("send command failed: ") + net::last_error_message());
@@ -400,7 +402,7 @@ bool ControlClient::send_command_frame(CommandAddress addr, std::uint32_t value)
 
 bool ControlClient::read_packet(PacketHeader &header, std::vector<std::uint8_t> &payload)
 {
-    std::uint8_t raw_header[kHeaderBytes] = {};
+    std::uint8_t raw_header[kPacketHeaderBytes] = {};
     if (!read_exact(socket_fd_, raw_header, sizeof(raw_header))) {
         log(LogLevel::Error,
             std::string("read packet header failed: ") + net::last_error_message());
@@ -419,14 +421,17 @@ bool ControlClient::read_packet(PacketHeader &header, std::vector<std::uint8_t> 
     header.seq = static_cast<std::uint16_t>(word1 & 0xffffU);
     header.timestamp = static_cast<std::uint64_t>(word2) |
                        (static_cast<std::uint64_t>(word3) << 32U);
+    for (std::size_t i = 0; i < header.extension_words.size(); ++i) {
+        header.extension_words[i] = read_u32_le(raw_header + 16 + i * sizeof(std::uint32_t));
+    }
 
-    if (header.packet_len < kHeaderBytes || header.packet_len > kMaxPacketBytes) {
+    if (header.packet_len < kPacketHeaderBytes || header.packet_len > kMaxPacketBytes) {
         log(LogLevel::Error, "invalid DFONE packet length");
         disconnect();
         return false;
     }
 
-    payload.resize(header.packet_len - kHeaderBytes);
+    payload.resize(header.packet_len - kPacketHeaderBytes);
     if (!payload.empty() && !read_exact(socket_fd_, payload.data(), payload.size())) {
         log(LogLevel::Error,
             std::string("read packet payload failed: ") + net::last_error_message());
@@ -451,13 +456,14 @@ bool ControlClient::read_response(std::uint64_t &response)
             continue;
         }
 
-        if (payload.size() < sizeof(std::uint64_t)) {
-            log(LogLevel::Error, "short response packet");
-            return false;
+        if (payload.size() >= sizeof(std::uint64_t)) {
+            response = static_cast<std::uint64_t>(read_u32_le(payload.data())) |
+                       (static_cast<std::uint64_t>(read_u32_le(payload.data() + 4)) << 32U);
+            return true;
         }
 
-        response = static_cast<std::uint64_t>(read_u32_le(payload.data())) |
-                   (static_cast<std::uint64_t>(read_u32_le(payload.data() + 4)) << 32U);
+        response = static_cast<std::uint64_t>(header.extension_words[0]) |
+                   (static_cast<std::uint64_t>(header.extension_words[1]) << 32U);
         return true;
     }
 }

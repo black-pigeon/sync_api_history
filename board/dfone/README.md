@@ -259,6 +259,96 @@ mount | grep mmc
 prepare-emmc-persistent-rootfs --yes --install-boot0
 ```
 
+## PlutoSDR 风格固件更新包
+
+PlutoSDR 的固件更新思路可以用于 DFONE，但不能直接照搬它写 MTD 分区的脚本。
+PlutoSDR 的 `.frm` 主要是“固件 payload + md5 尾巴”，USB mass-storage 弹出时由
+板端脚本校验并写入 Flash。DFONE 当前有两类启动介质：
+
+```text
+eMMC: /dev/mmcblk0boot0 + /dev/mmcblk0p1 + /dev/mmcblk0p2
+QSPI: raw BOOT.BIN at 0x00000000, image.ub at 0x01000000
+```
+
+因此 DFONE 的包格式保留 PlutoSDR 的“复制/上传一个 `.frm` 后板端安装”的使用体验，
+但 payload 改成带 manifest 的 tar 包，板端用 `dfone-firmware-update` 按目标介质写入。
+
+### 生成更新包
+
+生成 eMMC 更新包：
+
+```bash
+make BOARD=dfone dfone-emmc-frm
+```
+
+输出：
+
+```text
+build/dfone/firmware/dfone-emmc.frm
+```
+
+生成 QSPI 更新包：
+
+```bash
+make BOARD=dfone FSBL_BOOT_PROFILE=qspi BOOT_BIN_INCLUDE_BITSTREAM=y dfone-qspi-frm
+```
+
+输出：
+
+```text
+build/dfone/firmware/dfone-qspi.frm
+```
+
+QSPI 包要求使用内嵌 PL bitstream 的 QSPI 版 `BOOT.BIN`。
+
+### 通过网络更新
+
+板子启动后，把 `.frm` 传到板端：
+
+```bash
+scp build/dfone/firmware/dfone-emmc.frm root@<board-ip>:/tmp/
+```
+
+在板端执行：
+
+```sh
+dfone-firmware-update --file /tmp/dfone-emmc.frm --yes --reboot
+```
+
+如果只更新 QSPI：
+
+```sh
+dfone-firmware-update --file /tmp/dfone-qspi.frm --yes --mode qspi --reboot
+```
+
+### 通过 USB/U 盘更新
+
+当前已经具备板端安装器。最简单的 USB/U 盘流程是把 `.frm` 放到可挂载介质，
+然后在板端执行：
+
+```sh
+mount /dev/sda1 /mnt
+dfone-firmware-update --file /mnt/dfone-emmc.frm --yes --reboot
+```
+
+要做到 PlutoSDR 那种“电脑上出现一个 USB 盘，复制 `.frm` 后弹出自动刷”的体验，
+还需要再加 USB configfs mass-storage gadget：
+
+1. 启动时创建一个 FAT 镜像，例如 `/opt/dfone-update.img`。
+2. 通过 configfs 暴露 `mass_storage.0/lun.0/file`。
+3. 后台 daemon 轮询 lun file 是否被 host eject 清空。
+4. eject 后挂载镜像，查找 `dfone-*.frm`，调用 `dfone-firmware-update`。
+
+这个入口层可以复用同一个 `.frm` 和 `dfone-firmware-update`，不需要再写一套刷机逻辑。
+
+### DFU 更新
+
+DFU 也可以做，但它更接近 bootloader 级功能，需要 U-Boot 配置 DFU alt settings，
+例如把 `BOOT.BIN`、`image.ub`、eMMC 分区或 QSPI offset 暴露为 DFU target。
+DFONE 当前更推荐先使用网络或 USB 文件方式，因为它在 Linux 下完成校验和写入，
+失败时仍可从 SD 卡救援。等 eMMC/QSPI 更新包流程稳定后，再把 U-Boot DFU 作为
+救援/工厂模式加入更稳妥。
+
 如果当前 SD ramdisk 里还没有把脚本安装到 `/usr/sbin`，会提示
 `prepare-emmc-persistent-rootfs: not found`。这时把 SD FAT 分区里的脚本复制到
 `/tmp` 后运行，不要直接用 `sh /mnt/sd/prepare-emmc-persistent-rootfs ...`，否则旧版脚本会在重新挂载

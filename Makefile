@@ -83,6 +83,9 @@ QSPI_IMAGE := $(QSPI_DIR)/flash_$(BOARD).bin
 QSPI_LAYOUT := $(QSPI_DIR)/layout.txt
 QSPI_BOOT_BIN_FILE := $(QSPI_DIR)/BOOT.BIN
 QSPI_IMAGE_UB_FILE := $(QSPI_DIR)/image.ub
+FIRMWARE_DIR := $(BUILD_DIR)/firmware
+EMMC_FRM := $(FIRMWARE_DIR)/$(BOARD)-emmc.frm
+QSPI_FRM := $(FIRMWARE_DIR)/$(BOARD)-qspi.frm
 SD_BITSTREAM_FILE = $(if $(strip $(SD_BITSTREAM_NAME)),$(SD_DIR)/$(SD_BITSTREAM_NAME))
 CONSOLE_DIR := $(BUILD_DIR)/console-uart$(CONSOLE_UART)
 CONSOLE_STAMP := $(STAMP_DIR)/console-uart$(CONSOLE_UART)
@@ -113,7 +116,7 @@ ATF_FETCH_STAMP := $(SOURCE_STAMP_DIR)/arm-trusted-firmware-$(ATF_REPO_REF).stam
 EMBEDDEDSW_FETCH_STAMP := $(SOURCE_STAMP_DIR)/embeddedsw-$(EMBEDDEDSW_REPO_REF).stamp
 DEVICE_TREE_FETCH_STAMP := $(SOURCE_STAMP_DIR)/device-tree-xlnx-$(DEVICE_TREE_REPO_REF).stamp
 
-.PHONY: help list-boards show-config scaffold-board purge-sources reset-sources check-source-board all fetch repos toolchain rootfs rootfs-ext4 ramdisk kernel u-boot fsbl pmufw atf dt imageub bootbin sd emmc-package qspi clean distclean
+.PHONY: help list-boards show-config scaffold-board purge-sources reset-sources check-source-board all fetch repos toolchain rootfs rootfs-ext4 ramdisk kernel u-boot fsbl pmufw atf dt imageub bootbin sd emmc-package qspi dfone-emmc-frm dfone-qspi-frm clean distclean
 
 all: check-source-board $(BOOT_BIN) $(IMAGE_UB) sd qspi
 
@@ -130,6 +133,8 @@ help:
 	@echo "                  outputs: $(SD_BOOT_IMAGE_NAME), Image, uEnv.txt, $(SD_DTB_NAME), $(SD_RAMDISK_NAME)"
 	@echo "  make emmc-package - assemble persistent eMMC ext4 boot package under build/<board>/emmc/"
 	@echo "  make qspi      - assemble raw QSPI image under build/<board>/qspi/"
+	@echo "  make dfone-emmc-frm - assemble DFONE eMMC firmware update package"
+	@echo "  make dfone-qspi-frm - assemble DFONE QSPI firmware update package"
 	@echo "  make clean     - remove build outputs"
 	@echo "  make distclean - remove build outputs and fetched repositories"
 	@echo
@@ -492,6 +497,18 @@ $(QSPI_IMAGE_UB_FILE): $(IMAGE_UB) | $(QSPI_DIR)
 
 qspi: check-source-board $(QSPI_IMAGE) $(QSPI_BOOT_BIN_FILE) $(QSPI_IMAGE_UB_FILE) $(QSPI_LAYOUT)
 
+$(EMMC_FRM): scripts/mkdfone_firmware_package.sh emmc-package | $(FIRMWARE_DIR)
+	scripts/mkdfone_firmware_package.sh "$@" emmc "$(EMMC_DIR)" "$(shell git describe --abbrev=8 --dirty --always --tags 2>/dev/null || echo unknown)"
+
+$(QSPI_FRM): scripts/mkdfone_firmware_package.sh qspi | $(FIRMWARE_DIR)
+	QSPI_BOOT_OFFSET="$(QSPI_BOOT_OFFSET)" \
+	QSPI_IMAGE_OFFSET="$(QSPI_IMAGE_OFFSET)" \
+	QSPI_TOTAL_SIZE="$(QSPI_TOTAL_SIZE)" \
+		scripts/mkdfone_firmware_package.sh "$@" qspi "$(QSPI_DIR)" "$(shell git describe --abbrev=8 --dirty --always --tags 2>/dev/null || echo unknown)"
+
+dfone-emmc-frm: check-source-board $(EMMC_FRM)
+dfone-qspi-frm: check-source-board $(QSPI_FRM)
+
 kernel: check-source-board $(KERNEL_IMAGE)
 u-boot: check-source-board $(UBOOT_ELF)
 fsbl: check-source-board $(FSBL_ELF)
@@ -517,6 +534,9 @@ $(EMMC_DIR):
 	mkdir -p $@
 
 $(QSPI_DIR):
+	mkdir -p $@
+
+$(FIRMWARE_DIR):
 	mkdir -p $@
 
 $(STAMP_DIR):

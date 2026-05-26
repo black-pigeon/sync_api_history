@@ -10,6 +10,13 @@ namespace dfone {
 
 constexpr std::uint16_t kDefaultCommandPort = 49208;
 constexpr std::uint16_t kDefaultDataPort = 49209;
+constexpr std::size_t kPacketHeaderBytes = 32;
+constexpr std::size_t kControlFrameBytes = 32;
+constexpr std::size_t kPacketHeaderExtensionWords = 4;
+constexpr std::uint32_t kCommandWriteReg = 0x0002;
+constexpr std::uint32_t kCommandReadReg = 0x0003;
+constexpr std::uint32_t kCommandFlagRead = 0x01;
+constexpr std::uint32_t kCommandFlagWrite = 0x02;
 constexpr std::size_t kPhaseCompCount = 7;
 constexpr std::size_t kIqChannelCount = 8;
 
@@ -51,6 +58,9 @@ enum class CommandAddress : std::uint32_t {
     kSetRecordEnableChan = 0x0020,
     kGetRecordStorageHasSsd = 0x0021,
     kStartRecordMb = 0x0022,
+    kGetInternalCalOnlyIq = 0x0023,
+    kSetRxLoFreq = 0x0031,
+    kSetCalRxLoFreq = 0x0032,
 };
 
 enum class WorkMode {
@@ -96,6 +106,7 @@ struct CaptureSnapshot {
     std::vector<std::uint8_t> internal_iq;
     std::vector<std::uint8_t> external_iq;
     std::vector<std::uint8_t> synchronized_iq;
+    std::vector<std::uint8_t> internal_calibrated_iq;
     std::vector<std::uint8_t> uncorrected_iq;
     std::array<std::int16_t, kPhaseCompCount> synchronized_phase{};
 };
@@ -121,6 +132,7 @@ struct PacketHeader {
     std::uint8_t sid = 0;
     std::uint32_t packet_len = 0;
     std::uint64_t timestamp = 0;
+    std::array<std::uint32_t, kPacketHeaderExtensionWords> extension_words{};
 };
 
 struct IqCapture {

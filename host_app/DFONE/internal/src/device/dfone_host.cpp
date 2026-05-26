@@ -634,6 +634,31 @@ bool DfOneHost::capture_once(const CaptureRequest &request)
     return true;
 }
 
+bool DfOneHost::capture_internal_calibrated_once(const CaptureRequest &request)
+{
+    if (!initialized_) {
+        log(LogLevel::Error, "device is not initialized");
+        return false;
+    }
+
+    work_mode_ = WorkMode::kNormal;
+
+    IqCapture capture;
+    if (!control_.request_internal_calibrated_iq(capture, stream_, request.sample_count)) {
+        return false;
+    }
+
+    const auto output_payload = limit_capture_payload(capture.payload, request);
+    last_capture_snapshot_.internal_calibrated_iq = capture.payload;
+    if (should_save_capture_file(request) &&
+        !write_binary_file(add_suffix_before_extension(request.output_path, "_internal_cal"),
+                           output_payload)) {
+        return false;
+    }
+
+    return true;
+}
+
 bool DfOneHost::capture_uncorrected_once(const CaptureRequest &request)
 {
     if (!initialized_) {

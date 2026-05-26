@@ -42,18 +42,21 @@ public:
     bool request_synchronized_iq(IqCapture &capture,
                                  StreamClient &stream,
                                  std::size_t sample_count = 0);
+    bool request_internal_calibrated_iq(IqCapture &capture,
+                                        StreamClient &stream,
+                                        std::size_t sample_count = 0);
     bool request_uncorrected_iq(IqCapture &capture,
                                 StreamClient &stream,
                                 std::size_t sample_count = 0);
     bool start_record(const RecordRequest &request, StreamClient &stream);
 
 private:
-    bool send_command(CommandAddress addr, std::uint32_t value);
+    bool send_command(CommandAddress addr, std::uint64_t value);
     bool send_command_for_capture(CommandAddress addr,
                                   std::uint32_t value,
                                   StreamClient &stream,
                                   IqCapture &capture);
-    bool send_command_frame(CommandAddress addr, std::uint32_t value);
+    bool send_command_frame(CommandAddress addr, std::uint64_t value);
     bool read_packet(PacketHeader &header, std::vector<std::uint8_t> &payload);
     bool read_response(std::uint64_t &response);
 

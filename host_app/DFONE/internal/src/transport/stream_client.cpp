@@ -9,7 +9,6 @@
 namespace dfone {
 namespace {
 
-constexpr std::size_t kHeaderBytes = 16;
 constexpr std::size_t kMaxPacketBytes = 64U * 1024U * 1024U;
 
 std::uint32_t read_u32_le(const std::uint8_t *p)
@@ -208,7 +207,7 @@ bool StreamClient::read_packet(PacketHeader &header, std::vector<std::uint8_t> &
         return false;
     }
 
-    std::uint8_t raw_header[kHeaderBytes] = {};
+    std::uint8_t raw_header[kPacketHeaderBytes] = {};
     if (!read_exact(socket_fd_, raw_header, sizeof(raw_header))) {
         log(LogLevel::Error,
             std::string("read data packet header failed: ") + net::last_error_message());
@@ -227,14 +226,17 @@ bool StreamClient::read_packet(PacketHeader &header, std::vector<std::uint8_t> &
     header.seq = static_cast<std::uint16_t>(word1 & 0xffffU);
     header.timestamp = static_cast<std::uint64_t>(word2) |
                        (static_cast<std::uint64_t>(word3) << 32U);
+    for (std::size_t i = 0; i < header.extension_words.size(); ++i) {
+        header.extension_words[i] = read_u32_le(raw_header + 16 + i * sizeof(std::uint32_t));
+    }
 
-    if (header.packet_len < kHeaderBytes || header.packet_len > kMaxPacketBytes) {
+    if (header.packet_len < kPacketHeaderBytes || header.packet_len > kMaxPacketBytes) {
         log(LogLevel::Error, "invalid DFONE data packet length");
         close();
         return false;
     }
 
-    payload.resize(header.packet_len - kHeaderBytes);
+    payload.resize(header.packet_len - kPacketHeaderBytes);
     if (!payload.empty() && !read_exact(socket_fd_, payload.data(), payload.size())) {
         log(LogLevel::Error,
             std::string("read data packet payload failed: ") + net::last_error_message());

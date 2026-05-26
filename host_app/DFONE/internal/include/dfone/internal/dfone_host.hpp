@@ -33,6 +33,7 @@ public:
     bool get_record_storage_has_ssd(bool &has_ssd);
     bool run_calibration_once(const CaptureRequest &request);
     bool capture_once(const CaptureRequest &request);
+    bool capture_internal_calibrated_once(const CaptureRequest &request);
     bool capture_uncorrected_once(const CaptureRequest &request);
     bool record_iq(const RecordRequest &request);
     void set_calibration_entry(const CalibrationEntry &entry);

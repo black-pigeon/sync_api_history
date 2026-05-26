@@ -132,3 +132,5 @@ embeddedsw/
 linux-xlnx/
 u-boot-xlnx/
 apps
+*.pb
+*sim*

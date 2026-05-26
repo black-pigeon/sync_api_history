@@ -128,6 +128,7 @@ struct GuiRuntime {
     std::shared_ptr<const dfone::IqAnalysis> internal_analysis;
     std::shared_ptr<const dfone::IqAnalysis> external_analysis;
     std::shared_ptr<const dfone::IqAnalysis> normal_analysis;
+    std::shared_ptr<const dfone::IqAnalysis> internal_calibrated_analysis;
     std::shared_ptr<const dfone::IqAnalysis> uncorrected_analysis;
     std::shared_ptr<const dfone::IqAnalysis> doa_analysis;
     std::shared_ptr<const dfone::DoaResult> doa_result;
@@ -156,6 +157,11 @@ struct GuiRuntime {
     std::uint64_t compensation_verify_tx_hz = 0;
     std::uint32_t compensation_verify_tx_atten_db = 0;
     std::uint32_t compensation_verify_iq_peak_abs = 0;
+    double last_sample_rate_update_ms = -1.0;
+    std::uint32_t last_sample_rate_update_hz = 0;
+    double last_rx_lo_update_ms = -1.0;
+    std::uint64_t last_rx_lo_update_hz = 0;
+    std::string last_control_timing;
     std::string pluto_ip_connected;
     std::string applied_calibration_source = "local file";
     std::string status = "Idle";

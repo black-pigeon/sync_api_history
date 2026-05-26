@@ -148,6 +148,7 @@ bool take_pending_control_update(GuiRuntime &runtime, GuiRuntime::PendingControl
 }
 
 bool apply_pending_control_update(dfone::DfOneHost &host,
+                                  GuiRuntime &runtime,
                                   const GuiRuntime::PendingControlUpdate &update,
                                   std::string &error)
 {
@@ -155,9 +156,20 @@ bool apply_pending_control_update(dfone::DfOneHost &host,
         error = "set reference clock failed";
         return false;
     }
-    if (update.has_sample_rate_hz && !host.set_sample_rate(update.sample_rate_hz)) {
-        error = "set sample rate failed";
-        return false;
+    if (update.has_sample_rate_hz) {
+        const auto start = std::chrono::steady_clock::now();
+        if (!host.set_sample_rate(update.sample_rate_hz)) {
+            error = "set sample rate failed";
+            return false;
+        }
+        const auto elapsed = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        std::lock_guard<std::mutex> lock(runtime.mutex);
+        runtime.last_sample_rate_update_ms = elapsed;
+        runtime.last_sample_rate_update_hz = update.sample_rate_hz;
+        runtime.last_control_timing =
+            "sample rate " + std::to_string(update.sample_rate_hz) +
+            " Hz took " + std::to_string(elapsed) + " ms";
     }
     if (update.has_rx_gain_db && !host.set_rx_gain(update.rx_gain_db)) {
         error = "set RX gain failed";
@@ -167,9 +179,20 @@ bool apply_pending_control_update(dfone::DfOneHost &host,
         error = "set TX cal source failed";
         return false;
     }
-    if (update.has_rx_lo_hz && !host.set_rx_lo_frequency(update.rx_lo_hz)) {
-        error = "set RX LO failed";
-        return false;
+    if (update.has_rx_lo_hz) {
+        const auto start = std::chrono::steady_clock::now();
+        if (!host.set_rx_lo_frequency(update.rx_lo_hz)) {
+            error = "set RX LO failed";
+            return false;
+        }
+        const auto elapsed = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+        std::lock_guard<std::mutex> lock(runtime.mutex);
+        runtime.last_rx_lo_update_ms = elapsed;
+        runtime.last_rx_lo_update_hz = update.rx_lo_hz;
+        runtime.last_control_timing =
+            "RX LO " + std::to_string(update.rx_lo_hz) +
+            " Hz took " + std::to_string(elapsed) + " ms";
     }
     return true;
 }
@@ -280,7 +303,7 @@ void start_continuous_doa_worker(GuiRuntime &runtime, const GuiModel &snapshot)
 
             GuiRuntime::PendingControlUpdate pending_update{};
             if (take_pending_control_update(runtime, pending_update) &&
-                !apply_pending_control_update(*host, pending_update, error)) {
+                !apply_pending_control_update(*host, runtime, pending_update, error)) {
                 ok = false;
                 break;
             }
@@ -359,7 +382,7 @@ void start_continuous_capture_worker(GuiRuntime &runtime, const GuiModel &snapsh
 
             GuiRuntime::PendingControlUpdate pending_update{};
             if (take_pending_control_update(runtime, pending_update) &&
-                !apply_pending_control_update(*host, pending_update, error)) {
+                !apply_pending_control_update(*host, runtime, pending_update, error)) {
                 ok = false;
                 break;
             }
@@ -887,12 +910,21 @@ int main()
             } else if (!busy && connected) {
                 const std::uint32_t value =
                     static_cast<std::uint32_t>(std::llround(model.sample_rate_msps * 1.0e6));
-                start_host_worker(runtime, "Setting sample rate", [value](dfone::DfOneHost &host,
-                                                                          std::string &error) {
+                start_host_worker(runtime, "Setting sample rate", [value, &runtime](dfone::DfOneHost &host,
+                                                                                    std::string &error) {
+                    const auto start = std::chrono::steady_clock::now();
                     if (!host.set_sample_rate(value)) {
                         error = "set sample rate failed";
                         return false;
                     }
+                    const auto elapsed = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - start).count();
+                    std::lock_guard<std::mutex> lock(runtime.mutex);
+                    runtime.last_sample_rate_update_ms = elapsed;
+                    runtime.last_sample_rate_update_hz = value;
+                    runtime.last_control_timing =
+                        "sample rate " + std::to_string(value) +
+                        " Hz took " + std::to_string(elapsed) + " ms";
                     return true;
                 });
             }
@@ -908,12 +940,21 @@ int main()
                     static_cast<std::uint64_t>(std::llround(model.rx_lo_mhz * 1.0e6));
             } else if (!busy && connected) {
                 const std::uint64_t value = static_cast<std::uint64_t>(std::llround(model.rx_lo_mhz * 1.0e6));
-                start_host_worker(runtime, "Setting RX LO", [value](dfone::DfOneHost &host,
-                                                                    std::string &error) {
+                start_host_worker(runtime, "Setting RX LO", [value, &runtime](dfone::DfOneHost &host,
+                                                                              std::string &error) {
+                    const auto start = std::chrono::steady_clock::now();
                     if (!host.set_rx_lo_frequency(value)) {
                         error = "set RX LO failed";
                         return false;
                     }
+                    const auto elapsed = std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - start).count();
+                    std::lock_guard<std::mutex> lock(runtime.mutex);
+                    runtime.last_rx_lo_update_ms = elapsed;
+                    runtime.last_rx_lo_update_hz = value;
+                    runtime.last_control_timing =
+                        "RX LO " + std::to_string(value) +
+                        " Hz took " + std::to_string(elapsed) + " ms";
                     return true;
                 });
             }
@@ -952,6 +993,38 @@ int main()
                     }
                     return true;
                 });
+            }
+        }
+        {
+            double sample_rate_ms = -1.0;
+            double rx_lo_ms = -1.0;
+            std::uint32_t sample_rate_hz = 0;
+            std::uint64_t rx_lo_hz = 0;
+            std::string last_timing;
+            {
+                std::lock_guard<std::mutex> lock(runtime.mutex);
+                sample_rate_ms = runtime.last_sample_rate_update_ms;
+                rx_lo_ms = runtime.last_rx_lo_update_ms;
+                sample_rate_hz = runtime.last_sample_rate_update_hz;
+                rx_lo_hz = runtime.last_rx_lo_update_hz;
+                last_timing = runtime.last_control_timing;
+            }
+            if (sample_rate_ms >= 0.0 || rx_lo_ms >= 0.0) {
+                ImGui::Spacing();
+                ImGui::TextDisabled("Normal mode control timing");
+                if (sample_rate_ms >= 0.0) {
+                    ImGui::TextDisabled("Sample rate %u Hz: %.3f ms",
+                                        sample_rate_hz,
+                                        sample_rate_ms);
+                }
+                if (rx_lo_ms >= 0.0) {
+                    ImGui::TextDisabled("RX LO %llu Hz: %.3f ms",
+                                        static_cast<unsigned long long>(rx_lo_hz),
+                                        rx_lo_ms);
+                }
+                if (!last_timing.empty()) {
+                    ImGui::TextDisabled("Last: %s", last_timing.c_str());
+                }
             }
         }
 
@@ -1869,6 +1942,36 @@ int main()
                                 static_cast<unsigned long long>(capture_continuous_iterations));
         }
         ImGui::SameLine();
+        if (ImGui::Button("Internal Cal IQ", ImVec2(170, 0)) && !busy && connected) {
+            const GuiModel snapshot = model;
+            start_worker(runtime, "Capturing internal calibrated IQ", [snapshot, &runtime](std::string &error) {
+                dfone::DfOneHost *host = nullptr;
+                {
+                    std::lock_guard<std::mutex> lock(runtime.mutex);
+                    host = runtime.host.get();
+                }
+                if (!host) {
+                    error = "not connected";
+                    return false;
+                }
+                if (!host->capture_internal_calibrated_once(make_capture_request(snapshot))) {
+                    error = "internal calibrated capture failed";
+                    return false;
+                }
+                const auto &capture = host->last_capture_snapshot();
+                auto internal_calibrated_analysis = std::make_shared<dfone::IqAnalysis>(
+                    dfone::build_iq_analysis(capture.internal_calibrated_iq,
+                                             dfone::kIqChannelCount,
+                                             static_cast<std::size_t>(snapshot.segment_len),
+                                             static_cast<std::size_t>(snapshot.plot_samples)));
+                {
+                    std::lock_guard<std::mutex> lock(runtime.mutex);
+                    runtime.internal_calibrated_analysis = std::move(internal_calibrated_analysis);
+                }
+                return true;
+            });
+        }
+        ImGui::SameLine();
         if (ImGui::Button("Uncorrected IQ Capture", ImVec2(210, 0)) && !busy && connected) {
             const GuiModel snapshot = model;
             start_worker(runtime, "Capturing uncorrected IQ", [snapshot, &runtime](std::string &error) {
@@ -1910,6 +2013,7 @@ int main()
         std::shared_ptr<const dfone::IqAnalysis> internal_analysis;
         std::shared_ptr<const dfone::IqAnalysis> external_analysis;
         std::shared_ptr<const dfone::IqAnalysis> normal_analysis;
+        std::shared_ptr<const dfone::IqAnalysis> internal_calibrated_analysis;
         std::shared_ptr<const dfone::IqAnalysis> uncorrected_analysis;
         bool focus_normal_iq_tab = false;
         {
@@ -1918,6 +2022,7 @@ int main()
             internal_analysis = runtime.internal_analysis;
             external_analysis = runtime.external_analysis;
             normal_analysis = runtime.normal_analysis;
+            internal_calibrated_analysis = runtime.internal_calibrated_analysis;
             uncorrected_analysis = runtime.uncorrected_analysis;
             focus_normal_iq_tab = runtime.focus_normal_iq_tab;
             runtime.focus_normal_iq_tab = false;
@@ -1951,6 +2056,13 @@ int main()
             if (ImGui::BeginTabItem("Normal IQ", nullptr, normal_tab_flags)) {
                 ImGui::BeginChild("normal_iq_scroll", ImVec2(0, 0), false);
                 draw_iq_analysis("Synchronized IQ", normal_analysis ? *normal_analysis : dfone::IqAnalysis{});
+                ImGui::EndChild();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Internal Cal IQ")) {
+                ImGui::BeginChild("internal_calibrated_iq_scroll", ImVec2(0, 0), false);
+                draw_iq_analysis("Internal Cal Only IQ",
+                                 internal_calibrated_analysis ? *internal_calibrated_analysis : dfone::IqAnalysis{});
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
