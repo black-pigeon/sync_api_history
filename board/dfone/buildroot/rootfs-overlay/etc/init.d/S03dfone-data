@@ -1,0 +1,79 @@
+#!/bin/sh
+
+DATA_PART="${DFONE_DATA_PART:-/dev/mmcblk0p3}"
+ROOTFS_PART="${DFONE_ROOTFS_PART:-${EMMC_ROOTFS_PART:-/dev/mmcblk0p2}}"
+DATA_MNT="${DFONE_DATA_MNT:-/data}"
+CAL_DIR="${DFONE_CALIBRATION_DIR:-/etc/dfone/calibration}"
+DATA_CAL_DIR="${DFONE_DATA_CALIBRATION_DIR:-/data/dfone/calibration}"
+
+is_mounted_at() {
+	awk -v mnt="$1" '$2 == mnt { found = 1 } END { exit found ? 0 : 1 }' /proc/mounts
+}
+
+root_is_emmc() {
+	root_src="$(awk '$2 == "/" { print $1; exit }' /proc/mounts)"
+	root_arg="$(sed -n 's/.*root=\([^ ]*\).*/\1/p' /proc/cmdline | tail -n 1)"
+
+	[ "$root_src" = "$ROOTFS_PART" ] || \
+		[ "$root_arg" = "$ROOTFS_PART" ] || \
+		{ [ "$root_src" = "/dev/root" ] && [ "$root_arg" = "$ROOTFS_PART" ]; }
+}
+
+copy_defaults_if_empty() {
+	if [ -n "$(find "$DATA_CAL_DIR" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+		return 0
+	fi
+
+	if [ -d "$CAL_DIR" ] && [ -n "$(find "$CAL_DIR" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+		cp -a "$CAL_DIR"/. "$DATA_CAL_DIR"/
+	fi
+}
+
+start() {
+	if ! root_is_emmc; then
+		return 0
+	fi
+
+	if [ ! -b "$DATA_PART" ]; then
+		echo "DFONE data partition not found: $DATA_PART"
+		return 0
+	fi
+
+	mkdir -p "$DATA_MNT"
+	if ! is_mounted_at "$DATA_MNT"; then
+		mount "$DATA_PART" "$DATA_MNT" || {
+			echo "Failed to mount DFONE data partition: $DATA_PART" >&2
+			return 0
+		}
+	fi
+
+	mkdir -p "$DATA_CAL_DIR" "$CAL_DIR"
+	copy_defaults_if_empty
+
+	if ! is_mounted_at "$CAL_DIR"; then
+		mount --bind "$DATA_CAL_DIR" "$CAL_DIR" || {
+			echo "Failed to bind DFONE calibration directory: $DATA_CAL_DIR -> $CAL_DIR" >&2
+			return 0
+		}
+	fi
+}
+
+stop() {
+	umount "$CAL_DIR" >/dev/null 2>&1 || true
+	umount "$DATA_MNT" >/dev/null 2>&1 || true
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart|reload)
+		stop
+		start
+		;;
+esac
+
+exit 0

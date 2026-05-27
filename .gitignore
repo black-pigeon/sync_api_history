@@ -1,6 +1,8 @@
 
 # Prerequisites
 *.d
+!board/dfone/buildroot/rootfs-overlay/etc/init.d/
+!board/dfone/buildroot/rootfs-overlay/etc/init.d/**
 
 # Object files
 *.o
@@ -89,6 +91,7 @@ compile_commands.json
 *.srcs/utils_1/
 hdl/**/vivado/project/
 hdl/**/demo.zip
+host_app/DFONE.zip
 hdl/**/lib/library/**/*.xpr
 hdl/**/bd/**/*.bd
 

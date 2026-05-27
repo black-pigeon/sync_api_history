@@ -1,0 +1,152 @@
+#!/bin/sh
+
+GADGET_NAME="dfone"
+GADGET_DIR="/sys/kernel/config/usb_gadget/${GADGET_NAME}"
+BOARD_IP="192.168.7.2"
+NETMASK="255.255.255.0"
+DHCP_START="192.168.7.1"
+DHCP_END="192.168.7.1"
+DHCP_LEASE="12h"
+DNSMASQ_PID="/var/run/dfone-usb0-dnsmasq.pid"
+DEV_MAC="02:00:00:00:07:02"
+HOST_MAC="02:00:00:00:07:01"
+
+stop_dnsmasq()
+{
+	if [ -f "${DNSMASQ_PID}" ]; then
+		kill "$(cat "${DNSMASQ_PID}" 2>/dev/null)" 2>/dev/null || true
+		rm -f "${DNSMASQ_PID}"
+	fi
+}
+
+start_dhcp()
+{
+	if ! command -v dnsmasq >/dev/null 2>&1; then
+		echo "usb-gadget: dnsmasq not found; Windows host may need manual 192.168.7.1/24"
+		return 0
+	fi
+
+	stop_dnsmasq
+	dnsmasq \
+		--interface=usb0 \
+		--bind-interfaces \
+		--except-interface=lo \
+		--dhcp-range="${DHCP_START},${DHCP_END},${NETMASK},${DHCP_LEASE}" \
+		--dhcp-option=3,0.0.0.0 \
+		--dhcp-option=6,0.0.0.0 \
+		--pid-file="${DNSMASQ_PID}" \
+		--leasefile-ro \
+		--no-resolv \
+		--no-hosts \
+		--log-dhcp || echo "usb-gadget: failed to start dnsmasq on usb0"
+}
+
+start_getty()
+{
+	if [ -e /dev/ttyGS0 ] && ! ps | grep '[g]etty .*ttyGS0' >/dev/null 2>&1; then
+		setsid /sbin/getty -L ttyGS0 115200 vt100 &
+	fi
+}
+
+start()
+{
+	mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config || return 0
+
+	if [ -e "${GADGET_DIR}/UDC" ] && [ -n "$(cat "${GADGET_DIR}/UDC" 2>/dev/null)" ]; then
+		if [ -e /sys/class/net/usb0 ]; then
+			ifconfig usb0 "${BOARD_IP}" netmask "${NETMASK}" up || true
+			start_dhcp
+		fi
+		start_getty
+		return 0
+	fi
+
+	UDC="$(ls /sys/class/udc 2>/dev/null | head -n 1)"
+	if [ -z "${UDC}" ]; then
+		echo "usb-gadget: no UDC available"
+		return 0
+	fi
+
+	mkdir -p "${GADGET_DIR}"
+	cd "${GADGET_DIR}" || return 0
+
+	echo 0x1d6b > idVendor
+	echo 0x0104 > idProduct
+	echo 0x0200 > bcdUSB
+	echo 0x0100 > bcdDevice
+	echo 0xef > bDeviceClass
+	echo 0x02 > bDeviceSubClass
+	echo 0x01 > bDeviceProtocol
+
+	mkdir -p os_desc
+	echo 1 > os_desc/use
+	echo 0xcd > os_desc/b_vendor_code
+	echo "MSFT100" > os_desc/qw_sign
+
+	mkdir -p strings/0x409
+	echo "0001" > strings/0x409/serialnumber
+	echo "DFONE" > strings/0x409/manufacturer
+	echo "DFONE USB RNDIS + Serial" > strings/0x409/product
+
+	mkdir -p configs/c.1/strings/0x409
+	echo "RNDIS + CDC ACM" > configs/c.1/strings/0x409/configuration
+	echo 250 > configs/c.1/MaxPower
+
+	mkdir -p functions/rndis.usb0
+	echo "${DEV_MAC}" > functions/rndis.usb0/dev_addr
+	echo "${HOST_MAC}" > functions/rndis.usb0/host_addr
+
+	if [ -d functions/rndis.usb0/os_desc/interface.rndis ]; then
+		echo "RNDIS" > functions/rndis.usb0/os_desc/interface.rndis/compatible_id
+		echo "5162001" > functions/rndis.usb0/os_desc/interface.rndis/sub_compatible_id
+		ln -sf ../configs/c.1 os_desc/c.1
+	fi
+
+	mkdir -p functions/acm.usb0
+	ln -sf functions/rndis.usb0 configs/c.1/
+	ln -sf functions/acm.usb0 configs/c.1/
+
+	echo "${UDC}" > UDC
+
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		[ -e /sys/class/net/usb0 ] && break
+		sleep 1
+	done
+
+	if [ -e /sys/class/net/usb0 ]; then
+		ifconfig usb0 "${BOARD_IP}" netmask "${NETMASK}" up || true
+		start_dhcp
+	fi
+
+	start_getty
+}
+
+stop()
+{
+	stop_dnsmasq
+	if [ -e "${GADGET_DIR}/UDC" ]; then
+		echo "" > "${GADGET_DIR}/UDC" 2>/dev/null || true
+	fi
+	if [ -d "${GADGET_DIR}" ]; then
+		rm -f "${GADGET_DIR}/configs/c.1/rndis.usb0" 2>/dev/null || true
+		rm -f "${GADGET_DIR}/configs/c.1/acm.usb0" 2>/dev/null || true
+		rm -f "${GADGET_DIR}/os_desc/c.1" 2>/dev/null || true
+	fi
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart)
+		stop
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac

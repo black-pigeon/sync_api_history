@@ -4,15 +4,27 @@ set -eu
 EMMC_DEV="${EMMC_DEV:-/dev/mmcblk0}"
 EMMC_BOOTFS_PART="${EMMC_BOOTFS_PART:-/dev/mmcblk0p1}"
 EMMC_ROOTFS_PART="${EMMC_ROOTFS_PART:-/dev/mmcblk0p2}"
+EMMC_DATA_PART="${EMMC_DATA_PART:-/dev/mmcblk0p3}"
 EMMC_BOOT_PART="${EMMC_BOOT_PART:-/dev/mmcblk0boot0}"
 SD_PART="${SD_PART:-/dev/mmcblk1p1}"
 SD_MNT="${SD_MNT:-/mnt/sd}"
 EMMC_BOOT_MNT="${EMMC_BOOT_MNT:-/mnt/emmc_boot}"
+EMMC_DATA_MNT="${EMMC_DATA_MNT:-/mnt/dfone_data}"
+EMMC_ROOTFS_SIZE="${EMMC_ROOTFS_SIZE:-1024M}"
+DFONE_PRESERVE_CALIBRATION="${DFONE_PRESERVE_CALIBRATION:-1}"
+DFONE_CALIBRATION_DIR="${DFONE_CALIBRATION_DIR:-/etc/dfone/calibration}"
+DFONE_DATA_CALIBRATION_DIR="${DFONE_DATA_CALIBRATION_DIR:-/dfone/calibration}"
+CALIBRATION_STAGING_DIR=""
 INSTALL_BOOT0=0
 SKIP_PARTITION=0
 YES=0
 SD_MOUNTED_BY_SCRIPT=0
 EMMC_BOOT_MOUNTED_BY_SCRIPT=0
+EMMC_OLD_ROOT_MNT="${EMMC_OLD_ROOT_MNT:-/mnt/emmc_old_root}"
+EMMC_OLD_ROOT_MOUNTED_BY_SCRIPT=0
+EMMC_OLD_DATA_MNT="${EMMC_OLD_DATA_MNT:-/mnt/emmc_old_data}"
+EMMC_OLD_DATA_MOUNTED_BY_SCRIPT=0
+EMMC_DATA_MOUNTED_BY_SCRIPT=0
 
 usage() {
 	cat <<EOF
@@ -32,17 +44,25 @@ Defaults:
   EMMC_DEV=$EMMC_DEV
   EMMC_BOOTFS_PART=$EMMC_BOOTFS_PART
   EMMC_ROOTFS_PART=$EMMC_ROOTFS_PART
+  EMMC_DATA_PART=$EMMC_DATA_PART
   EMMC_BOOT_PART=$EMMC_BOOT_PART
+  EMMC_ROOTFS_SIZE=$EMMC_ROOTFS_SIZE
   SD_PART=$SD_PART
 
 Environment overrides:
   EMMC_DEV=/dev/mmcblk0
   EMMC_BOOTFS_PART=/dev/mmcblk0p1
   EMMC_ROOTFS_PART=/dev/mmcblk0p2
+  EMMC_DATA_PART=/dev/mmcblk0p3
   EMMC_BOOT_PART=/dev/mmcblk0boot0
+  EMMC_ROOTFS_SIZE=1024M
   SD_PART=/dev/mmcblk1p1
   SD_MNT=/mnt/sd
   EMMC_BOOT_MNT=/mnt/emmc_boot
+  EMMC_DATA_MNT=/mnt/dfone_data
+  DFONE_PRESERVE_CALIBRATION=1
+  DFONE_CALIBRATION_DIR=/etc/dfone/calibration
+  DFONE_DATA_CALIBRATION_DIR=/dfone/calibration
 EOF
 }
 
@@ -119,11 +139,23 @@ reread_partitions() {
 }
 
 cleanup_mounts() {
+	if [ "$EMMC_DATA_MOUNTED_BY_SCRIPT" -eq 1 ]; then
+		umount "$EMMC_DATA_MNT" >/dev/null 2>&1 || true
+	fi
+	if [ "$EMMC_OLD_ROOT_MOUNTED_BY_SCRIPT" -eq 1 ]; then
+		umount "$EMMC_OLD_ROOT_MNT" >/dev/null 2>&1 || true
+	fi
+	if [ "$EMMC_OLD_DATA_MOUNTED_BY_SCRIPT" -eq 1 ]; then
+		umount "$EMMC_OLD_DATA_MNT" >/dev/null 2>&1 || true
+	fi
 	if [ "$EMMC_BOOT_MOUNTED_BY_SCRIPT" -eq 1 ]; then
 		umount "$EMMC_BOOT_MNT" >/dev/null 2>&1 || true
 	fi
 	if [ "$SD_MOUNTED_BY_SCRIPT" -eq 1 ]; then
 		umount "$SD_MNT" >/dev/null 2>&1 || true
+	fi
+	if [ -n "$CALIBRATION_STAGING_DIR" ]; then
+		rm -rf "$CALIBRATION_STAGING_DIR"
 	fi
 }
 
@@ -133,6 +165,22 @@ is_mounted_at() {
 
 mounted_source_at() {
 	awk -v mnt="$1" '$2 == mnt { print $1; exit }' /proc/mounts
+}
+
+cmdline_root() {
+	sed -n 's/.*root=\([^ ]*\).*/\1/p' /proc/cmdline | tail -n 1
+}
+
+root_source() {
+	awk '$2 == "/" { print $1; exit }' /proc/mounts
+}
+
+target_rootfs_is_current_root() {
+	local src cmdroot
+	src="$(root_source)"
+	cmdroot="$(cmdline_root)"
+	[ "$src" = "$EMMC_ROOTFS_PART" ] || [ "$cmdroot" = "$EMMC_ROOTFS_PART" ] || \
+		{ [ "$src" = "/dev/root" ] && [ "$cmdroot" = "$EMMC_ROOTFS_PART" ]; }
 }
 
 install_boot0() {
@@ -173,6 +221,129 @@ install_boot0() {
 	mmc bootpart enable 1 1 "$EMMC_DEV"
 }
 
+copy_dir_contents() {
+	local src dst
+	src="$1"
+	dst="$2"
+
+	mkdir -p "$dst"
+	if [ -n "$(find "$src" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
+		cp -a "$src"/. "$dst"/
+	fi
+}
+
+stage_existing_calibration() {
+	local cal_dir data_cal_dir src_dir
+
+	if [ "$DFONE_PRESERVE_CALIBRATION" != "1" ]; then
+		echo "Calibration preservation disabled by DFONE_PRESERVE_CALIBRATION=$DFONE_PRESERVE_CALIBRATION"
+		return 0
+	fi
+
+	cal_dir="${DFONE_CALIBRATION_DIR%/}"
+	data_cal_dir="${DFONE_DATA_CALIBRATION_DIR%/}"
+	src_dir=""
+
+	if [ -b "$EMMC_DATA_PART" ]; then
+		mkdir -p "$EMMC_OLD_DATA_MNT"
+		if mount -o ro "$EMMC_DATA_PART" "$EMMC_OLD_DATA_MNT" >/dev/null 2>&1; then
+			EMMC_OLD_DATA_MOUNTED_BY_SCRIPT=1
+			if [ -d "$EMMC_OLD_DATA_MNT${data_cal_dir}" ]; then
+				src_dir="$EMMC_OLD_DATA_MNT${data_cal_dir}"
+			fi
+		fi
+	fi
+
+	if [ -z "$src_dir" ] && [ -b "$EMMC_ROOTFS_PART" ]; then
+		mkdir -p "$EMMC_OLD_ROOT_MNT"
+		if mount -o ro "$EMMC_ROOTFS_PART" "$EMMC_OLD_ROOT_MNT" >/dev/null 2>&1; then
+			EMMC_OLD_ROOT_MOUNTED_BY_SCRIPT=1
+			if [ -d "$EMMC_OLD_ROOT_MNT${cal_dir}" ]; then
+				src_dir="$EMMC_OLD_ROOT_MNT${cal_dir}"
+			fi
+		fi
+	fi
+
+	if [ -z "$src_dir" ]; then
+		src_dir="$cal_dir"
+	fi
+
+	if [ -d "$src_dir" ]; then
+		CALIBRATION_STAGING_DIR="$(mktemp -d /tmp/dfone-calibration.XXXXXX)"
+		echo "Staging existing calibration directory:"
+		echo "  source: $src_dir"
+		echo "  staging: $CALIBRATION_STAGING_DIR"
+		copy_dir_contents "$src_dir" "$CALIBRATION_STAGING_DIR"
+		sync
+	else
+		echo "No existing calibration directory to migrate: $cal_dir"
+	fi
+
+	if [ "$EMMC_OLD_ROOT_MOUNTED_BY_SCRIPT" -eq 1 ]; then
+		umount "$EMMC_OLD_ROOT_MNT" >/dev/null 2>&1 || true
+		EMMC_OLD_ROOT_MOUNTED_BY_SCRIPT=0
+	fi
+	if [ "$EMMC_OLD_DATA_MOUNTED_BY_SCRIPT" -eq 1 ]; then
+		umount "$EMMC_OLD_DATA_MNT" >/dev/null 2>&1 || true
+		EMMC_OLD_DATA_MOUNTED_BY_SCRIPT=0
+	fi
+}
+
+populate_data_calibration() {
+	local data_cal_dir
+
+	data_cal_dir="$EMMC_DATA_MNT${DFONE_DATA_CALIBRATION_DIR%/}"
+	mkdir -p "$data_cal_dir/backup"
+
+	if [ -n "$CALIBRATION_STAGING_DIR" ] && [ -d "$CALIBRATION_STAGING_DIR" ]; then
+		echo "Migrating calibration directory to data partition:"
+		echo "  source: $CALIBRATION_STAGING_DIR"
+		echo "  target: $data_cal_dir"
+		copy_dir_contents "$CALIBRATION_STAGING_DIR" "$data_cal_dir"
+	elif [ -d "${DFONE_CALIBRATION_DIR%/}" ]; then
+		echo "Initializing data calibration directory from rootfs defaults:"
+		echo "  target: $data_cal_dir"
+		copy_dir_contents "${DFONE_CALIBRATION_DIR%/}" "$data_cal_dir"
+	fi
+	sync
+}
+
+find_mkfs_ext4() {
+	for cmd in mkfs.ext4 mke2fs; do
+		if command -v "$cmd" >/dev/null 2>&1; then
+			echo "$cmd"
+			return 0
+		fi
+	done
+
+	echo "Missing ext4 formatter: install e2fsprogs." >&2
+	return 1
+}
+
+format_data_partition() {
+	local mkfs_ext
+	mkfs_ext="$(find_mkfs_ext4)"
+	if [ "$mkfs_ext" = "mke2fs" ]; then
+		"$mkfs_ext" -F -t ext4 -L DFONE_DATA "$EMMC_DATA_PART"
+	else
+		"$mkfs_ext" -F -L DFONE_DATA "$EMMC_DATA_PART"
+	fi
+}
+
+mount_data_partition() {
+	if [ "$EMMC_DATA_MOUNTED_BY_SCRIPT" -eq 1 ]; then
+		return 0
+	fi
+
+	mkdir -p "$EMMC_DATA_MNT"
+	umount "$EMMC_DATA_MNT" >/dev/null 2>&1 || true
+	if ! mount "$EMMC_DATA_PART" "$EMMC_DATA_MNT"; then
+		echo "Failed to mount data partition: $EMMC_DATA_PART" >&2
+		exit 1
+	fi
+	EMMC_DATA_MOUNTED_BY_SCRIPT=1
+}
+
 if [ "$(id -u)" -ne 0 ]; then
 	echo "Run as root." >&2
 	exit 1
@@ -195,6 +366,12 @@ if [ ! -b "$SD_PART" ]; then
 	exit 1
 fi
 
+if target_rootfs_is_current_root; then
+	echo "Refusing to repartition or rewrite the currently mounted rootfs: $EMMC_ROOTFS_PART" >&2
+	echo "Boot from SD/ramdisk rescue system and run prepare-emmc-persistent-rootfs there." >&2
+	exit 1
+fi
+
 echo "Detected block devices:"
 for d in /sys/block/mmcblk*; do
 	[ -e "$d" ] || continue
@@ -206,11 +383,12 @@ echo
 echo "This will install a persistent rootfs to:"
 echo "  boot files: $EMMC_BOOTFS_PART"
 echo "  rootfs:     $EMMC_ROOTFS_PART"
+echo "  data:       $EMMC_DATA_PART"
 echo "  source:     $SD_PART"
 if [ "$SKIP_PARTITION" -eq 0 ]; then
 	echo "WARNING: $EMMC_DEV partition table and data will be overwritten."
 else
-	echo "Using existing partition table; $EMMC_BOOTFS_PART and $EMMC_ROOTFS_PART must already exist."
+	echo "Using existing partition table; $EMMC_BOOTFS_PART, $EMMC_ROOTFS_PART and $EMMC_DATA_PART must already exist."
 fi
 if [ "$INSTALL_BOOT0" -eq 1 ]; then
 	echo "WARNING: $EMMC_BOOT_PART will be overwritten with BOOT.BIN and selected for eMMC boot."
@@ -246,30 +424,37 @@ for f in BOOT.BIN Image devicetree.dtb dfone_system_top.bit uEnv-emmc.txt rootfs
 	fi
 done
 
+stage_existing_calibration
+
 if [ "$SKIP_PARTITION" -eq 0 ]; then
 	require_cmd fdisk
 	MKFS_FAT="$(find_mkfs_fat)"
 
 	umount "$EMMC_BOOTFS_PART" >/dev/null 2>&1 || true
 	umount "$EMMC_ROOTFS_PART" >/dev/null 2>&1 || true
+	umount "$EMMC_DATA_PART" >/dev/null 2>&1 || true
 
-	printf "o\nn\np\n1\n\n+256M\nt\nc\nn\np\n2\n\n\nw\n" | fdisk "$EMMC_DEV"
+	printf "o\nn\np\n1\n\n+256M\nt\nc\nn\np\n2\n\n+%s\nn\np\n3\n\n\nw\n" "$EMMC_ROOTFS_SIZE" | fdisk "$EMMC_DEV"
 	reread_partitions
 
-	if [ ! -b "$EMMC_BOOTFS_PART" ] || [ ! -b "$EMMC_ROOTFS_PART" ]; then
+	if [ ! -b "$EMMC_BOOTFS_PART" ] || [ ! -b "$EMMC_ROOTFS_PART" ] || [ ! -b "$EMMC_DATA_PART" ]; then
 		echo "Expected eMMC partitions did not appear. Reboot Linux and rerun with --skip-partition after verifying partitions." >&2
 		exit 1
 	fi
 
 	"$MKFS_FAT" -F 32 -n BOOT "$EMMC_BOOTFS_PART"
+	format_data_partition
 else
-	if [ ! -b "$EMMC_BOOTFS_PART" ] || [ ! -b "$EMMC_ROOTFS_PART" ]; then
-		echo "Missing existing eMMC partitions: $EMMC_BOOTFS_PART / $EMMC_ROOTFS_PART" >&2
+	if [ ! -b "$EMMC_BOOTFS_PART" ] || [ ! -b "$EMMC_ROOTFS_PART" ] || [ ! -b "$EMMC_DATA_PART" ]; then
+		echo "Missing existing eMMC partitions: $EMMC_BOOTFS_PART / $EMMC_ROOTFS_PART / $EMMC_DATA_PART" >&2
 		exit 1
 	fi
 	MKFS_FAT="$(find_mkfs_fat)"
 	"$MKFS_FAT" -F 32 -n BOOT "$EMMC_BOOTFS_PART"
 fi
+
+mount_data_partition
+populate_data_calibration
 
 if command -v blockdev >/dev/null 2>&1; then
 	rootfs_image_size="$(wc -c < "$SD_MNT/rootfs.ext4")"
@@ -312,4 +497,5 @@ trap - EXIT
 echo "Persistent eMMC rootfs installed:"
 echo "  boot files: $EMMC_BOOTFS_PART"
 echo "  rootfs:     $EMMC_ROOTFS_PART"
+echo "  data:       $EMMC_DATA_PART"
 echo "Set the board boot mode to eMMC and reset the board."

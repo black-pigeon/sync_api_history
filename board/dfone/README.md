@@ -1,34 +1,59 @@
-# DFONE
+# DFONE 镜像生成、烧录和更新
 
-这是 DFONE 的板级镜像说明。当前工程支持 SD、QSPI 和 eMMC 启动准备。
+本文档只保留 DFONE 当前可用的启动介质流程：
 
-## 构建
+- SD 卡：救援/安装启动，ramdisk rootfs。
+- QSPI Flash：`BOOT.BIN + image.ub` raw Flash 镜像。
+- eMMC：持久化 ext4 rootfs。
+- `.frm` 更新包：板端 Linux 下更新 eMMC 或 QSPI。
 
-常用构建命令：
+## 启动模式
+
+假设拨码开关 1、2、3 中的 `H` 表示高电平，`L` 表示低电平：
+
+| 模式 | 1 | 2 | 3 |
+| --- | --- | --- | --- |
+| SD | H | L | H |
+| eMMC | H | H | L |
+| QSPI | L | L | H |
+
+## 常用构建命令
 
 ```bash
 make BOARD=dfone sd
 make BOARD=dfone FSBL_BOOT_PROFILE=qspi BOOT_BIN_INCLUDE_BITSTREAM=y qspi
+make BOARD=dfone emmc-package
+make BOARD=dfone dfone-emmc-frm
+make BOARD=dfone FSBL_BOOT_PROFILE=qspi BOOT_BIN_INCLUDE_BITSTREAM=y dfone-qspi-frm
 ```
 
-## DFONE板子上的启动模式
-假设开关标有为1，2，3的为高电平。那么启动模式对应：
-| | 1 | 2 | 3 |
-|----|----|----|----|
-|SD | H| L | H |
-|EMMC|H | H | L |
-|QSPI|L | L | H |
-
-常用输出：
+主要输出目录：
 
 ```text
 build/dfone/sd/
 build/dfone/qspi/
+build/dfone/emmc/
+build/dfone/firmware/
 ```
 
-## SD 启动文件
+## SD 卡启动包
 
-SD FAT 分区需要放这些文件：
+SD 卡用于 ramdisk 启动，也建议作为救援和 eMMC/QSPI 烧录入口。当前工程生成的是
+SD FAT 分区启动文件包，不是可直接 `dd` 到整卡的 raw 镜像。
+
+### 生成 SD 启动文件
+
+```bash
+make BOARD=dfone sd
+```
+
+输出目录：
+
+```text
+build/dfone/sd/
+```
+
+需要放到 SD FAT 分区根目录的文件：
 
 ```text
 BOOT.BIN
@@ -39,18 +64,56 @@ uEnv.txt
 uramdisk.image.gz
 ```
 
-这些文件由 `make BOARD=dfone sd` 生成到 `build/dfone/sd/`。
+`uEnv.txt` 是 ramdisk 启动配置，根文件系统为：
 
-## QSPI 烧录
+```text
+root=/dev/ram0
+```
 
-QSPI 启动使用这条命令生成：
+ramdisk 启动不会保存运行期修改，适合救援、安装和工厂烧录。
+
+### 写入 SD 卡
+
+在主机上把 SD 卡第一个分区格式化为 FAT32，然后复制文件：
+
+```bash
+sudo mkfs.vfat -F 32 -n DFONE_BOOT /dev/sdX1
+sudo mount /dev/sdX1 /mnt
+sudo cp -av build/dfone/sd/* /mnt/
+sync
+sudo umount /mnt
+```
+
+把 `/dev/sdX1` 替换为实际 SD 分区。写盘前用 `lsblk -f` 确认设备，避免写错盘。
+
+## QSPI Flash 镜像
+
+QSPI 启动镜像由两部分组成：
+
+```text
+0x00000000  BOOT.BIN
+0x01000000  image.ub
+```
+
+`BOOT.BIN` 必须是 QSPI 版，建议内嵌 PL bitstream。不要把 `build/dfone/sd/BOOT.BIN`
+当作 QSPI 版烧入。
+
+### 生成 QSPI 镜像
 
 ```bash
 make BOARD=dfone FSBL_BOOT_PROFILE=qspi BOOT_BIN_INCLUDE_BITSTREAM=y qspi
 ```
 
-如果刚构建过 SD/eMMC 镜像，建议先清掉 BOOT 相关中间产物，避免复用不带
-PL bitstream 的 SD/eMMC 版 `BOOT.BIN`：
+输出：
+
+```text
+build/dfone/qspi/BOOT.BIN         QSPI 版 BOOT.BIN，内嵌 PL bitstream
+build/dfone/qspi/image.ub         Linux FIT 镜像
+build/dfone/qspi/flash_dfone.bin  64 MiB 完整 raw QSPI 镜像
+build/dfone/qspi/layout.txt       QSPI 布局说明
+```
+
+如果刚构建过 SD/eMMC 镜像，怀疑复用了旧 `BOOT.BIN`，先清理 BOOT 相关产物再构建：
 
 ```bash
 rm -f build/dfone/.stamps/sdk-uart1 \
@@ -65,36 +128,26 @@ rm -f build/dfone/.stamps/sdk-uart1 \
 make BOARD=dfone FSBL_BOOT_PROFILE=qspi BOOT_BIN_INCLUDE_BITSTREAM=y qspi
 ```
 
-生成物：
+### 通过 U-Boot 分区烧录
 
-```text
-build/dfone/qspi/BOOT.BIN         QSPI 版启动镜像，内嵌 PL bitstream
-build/dfone/qspi/image.ub         Linux FIT 镜像
-build/dfone/qspi/flash_dfone.bin  64 MiB 完整 QSPI raw 镜像
-build/dfone/qspi/layout.txt       QSPI 分区布局说明
-```
-
-当前 QSPI 布局：
-
-```text
-0x00000000  BOOT.BIN
-0x01000000  image.ub
-```
-
-注意不要把 `build/dfone/sd/BOOT.BIN` 当作 QSPI 版 `BOOT.BIN` 烧进去。
-SD/eMMC 版 `BOOT.BIN` 默认不内嵌 PL bitstream；QSPI 版
-`build/dfone/qspi/BOOT.BIN` 才是给 QSPI 启动使用的。
-
-### 方法 1：分开烧 BOOT.BIN 和 image.ub
-
-先把这两个文件放到 SD FAT 分区：
+把下面两个文件复制到 SD FAT 分区根目录：
 
 ```text
 build/dfone/qspi/BOOT.BIN
 build/dfone/qspi/image.ub
 ```
 
-从 SD 启动进入 U-Boot 命令行，然后执行：
+从 SD 启动进入 U-Boot，确认 SD 设备号：
+
+```sh
+mmc list
+mmc dev 0
+fatls mmc 0:1
+mmc dev 1
+fatls mmc 1:1
+```
+
+假设 SD 是 `mmc 0:1`，烧录：
 
 ```sh
 mmc dev 0
@@ -108,27 +161,11 @@ sf erase 0x1000000 0x2000000
 sf write 0x10000000 0x1000000 ${filesize}
 ```
 
-如果 SD 在 U-Boot 中不是 `mmc 0`，先用下面命令确认：
+如果 SD 不是 `mmc 0:1`，把命令里的 `mmc 0:1` 改成实际能 `fatls` 到文件的设备号。
 
-```sh
-mmc list
-mmc dev 0
-fatls mmc 0:1
-mmc dev 1
-fatls mmc 1:1
-```
+### 通过 U-Boot 烧完整 raw 镜像
 
-然后把上面的 `mmc 0:1` 改成实际能看到文件的设备号。
-
-### 方法 2：烧完整 flash_dfone.bin
-
-先把完整 raw 镜像放到 SD FAT 分区：
-
-```text
-build/dfone/qspi/flash_dfone.bin
-```
-
-从 SD 启动进入 U-Boot 命令行，然后执行：
+把 `build/dfone/qspi/flash_dfone.bin` 复制到 SD FAT 分区根目录，然后在 U-Boot 中执行：
 
 ```sh
 mmc dev 0
@@ -138,16 +175,18 @@ sf erase 0x0 0x4000000
 sf write 0x10000000 0x0 ${filesize}
 ```
 
-这种方式会覆盖 QSPI 前 64 MiB 内容。适合第一次完整烧录；如果只更新
-`BOOT.BIN` 或 `image.ub`，优先使用方法 1。
+这种方式覆盖 QSPI 前 64 MiB，适合首次完整烧录。只更新 `BOOT.BIN` 或 `image.ub`
+时优先使用分区烧录。
 
-烧录完成后，把启动模式拨到 QSPI，复位启动。正常链路是：
+### QSPI 启动验证
+
+烧录完成后拨到 QSPI 模式并复位。正常启动链路：
 
 ```text
 BootROM -> QSPI FSBL -> PL bitstream -> U-Boot -> QSPI image.ub -> Linux
 ```
 
-如果 QSPI 启动失败，先从 SD 回到 U-Boot 检查：
+如果不能启动，从 SD 回到 U-Boot 检查：
 
 ```sh
 sf probe 0 0 0
@@ -158,45 +197,40 @@ md.b 0x10000000 0x40
 printenv bootcmd
 ```
 
-## eMMC 烧录和持久化 rootfs
+## eMMC 持久化镜像
 
-板上同时插 SD 并带 eMMC 时，常见枚举是：
-
-```text
-/dev/mmcblk0       eMMC user area
-/dev/mmcblk0boot0  eMMC boot0 special area
-/dev/mmcblk0boot1  eMMC boot1 special area
-/dev/mmcblk0rpmb   eMMC RPMB special area
-/dev/mmcblk1       SD card
-/dev/mmcblk1p1     SD FAT boot partition
-```
-
-这里有两个容易混淆的“boot 分区”：
+eMMC 推荐布局：
 
 ```text
-/dev/mmcblk0boot0  eMMC 芯片内部的硬件 boot area，BootROM 常从这里取 BOOT.BIN
-/dev/mmcblk0p1     eMMC user area 里的 FAT32 分区，U-Boot 从这里取 Image/uEnv/dtb/bitstream
-```
-
-当前 DFONE 推荐的稳定布局是：
-
-```text
-/dev/mmcblk0boot0  raw BOOT.BIN，可选；用于 eMMC 启动模式下 BootROM 第一阶段启动
+/dev/mmcblk0boot0  raw BOOT.BIN，可选，用于 BootROM 第一阶段启动
 /dev/mmcblk0p1     FAT32 BOOT，放 BOOT.BIN/Image/devicetree.dtb/uEnv.txt/dfone_system_top.bit
 /dev/mmcblk0p2     ext4 rootfs，Linux 挂载为 /
+/dev/mmcblk0p3     ext4 DATA，Linux 挂载为 /data
 ```
 
-持久化是否生效，关键不在于是否从 eMMC 启动，而在于 Linux 的 `/` 是否来自
-`/dev/mmcblk0p2`。如果启动参数仍是 `root=/dev/ram0`，系统实际运行在
-`uramdisk.image.gz` 解压出的内存文件系统中，重启后新建文件会丢失。
+持久化是否生效，关键看 Linux 的 `/` 是否来自 `/dev/mmcblk0p2`。如果仍是
+`root=/dev/ram0`，系统运行在内存 ramdisk 中，重启后修改会丢失。
 
-### 生成 eMMC 持久化安装包
+板级校准表不放在 rootfs 里持久保存，而是放在 data 分区：
 
-如果希望掉电后保存系统状态，不要使用 `root=/dev/ram0` 的
-`uramdisk.image.gz` 作为根文件系统。DFONE 现在支持生成持久化 eMMC 安装包：
+```text
+/data/dfone/calibration/
+```
 
-```sh
-make emmc-package BOARD=dfone
+启动时 `S03dfone-data` 会把 `/dev/mmcblk0p3` 挂载到 `/data`，再把
+`/data/dfone/calibration` bind mount 到原路径：
+
+```text
+/etc/dfone/calibration
+```
+
+所以下位机程序和上位机仍然使用 `/etc/dfone/calibration/dfone_calibration_table.txt`，
+但后续固件更新重写 rootfs 时不会覆盖每块板自己的校准表。
+
+### 生成 eMMC 安装包
+
+```bash
+make BOARD=dfone emmc-package
 ```
 
 输出目录：
@@ -205,7 +239,7 @@ make emmc-package BOARD=dfone
 build/dfone/emmc/
 ```
 
-其中包含：
+内容：
 
 ```text
 BOOT.BIN
@@ -217,35 +251,19 @@ rootfs.ext4
 prepare-emmc-persistent-rootfs
 ```
 
-其中 `uEnv-emmc.txt` 是写入 eMMC `/dev/mmcblk0p1` 后改名为 `uEnv.txt`
-的持久化启动配置，关键内容是：
+`uEnv-emmc.txt` 会被安装脚本写入 eMMC FAT 分区并改名为 `uEnv.txt`。它使用：
 
 ```text
 root=/dev/mmcblk0p2 rootfstype=ext4 rw rootwait
 ```
 
-之前使用过 `root=LABEL=rootfs`，但当前内核启动时可能卡在
-`Waiting for root device LABEL=rootfs...`。DFONE 的 eMMC 布局固定为
-`/dev/mmcblk0p2`，因此默认使用固定设备名。
-
-不要把 `uEnv-emmc.txt` 直接覆盖 SD 卡的 `uEnv.txt`。SD 卡仍建议保留
-ramdisk 启动配置，用作救援和安装环境。
+不要把 `uEnv-emmc.txt` 覆盖到 SD 卡的 `uEnv.txt`；SD 卡应保留 ramdisk 救援启动配置。
 
 ### 从 SD 安装到 eMMC
 
-把 `build/dfone/emmc/` 中的文件拷到 SD FAT 分区根目录。SD 卡根目录至少应有：
+把 `build/dfone/emmc/` 中的文件复制到 SD FAT 分区根目录。然后从 SD ramdisk 启动板子。
 
-```text
-BOOT.BIN
-Image
-devicetree.dtb
-dfone_system_top.bit
-uEnv-emmc.txt
-rootfs.ext4
-prepare-emmc-persistent-rootfs
-```
-
-从 SD ramdisk 启动板子，先确认设备枚举，避免写错盘：
+先确认设备枚举：
 
 ```sh
 for d in /sys/block/mmcblk*; do echo "$d: $(cat $d/device/type 2>/dev/null)"; done
@@ -253,106 +271,23 @@ lsblk -f
 mount | grep mmc
 ```
 
-如果确认 `/dev/mmcblk0` 是 eMMC、`/dev/mmcblk1p1` 是 SD FAT 分区，执行：
+常见枚举：
+
+```text
+/dev/mmcblk0       eMMC user area
+/dev/mmcblk0boot0  eMMC boot0
+/dev/mmcblk0boot1  eMMC boot1
+/dev/mmcblk1       SD card
+/dev/mmcblk1p1     SD FAT partition
+```
+
+确认 `/dev/mmcblk0` 是 eMMC、`/dev/mmcblk1p1` 是 SD FAT 分区后执行：
 
 ```sh
 prepare-emmc-persistent-rootfs --yes --install-boot0
 ```
 
-## PlutoSDR 风格固件更新包
-
-PlutoSDR 的固件更新思路可以用于 DFONE，但不能直接照搬它写 MTD 分区的脚本。
-PlutoSDR 的 `.frm` 主要是“固件 payload + md5 尾巴”，USB mass-storage 弹出时由
-板端脚本校验并写入 Flash。DFONE 当前有两类启动介质：
-
-```text
-eMMC: /dev/mmcblk0boot0 + /dev/mmcblk0p1 + /dev/mmcblk0p2
-QSPI: raw BOOT.BIN at 0x00000000, image.ub at 0x01000000
-```
-
-因此 DFONE 的包格式保留 PlutoSDR 的“复制/上传一个 `.frm` 后板端安装”的使用体验，
-但 payload 改成带 manifest 的 tar 包，板端用 `dfone-firmware-update` 按目标介质写入。
-
-### 生成更新包
-
-生成 eMMC 更新包：
-
-```bash
-make BOARD=dfone dfone-emmc-frm
-```
-
-输出：
-
-```text
-build/dfone/firmware/dfone-emmc.frm
-```
-
-生成 QSPI 更新包：
-
-```bash
-make BOARD=dfone FSBL_BOOT_PROFILE=qspi BOOT_BIN_INCLUDE_BITSTREAM=y dfone-qspi-frm
-```
-
-输出：
-
-```text
-build/dfone/firmware/dfone-qspi.frm
-```
-
-QSPI 包要求使用内嵌 PL bitstream 的 QSPI 版 `BOOT.BIN`。
-
-### 通过网络更新
-
-板子启动后，把 `.frm` 传到板端：
-
-```bash
-scp build/dfone/firmware/dfone-emmc.frm root@<board-ip>:/tmp/
-```
-
-在板端执行：
-
-```sh
-dfone-firmware-update --file /tmp/dfone-emmc.frm --yes --reboot
-```
-
-如果只更新 QSPI：
-
-```sh
-dfone-firmware-update --file /tmp/dfone-qspi.frm --yes --mode qspi --reboot
-```
-
-### 通过 USB/U 盘更新
-
-当前已经具备板端安装器。最简单的 USB/U 盘流程是把 `.frm` 放到可挂载介质，
-然后在板端执行：
-
-```sh
-mount /dev/sda1 /mnt
-dfone-firmware-update --file /mnt/dfone-emmc.frm --yes --reboot
-```
-
-要做到 PlutoSDR 那种“电脑上出现一个 USB 盘，复制 `.frm` 后弹出自动刷”的体验，
-还需要再加 USB configfs mass-storage gadget：
-
-1. 启动时创建一个 FAT 镜像，例如 `/opt/dfone-update.img`。
-2. 通过 configfs 暴露 `mass_storage.0/lun.0/file`。
-3. 后台 daemon 轮询 lun file 是否被 host eject 清空。
-4. eject 后挂载镜像，查找 `dfone-*.frm`，调用 `dfone-firmware-update`。
-
-这个入口层可以复用同一个 `.frm` 和 `dfone-firmware-update`，不需要再写一套刷机逻辑。
-
-### DFU 更新
-
-DFU 也可以做，但它更接近 bootloader 级功能，需要 U-Boot 配置 DFU alt settings，
-例如把 `BOOT.BIN`、`image.ub`、eMMC 分区或 QSPI offset 暴露为 DFU target。
-DFONE 当前更推荐先使用网络或 USB 文件方式，因为它在 Linux 下完成校验和写入，
-失败时仍可从 SD 卡救援。等 eMMC/QSPI 更新包流程稳定后，再把 U-Boot DFU 作为
-救援/工厂模式加入更稳妥。
-
-如果当前 SD ramdisk 里还没有把脚本安装到 `/usr/sbin`，会提示
-`prepare-emmc-persistent-rootfs: not found`。这时把 SD FAT 分区里的脚本复制到
-`/tmp` 后运行，不要直接用 `sh /mnt/sd/prepare-emmc-persistent-rootfs ...`，否则旧版脚本会在重新挂载
-`/mnt/sd` 时遇到 `Device or resource busy`：
+如果 SD ramdisk 中还没有安装这个脚本，可以从 SD FAT 分区复制到 `/tmp` 后运行：
 
 ```sh
 mkdir -p /mnt/sd
@@ -362,245 +297,327 @@ cd /
 sh /tmp/prepare-emmc-persistent-rootfs --yes --install-boot0
 ```
 
-推荐默认带 `--install-boot0`，因为当前板子 eMMC 启动模式常见是 BootROM 从
-`/dev/mmcblk0boot0` 加载 `BOOT.BIN`。这个命令会执行：
+该命令会：
 
 ```text
-1. 在 /dev/mmcblk0 上创建两分区布局
+1. 重建 /dev/mmcblk0 分区表
 2. 格式化 /dev/mmcblk0p1 为 FAT32，卷标 BOOT
-3. 把 rootfs.ext4 写入 /dev/mmcblk0p2，并尽量 resize 到分区大小
-4. 把 Image/devicetree.dtb/bitstream/uEnv.txt 写入 /dev/mmcblk0p1
-5. 把 BOOT.BIN raw 写入 /dev/mmcblk0boot0
-6. 执行 mmc bootpart enable 1 1 /dev/mmcblk0，使 eMMC 从 boot0 启动
+3. 创建 /dev/mmcblk0p2 为 rootfs 分区，默认大小 1024M
+4. 创建 /dev/mmcblk0p3 为 DATA 分区，使用 eMMC 剩余空间并格式化为 ext4
+5. 如果旧系统已有校准表，迁移到 /dev/mmcblk0p3 的 /dfone/calibration
+6. 把 rootfs.ext4 写入 /dev/mmcblk0p2
+7. 把 Image/devicetree.dtb/bitstream/uEnv.txt 写入 /dev/mmcblk0p1
+8. 把 BOOT.BIN raw 写入 /dev/mmcblk0boot0
+9. 执行 mmc bootpart enable 1 1 /dev/mmcblk0，使 eMMC 从 boot0 启动
 ```
 
-如果你确认板子的 BootROM 可以直接从 eMMC user area 的 FAT 分区启动，也可以不安装
-boot0：
-
-```sh
-prepare-emmc-persistent-rootfs --yes
-mmc bootpart enable 7 1 /dev/mmcblk0
-```
-
-这里 `7` 表示 eMMC user area。若改成 user area 后无法启动，回到 SD 救援系统后重新执行：
+如果 eMMC 已经分好区，只想更新内容：
 
 ```sh
 prepare-emmc-persistent-rootfs --yes --skip-partition --install-boot0
 ```
 
-### 启动和持久化验证
+### eMMC 启动验证
 
-安装完成后，把启动模式拨到 eMMC 并复位。启动后执行：
+安装完成后拨到 eMMC 模式并复位。启动后检查：
 
 ```sh
 cat /proc/cmdline
 findmnt -no SOURCE,FSTYPE,OPTIONS /
+findmnt -no SOURCE,FSTYPE,OPTIONS /data
+findmnt -no SOURCE,FSTYPE,OPTIONS /etc/dfone/calibration
 lsblk -f
 ```
 
-预期结果应包含：
+预期：
 
 ```text
 root=/dev/mmcblk0p2
-/ 来自 /dev/mmcblk0p2
-文件系统类型为 ext4
+/ 挂载自 /dev/mmcblk0p2
+/data 挂载自 /dev/mmcblk0p3，FSTYPE 为 ext4
+/etc/dfone/calibration bind 到 /data/dfone/calibration
 ```
 
-再做掉电/重启保存测试：
+持久化测试：
 
 ```sh
 date > /etc/dfone-persistent-test.txt
 sync
 reboot
+cat /etc/dfone-persistent-test.txt
 ```
 
-重启后确认：
+校准表 DATA 分区测试：
 
 ```sh
-cat /etc/dfone-persistent-test.txt
+echo "dfone-calibration-preserve-test" > /etc/dfone/calibration/preserve-test.txt
+sync
+reboot
+cat /data/dfone/calibration/preserve-test.txt
+cat /etc/dfone/calibration/preserve-test.txt
 ```
 
 如果文件消失，优先检查：
 
-```text
-cat /proc/cmdline        是否仍是 root=/dev/ram0
-findmnt /                / 是否来自 ramdisk/rootfs/tmpfs
-/dev/mmcblk0p1/uEnv.txt  是否误用了 SD/ramdisk 版 uEnv.txt
-```
-
-从 SD 救援系统查看 eMMC 的 `uEnv.txt`：
-
 ```sh
+cat /proc/cmdline
+findmnt /
+findmnt /data
+findmnt /etc/dfone/calibration
 mkdir -p /mnt/emmc_boot
 mount /dev/mmcblk0p1 /mnt/emmc_boot
 cat /mnt/emmc_boot/uEnv.txt
 umount /mnt/emmc_boot
 ```
 
-持久化版本应使用 `root=/dev/mmcblk0p2`，不应加载 `uramdisk.image.gz`。
+eMMC 持久化版本不应使用 `root=/dev/ram0`，也不应加载 `uramdisk.image.gz`。
+校准表应位于 `/data/dfone/calibration`，`/etc/dfone/calibration` 应是 bind mount。
 
-### eMMC 启动时避免 SD 卡抢启动
+### eMMC 启动时插着 SD 卡
 
-旧版 U-Boot 默认按 `mmc 0`、`mmc 1` 顺序查找 `uEnv.txt`。在当前硬件上，
-插着 SD 卡时 `mmc 0` 常是 SD，`mmc 1` 是 eMMC；如果 SD 卡上保留了 ramdisk 版
-`uEnv.txt`，就会从 eMMC 的 `BOOT.BIN` 启动后，又加载 SD 上的
-`root=/dev/ram0` 配置。
-
-本工程已把 U-Boot 默认启动命令改为：
+当前 U-Boot 配置已经处理启动模式优先级：
 
 ```text
 modeboot=emmcboot 时优先扫描 mmc 1 再扫描 mmc 0
 其他启动模式下仍优先扫描 mmc 0
 ```
 
-因此从 SD 启动时不受影响：启动模式为 `sdboot`，U-Boot 仍优先读取 SD 卡
-`mmc 0:1` 上的普通 `uEnv.txt`。`root=/dev/mmcblk0p2` 只写在 eMMC 持久化安装包的
-`uEnv-emmc.txt` 中，不会覆盖 SD 卡救援启动配置。
+如果使用旧 `BOOT.BIN`，插着 SD 卡时可能会误加载 SD 上的 ramdisk `uEnv.txt`。
+解决方法是重新生成并重新安装 eMMC 包，或临时拔掉 SD 卡。
 
-这个修复在重新构建并重新烧写 eMMC `BOOT.BIN` 后生效：
+## 后续固件更新包
 
-```sh
-make emmc-package BOARD=dfone
+DFONE 的 `.frm` 是带 manifest 和校验的 tar payload，可在板端 Linux 下用
+`dfone-firmware-update` 安装。它不是直接照搬 PlutoSDR 的 MTD 更新脚本，但保留了
+“传一个 `.frm` 到板端再安装”的使用方式。
+
+### 生成 eMMC 更新包
+
+如果改过 Buildroot defconfig、rootfs overlay 或 `dfone-firmware-update`，先清掉旧
+rootfs/frm，避免继续打入旧脚本或旧 ext4 大小：
+
+```bash
+rm -f buildroot-xilinx/output/dfone/images/rootfs.ext2 \
+  buildroot-xilinx/output/dfone/images/rootfs.ext4 \
+  buildroot-xilinx/output/dfone/images/rootfs.cpio \
+  buildroot-xilinx/output/dfone/images/rootfs.cpio.gz \
+  buildroot-xilinx/output/dfone/images/rootfs.tar \
+  build/dfone/emmc/rootfs.ext4 \
+  build/dfone/firmware/dfone-emmc.frm
 ```
 
-把新的 `build/dfone/emmc/` 文件复制到 SD FAT 分区后，从 SD 救援系统执行：
+生成 eMMC 安装包和 `.frm`：
 
-```sh
-cd /
-mkdir -p /mnt/sd
-mount /dev/mmcblk1p1 /mnt/sd 2>/dev/null || true
-cp /mnt/sd/prepare-emmc-persistent-rootfs /tmp/
-sh /tmp/prepare-emmc-persistent-rootfs --yes --skip-partition --install-boot0
+```bash
+make BOARD=dfone emmc-package
+make BOARD=dfone dfone-emmc-frm
 ```
 
-如果暂时不能重烧 `BOOT.BIN`，临时规避方法是拔掉 SD 卡，或者把 SD 卡上的
-ramdisk 版 `uEnv.txt` 改名：
-
-```sh
-mount /dev/mmcblk1p1 /mnt/sd 2>/dev/null || true
-mv /mnt/sd/uEnv.txt /mnt/sd/uEnv-sd-ramdisk.txt
-sync
-```
-
-### 只烧 eMMC ramdisk 启动文件
-
-如果只是想让板子从 eMMC 启动，但不需要持久化 rootfs，可以使用旧的
-`prepare-emmc-boot` 流程。它会把普通 SD/ramdisk 启动文件放到
-`/dev/mmcblk0p1`：
-
-```sh
-prepare-emmc-boot --yes --install-boot0
-```
-
-这种方式的根文件系统仍然是：
+输出：
 
 ```text
-root=/dev/ram0
-uramdisk.image.gz
+build/dfone/firmware/dfone-emmc.frm
 ```
 
-因此它不保存运行期修改。需要保存校准表、日志、配置时，不要使用这个流程，
-应使用上一节的 `prepare-emmc-persistent-rootfs`。
-
-### 手动安装持久化 rootfs
-
-如果安装脚本不可用，可以手动执行。以下命令会重分区并清空 eMMC，执行前必须确认
-`/dev/mmcblk0` 是 eMMC：
-
-```sh
-fdisk /dev/mmcblk0
-```
-
-在 `fdisk` 中输入：
+包内包含：
 
 ```text
-o
-n
-p
-1
-
-+256M
-t
-c
-n
-p
-2
-
-
-w
+BOOT.BIN
+Image
+devicetree.dtb
+dfone_system_top.bit
+uEnv-emmc.txt
+rootfs.ext4
 ```
 
-格式化并写入：
+### 生成 QSPI 更新包
 
-```sh
-mkfs.vfat -F 32 -n BOOT /dev/mmcblk0p1
+QSPI 更新包依赖 QSPI 版 `BOOT.BIN` 和 `image.ub`。如果刚构建过 SD/eMMC 镜像，
+建议先清理 QSPI 输出：
 
-mkdir -p /mnt/sd /mnt/emmc_boot
-mount /dev/mmcblk1p1 /mnt/sd
-
-dd if=/mnt/sd/rootfs.ext4 of=/dev/mmcblk0p2 bs=4M conv=fsync
-sync
-if command -v e2fsck >/dev/null 2>&1 && command -v resize2fs >/dev/null 2>&1; then
-  e2fsck -f -y /dev/mmcblk0p2
-  resize2fs /dev/mmcblk0p2
-  e2fsck -f -y /dev/mmcblk0p2
-fi
-
-mount /dev/mmcblk0p1 /mnt/emmc_boot
-cp -av /mnt/sd/BOOT.BIN \
-  /mnt/sd/Image \
-  /mnt/sd/devicetree.dtb \
-  /mnt/sd/dfone_system_top.bit \
-  /mnt/emmc_boot/
-cp -av /mnt/sd/uEnv-emmc.txt /mnt/emmc_boot/uEnv.txt
+```bash
+rm -f build/dfone/qspi/BOOT.BIN \
+  build/dfone/qspi/image.ub \
+  build/dfone/qspi/flash_dfone.bin \
+  build/dfone/firmware/dfone-qspi.frm
 ```
 
-如果需要从 `mmcblk0boot0` 启动：
+生成 QSPI raw 镜像和 `.frm`：
 
-```sh
-echo 0 > /sys/block/mmcblk0boot0/force_ro
-dd if=/mnt/sd/BOOT.BIN of=/dev/mmcblk0boot0 bs=512 conv=fsync
-sync
-echo 1 > /sys/block/mmcblk0boot0/force_ro
-mmc bootpart enable 1 1 /dev/mmcblk0
+```bash
+make BOARD=dfone FSBL_BOOT_PROFILE=qspi BOOT_BIN_INCLUDE_BITSTREAM=y qspi
+make BOARD=dfone FSBL_BOOT_PROFILE=qspi BOOT_BIN_INCLUDE_BITSTREAM=y dfone-qspi-frm
 ```
 
-最后同步并卸载：
-
-```sh
-sync
-umount /mnt/emmc_boot
-umount /mnt/sd
-```
-
-### 故障检查
-
-如果仍不能启动，先确认失败阶段：
+输出：
 
 ```text
-1. 串口完全没有 FSBL/U-Boot 输出：BootROM 没有找到或无法加载 eMMC boot image。
-2. 有 FSBL 输出但没有 U-Boot：BOOT.BIN 内容或 FSBL 配置不对。
-3. 进入 U-Boot 但 Linux 没启动：U-Boot 没读到 /dev/mmcblk0p1 上的 FAT 文件。
-4. Linux 能启动但文件不保存：根文件系统仍是 root=/dev/ram0 或未挂载 /dev/mmcblk0p2。
+build/dfone/firmware/dfone-qspi.frm
 ```
 
-从 SD 启动进入 U-Boot 后，可以检查 U-Boot 是否能读 eMMC user area：
+包内包含：
 
-```sh
-mmc list
-mmc dev 0
-mmc info
-fatls mmc 0:1
-fatload mmc 0:1 0x10000000 uEnv.txt
+```text
+BOOT.BIN
+image.ub
 ```
 
-从 Linux 检查 eMMC 硬件启动分区：
+QSPI 更新包必须使用 QSPI 版 `BOOT.BIN`。
+
+### 通过网络更新
+
+eMMC 更新包里的 `rootfs.ext4` 逻辑大小通常比 `.frm` 大很多；例如当前 rootfs
+实际内容只有十几 MB，但 Buildroot 会生成固定大小的 ext4 镜像。更新脚本会把
+`rootfs.ext4` 从 `.frm` 中流式解压并直接写入 eMMC，不需要额外 1 GiB 临时空间。
+更新只会写 `/dev/mmcblk0p1` 和 `/dev/mmcblk0p2`，不会格式化或覆盖
+`/dev/mmcblk0p3`，因此 `/data/dfone/calibration` 中的每板校准表会保留。
+系统启动后会自动尝试把 rootfs 扩展到 `/dev/mmcblk0p2` 分区大小；DATA 分区不受影响。
+
+当前新版更新脚本默认要求存在 `/dev/mmcblk0p3`。如果旧板仍是两分区 eMMC 布局，
+先从 SD 救援系统重新执行一次 `prepare-emmc-persistent-rootfs --yes --install-boot0`
+完成三分区迁移；迁移脚本会尽量把旧 `/etc/dfone/calibration` 或旧
+`/data/dfone/calibration` 搬到新的 DATA 分区。
+
+两分区旧布局不能只靠 `.frm` 网络更新自动变成三分区，因为在线重写当前 eMMC
+分区表风险太高。第一次迁移到 DATA 分区必须从 SD/ramdisk 救援系统执行安装脚本。
+
+无 SD 卡现场更新时，推荐把压缩后的 `.frm` 放到 tmpfs，再运行更新。tmpfs 只需要
+容纳 `.frm` 本身和少量临时小文件：
 
 ```sh
+mkdir -p /mnt/update
+mount -t tmpfs -o size=128M tmpfs /mnt/update
+```
+
+把更新包传到板端：
+
+```bash
+scp build/dfone/firmware/dfone-emmc.frm root@<board-ip>:/mnt/update/
+```
+
+如果当前板端系统里的 `dfone-firmware-update` 还是旧版，先把仓库里的新版脚本也传过去，
+并直接从 `/mnt/update` 运行：
+
+```bash
+scp board/dfone/buildroot/rootfs-overlay/usr/sbin/dfone-firmware-update root@<board-ip>:/mnt/update/
+```
+
+```sh
+chmod +x /mnt/update/dfone-firmware-update
+```
+
+板端安装 eMMC 包：
+
+```sh
+DFONE_UPDATE_TMPDIR=/mnt/update \
+  /mnt/update/dfone-firmware-update --file /mnt/update/dfone-emmc.frm --yes --reboot
+```
+
+如果不想更新 eMMC boot0：
+
+```sh
+DFONE_UPDATE_TMPDIR=/mnt/update \
+  /mnt/update/dfone-firmware-update --file /mnt/update/dfone-emmc.frm --yes --no-boot0 --reboot
+```
+
+从正在运行的 eMMC rootfs 更新自身时必须带 `--reboot`。脚本会在写 rootfs 前尝试
+把 `/` 重新挂成只读，然后写入 `/dev/mmcblk0p2` 并立即重启。如果只更新 QSPI：
+
+```sh
+scp build/dfone/firmware/dfone-qspi.frm root@<board-ip>:/mnt/update/
+DFONE_UPDATE_TMPDIR=/mnt/update \
+  /mnt/update/dfone-firmware-update --file /mnt/update/dfone-qspi.frm --yes --mode qspi --reboot
+```
+
+### 更新过程常见问题
+
+如果出现下面错误，说明板端正在运行旧版 `dfone-firmware-update`：
+
+```text
+tar: invalid option -- 'z'
+```
+
+旧脚本使用了 `tar -xzf`，但当前 BusyBox tar 不支持 `-z`。解决方法是把仓库里的
+新版脚本传到板端并直接运行 `/mnt/update/dfone-firmware-update`。重新生成 eMMC
+镜像后，新 rootfs 里也会包含新版脚本。
+
+如果出现下面错误：
+
+```text
+tar: write error: No space left on device
+```
+
+通常不是 eMMC 容量不够，而是旧脚本把完整 `rootfs.ext4` 解压到了 `/tmp`。新版脚本
+会把 `rootfs.ext4` 从 `.frm` 中流式解压并直接写入 `/dev/mmcblk0p2`，因此只需要
+临时目录能放下压缩后的 `.frm` 和少量小文件。推荐现场更新时使用：
+
+```sh
+mkdir -p /mnt/update
+mount -t tmpfs -o size=128M tmpfs /mnt/update
+df -h /mnt/update
+```
+
+如果后续 `.frm` 大于 128 MiB，把 `size=128M` 调大到能容纳 `.frm` 的大小。
+
+如果命令看起来停住，先看最后一行输出。若已经打印：
+
+```text
+Writing rootfs.ext4 to /dev/mmcblk0p2...
+```
+
+此时是在解压并写入 eMMC rootfs 分区，串口上可能暂时没有更多输出，等待写入完成即可。
+不要在这个阶段断电。默认不会对 `rootfs.ext4` 做额外整包 SHA256 预校验；如果需要
+完整流式校验，可手动加：
+
+```sh
+DFONE_VERIFY_ROOTFS_STREAM=1 DFONE_UPDATE_TMPDIR=/mnt/update \
+  /mnt/update/dfone-firmware-update --file /mnt/update/dfone-emmc.frm --yes --reboot
+```
+
+这个模式会更慢，因为会先完整读一遍 `rootfs.ext4`。
+
+### 通过 U 盘更新
+
+```sh
+mkdir -p /mnt/usb
+mount /dev/sda1 /mnt/usb
+dfone-firmware-update --file /mnt/usb/dfone-emmc.frm --yes --reboot
+```
+
+QSPI 包同理：
+
+```sh
+dfone-firmware-update --file /mnt/usb/dfone-qspi.frm --yes --mode qspi --reboot
+```
+
+## 故障定位速查
+
+启动失败时先按阶段判断：
+
+```text
+1. 串口完全没有 FSBL/U-Boot 输出：
+   BootROM 没有找到启动镜像，检查启动模式、BOOT.BIN 写入位置和 boot0 设置。
+
+2. 有 FSBL 输出但没有 U-Boot：
+   检查 BOOT.BIN 内容、FSBL_BOOT_PROFILE、PMUFW/ATF/U-Boot 打包是否正确。
+
+3. 进入 U-Boot 但 Linux 不启动：
+   检查 U-Boot 是否读到 FAT 分区或 QSPI image.ub。
+
+4. Linux 能启动但文件不保存：
+   检查是否仍是 root=/dev/ram0，确认 / 是否挂载自 /dev/mmcblk0p2。
+```
+
+常用检查命令：
+
+```sh
+cat /proc/cmdline
+findmnt -no SOURCE,FSTYPE,OPTIONS /
+lsblk -f
 mmc extcsd read /dev/mmcblk0 | grep PARTITION_CONFIG
 ```
 
-常见设置：
+eMMC boot 分区常见设置：
 
 ```text
 BOOT_PARTITION_ENABLE=1  使用 /dev/mmcblk0boot0
@@ -614,21 +631,16 @@ BOOT_PARTITION_ENABLE=7  使用 eMMC user area
 mmc bootpart enable 1 1 /dev/mmcblk0
 ```
 
-切到 user area：
-
-```sh
-mmc bootpart enable 7 1 /dev/mmcblk0
-```
-
-如果缺少工具：
+缺少工具时：
 
 ```text
 mkfs.vfat/mkdosfs 缺失：需要 dosfstools
-mmc 缺失：需要 mmc-utils；只有安装 boot0 或切换 eMMC 启动分区时需要
-e2fsck/resize2fs 缺失：rootfs 仍可写入，但不会自动扩展到完整分区
+mmc 缺失：需要 mmc-utils
+flash_erase 缺失：QSPI Linux 更新需要 mtd-utils
+e2fsck/resize2fs 缺失：rootfs 可写入，但不会自动扩展到完整分区
 ```
 
-详细设计和回退说明见：
+eMMC 持久化 rootfs 的背景设计和历史计划见：
 
 ```text
 board/dfone/EMMC_PERSISTENT_ROOTFS_PLAN.md

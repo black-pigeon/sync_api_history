@@ -1,0 +1,28 @@
+#!/bin/sh
+
+case "$1" in
+	start)
+		if ! command -v resize2fs >/dev/null 2>&1; then
+			exit 0
+		fi
+
+		root_src="$(findmnt -n -o SOURCE / 2>/dev/null || awk '$2 == "/" { print $1; exit }' /proc/mounts)"
+		root_arg="$(sed -n 's/.*root=\([^ ]*\).*/\1/p' /proc/cmdline | tail -n 1)"
+		case "$root_src" in
+			/dev/root)
+				root_dev="$root_arg"
+				;;
+			*)
+				root_dev="$root_src"
+				;;
+		esac
+
+		case "$root_dev" in
+			/dev/mmcblk*p*)
+				resize2fs "$root_dev" >/var/log/resize-rootfs.log 2>&1 || true
+				;;
+		esac
+		;;
+esac
+
+exit 0

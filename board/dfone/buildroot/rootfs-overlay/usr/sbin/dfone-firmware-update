@@ -10,6 +10,7 @@ REBOOT_AFTER=0
 EMMC_DEV="${EMMC_DEV:-/dev/mmcblk0}"
 EMMC_BOOTFS_PART="${EMMC_BOOTFS_PART:-/dev/mmcblk0p1}"
 EMMC_ROOTFS_PART="${EMMC_ROOTFS_PART:-/dev/mmcblk0p2}"
+EMMC_DATA_PART="${EMMC_DATA_PART:-/dev/mmcblk0p3}"
 EMMC_BOOT_PART="${EMMC_BOOT_PART:-/dev/mmcblk0boot0}"
 EMMC_BOOT_MNT="${EMMC_BOOT_MNT:-/mnt/emmc_boot}"
 
@@ -19,7 +20,13 @@ QSPI_IMAGE_OFFSET_DEFAULT="0x01000000"
 QSPI_DD_BLOCK_SIZE=65536
 
 WORKDIR=""
+DFONE_UPDATE_TMPDIR="${DFONE_UPDATE_TMPDIR:-${TMPDIR:-/tmp}}"
+DFONE_VERIFY_ROOTFS_STREAM="${DFONE_VERIFY_ROOTFS_STREAM:-0}"
+DFONE_REQUIRE_DATA_PART="${DFONE_REQUIRE_DATA_PART:-1}"
 EMMC_BOOT_MOUNTED=0
+FRM_STREAM_FILE=""
+PAYLOAD_SIZE=0
+ROOTFS_TARGET_IS_CURRENT_ROOT=0
 
 usage() {
 	cat <<EOF
@@ -31,8 +38,12 @@ Environment overrides:
   EMMC_DEV=$EMMC_DEV
   EMMC_BOOTFS_PART=$EMMC_BOOTFS_PART
   EMMC_ROOTFS_PART=$EMMC_ROOTFS_PART
+  EMMC_DATA_PART=$EMMC_DATA_PART
   EMMC_BOOT_PART=$EMMC_BOOT_PART
   QSPI_MTD=/dev/mtd0 or /dev/mtdblock0
+  DFONE_UPDATE_TMPDIR=$DFONE_UPDATE_TMPDIR
+  DFONE_VERIFY_ROOTFS_STREAM=$DFONE_VERIFY_ROOTFS_STREAM
+  DFONE_REQUIRE_DATA_PART=$DFONE_REQUIRE_DATA_PART
 EOF
 }
 
@@ -119,6 +130,50 @@ verify_file() {
 	fi
 }
 
+payload_stream() {
+	head -c "$PAYLOAD_SIZE" "$FRM_STREAM_FILE" | gzip -dc
+}
+
+extract_member_stdout() {
+	local member="$1"
+	payload_stream | tar -O -xf - "$member"
+}
+
+extract_member_to_file() {
+	local member="$1"
+	local path="$2"
+	extract_member_stdout "$member" > "$path"
+}
+
+verify_member_stream() {
+	local name expected_size actual_size expected_sha actual_sha
+	name="$1"
+	expected_size="$(manifest_get "file.$name.size")"
+	expected_sha="$(manifest_get "file.$name.sha256")"
+	echo "Verifying streamed payload member: $name size=$expected_size"
+	actual_size="$(extract_member_stdout "files/$name" | wc -c | tr -d ' ')"
+	if [ "$actual_size" != "$expected_size" ]; then
+		echo "Size mismatch for $name: $actual_size != $expected_size" >&2
+		exit 1
+	fi
+	actual_sha="$(extract_member_stdout "files/$name" | sha256sum | awk '{print $1}')"
+	if [ "$actual_sha" != "$expected_sha" ]; then
+		echo "SHA256 mismatch for $name" >&2
+		exit 1
+	fi
+}
+
+verify_member_manifest_entry() {
+	local name
+	name="$1"
+	manifest_get "file.$name.size" >/dev/null
+	manifest_get "file.$name.sha256" >/dev/null
+}
+
+extract_manifest() {
+	extract_member_to_file manifest "$WORKDIR/manifest"
+}
+
 hex_to_dec() {
 	printf '%u' "$(($1))"
 }
@@ -186,6 +241,98 @@ qspi_block_device() {
 	esac
 }
 
+stage_frm_for_emmc() {
+	local staged="$WORKDIR/package.frm"
+	local frm_src work_src cmdroot
+
+	frm_src="$(path_source "$FRM_STREAM_FILE")"
+	cmdroot="$(cmdline_root)"
+	if [ "$frm_src" != "$EMMC_ROOTFS_PART" ] && \
+		{ [ "$frm_src" != "/dev/root" ] || [ "$cmdroot" != "$EMMC_ROOTFS_PART" ]; }; then
+		echo "Firmware package is not stored on the rootfs being overwritten; using it in place."
+		return 0
+	fi
+
+	if [ "$FRM_STREAM_FILE" = "$staged" ]; then
+		return 0
+	fi
+
+	work_src="$(path_source "$WORKDIR")"
+	if [ "$work_src" = "$EMMC_ROOTFS_PART" ] || \
+		{ [ "$work_src" = "/dev/root" ] && [ "$cmdroot" = "$EMMC_ROOTFS_PART" ]; }; then
+		echo "The firmware package is on the rootfs being overwritten, and DFONE_UPDATE_TMPDIR is also on that rootfs." >&2
+		echo "Put the .frm on tmpfs, for example: mount -t tmpfs -o size=128M tmpfs /mnt/update" >&2
+		exit 1
+	fi
+
+	cp "$FRM_STREAM_FILE" "$staged"
+	FRM_STREAM_FILE="$staged"
+	PAYLOAD_SIZE=$(( $(wc -c < "$FRM_STREAM_FILE" | tr -d ' ') - 33 ))
+	echo "Staged compressed firmware package in workdir: $FRM_STREAM_FILE"
+}
+
+root_source() {
+	awk '$2 == "/" { print $1; exit }' /proc/mounts
+}
+
+path_source() {
+	df -P "$1" 2>/dev/null | awk 'NR == 2 { print $1; exit }'
+}
+
+cmdline_root() {
+	sed -n 's/.*root=\([^ ]*\).*/\1/p' /proc/cmdline | tail -n 1
+}
+
+rootfs_target_is_current_root() {
+	local src cmdroot
+	src="$(root_source)"
+	cmdroot="$(cmdline_root)"
+	[ "$src" = "$EMMC_ROOTFS_PART" ] || [ "$cmdroot" = "$EMMC_ROOTFS_PART" ] || \
+		{ [ "$src" = "/dev/root" ] && [ "$cmdroot" = "$EMMC_ROOTFS_PART" ]; }
+}
+
+prepare_rootfs_overwrite() {
+	if ! rootfs_target_is_current_root; then
+		return 0
+	fi
+
+	ROOTFS_TARGET_IS_CURRENT_ROOT=1
+	if [ "$REBOOT_AFTER" -ne 1 ]; then
+		echo "Refusing to overwrite the currently mounted rootfs without --reboot." >&2
+		echo "Rerun with --reboot, or boot a recovery/ramdisk environment first." >&2
+		exit 1
+	fi
+
+	echo "The target rootfs is the currently mounted /. Staging package before overwrite."
+	stage_frm_for_emmc
+	sync
+	if mount -o remount,ro /; then
+		echo "Remounted / read-only before rootfs overwrite."
+	else
+		echo "Could not remount / read-only." >&2
+		echo "Stop write-heavy services and retry, or set DFONE_ALLOW_MOUNTED_ROOTFS_UPDATE=1 to force." >&2
+		if [ "${DFONE_ALLOW_MOUNTED_ROOTFS_UPDATE:-0}" != "1" ]; then
+			exit 1
+		fi
+	fi
+}
+
+force_reboot_after_rootfs_overwrite() {
+	if [ "$ROOTFS_TARGET_IS_CURRENT_ROOT" -ne 1 ]; then
+		return 0
+	fi
+
+	echo "Rootfs partition was overwritten; rebooting immediately."
+	sync
+	if [ -w /proc/sys/kernel/sysrq ] && [ -w /proc/sysrq-trigger ]; then
+		echo 1 > /proc/sys/kernel/sysrq || true
+		echo s > /proc/sysrq-trigger || true
+		echo b > /proc/sysrq-trigger || true
+	fi
+	reboot -f
+	exit 0
+}
+
 install_boot0() {
 	local boot_sysfs boot_size_sectors boot_size_bytes bootbin_size
 	require_cmd dd
@@ -227,19 +374,37 @@ install_boot0() {
 }
 
 install_emmc() {
-	for f in BOOT.BIN Image devicetree.dtb dfone_system_top.bit uEnv-emmc.txt rootfs.ext4; do
+	local rootfs_size
+	mkdir -p "$WORKDIR/files"
+	for f in BOOT.BIN Image devicetree.dtb dfone_system_top.bit uEnv-emmc.txt; do
+		extract_member_to_file "files/$f" "$WORKDIR/files/$f"
 		verify_file "$f"
 	done
+	verify_member_manifest_entry rootfs.ext4
+	rootfs_size="$(manifest_get "file.rootfs.ext4.size")"
+	echo "rootfs.ext4 will be streamed directly to $EMMC_ROOTFS_PART; size=$rootfs_size bytes"
+	if [ "$DFONE_VERIFY_ROOTFS_STREAM" = "1" ]; then
+		verify_member_stream rootfs.ext4
+	fi
 
 	if [ ! -b "$EMMC_BOOTFS_PART" ] || [ ! -b "$EMMC_ROOTFS_PART" ]; then
 		echo "Missing eMMC partitions: $EMMC_BOOTFS_PART / $EMMC_ROOTFS_PART" >&2
 		echo "Run prepare-emmc-persistent-rootfs once if the board is not partitioned yet." >&2
 		exit 1
 	fi
+	if [ "$DFONE_REQUIRE_DATA_PART" = "1" ] && [ ! -b "$EMMC_DATA_PART" ]; then
+		echo "Missing persistent data partition: $EMMC_DATA_PART" >&2
+		echo "Reinstall eMMC once with the current prepare-emmc-persistent-rootfs to create BOOT/rootfs/data partitions." >&2
+		echo "Set DFONE_REQUIRE_DATA_PART=0 only for temporary old-layout recovery updates." >&2
+		exit 1
+	fi
 
 	echo "This will update DFONE eMMC firmware:"
 	echo "  boot files: $EMMC_BOOTFS_PART"
 	echo "  rootfs:     $EMMC_ROOTFS_PART"
+	if [ -b "$EMMC_DATA_PART" ]; then
+		echo "  data:       $EMMC_DATA_PART (preserved)"
+	fi
 	if [ "$INSTALL_BOOT0" -eq 1 ]; then
 		echo "  boot0:      $EMMC_BOOT_PART"
 	fi
@@ -269,17 +434,20 @@ install_emmc() {
 
 	echo "Writing rootfs.ext4 to $EMMC_ROOTFS_PART..."
 	umount "$EMMC_ROOTFS_PART" >/dev/null 2>&1 || true
-	dd if="$WORKDIR/files/rootfs.ext4" of="$EMMC_ROOTFS_PART" bs=4M conv=fsync
-	sync
-
+	prepare_rootfs_overwrite
 	if [ "$INSTALL_BOOT0" -eq 1 ]; then
 		install_boot0
 	fi
+	extract_member_stdout "files/rootfs.ext4" | dd of="$EMMC_ROOTFS_PART" bs=4M conv=fsync
+	sync
+	force_reboot_after_rootfs_overwrite
 }
 
 install_qspi() {
 	local qspi_dev boot_off image_off boot_size image_size
 	for f in BOOT.BIN image.ub; do
+		mkdir -p "$WORKDIR/files"
+		extract_member_to_file "files/$f" "$WORKDIR/files/$f"
 		verify_file "$f"
 	done
 
@@ -335,7 +503,8 @@ require_cmd tail
 require_cmd head
 require_cmd wc
 
-WORKDIR="$(mktemp -d)"
+mkdir -p "$DFONE_UPDATE_TMPDIR"
+WORKDIR="$(mktemp -d "$DFONE_UPDATE_TMPDIR/dfone-firmware-update.XXXXXX")"
 trap cleanup EXIT
 
 frm_size="$(wc -c < "$FRM_FILE" | tr -d ' ')"
@@ -343,16 +512,16 @@ if [ "$frm_size" -le 33 ]; then
 	echo "Firmware package is too small: $FRM_FILE" >&2
 	exit 1
 fi
-payload_size=$((frm_size - 33))
+PAYLOAD_SIZE=$((frm_size - 33))
+FRM_STREAM_FILE="$FRM_FILE"
 expected_md5="$(tail -c 33 "$FRM_FILE" | tr -d '[:space:]')"
-head -c "$payload_size" "$FRM_FILE" > "$WORKDIR/payload.tar.gz"
-actual_md5="$(md5sum "$WORKDIR/payload.tar.gz" | awk '{print $1}')"
+actual_md5="$(head -c "$PAYLOAD_SIZE" "$FRM_FILE" | md5sum | awk '{print $1}')"
 if [ "$actual_md5" != "$expected_md5" ]; then
 	echo "Package MD5 mismatch: $actual_md5 != $expected_md5" >&2
 	exit 1
 fi
 
-tar -C "$WORKDIR" -xzf "$WORKDIR/payload.tar.gz"
+extract_manifest
 format="$(manifest_get format)"
 board="$(manifest_get board)"
 mode="$(manifest_get mode)"

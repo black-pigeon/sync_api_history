@@ -71,6 +71,25 @@ bool write_bytes(const std::string &path, const std::vector<std::uint8_t> &paylo
     return static_cast<bool>(out);
 }
 
+class SessionDisconnectGuard {
+public:
+    explicit SessionDisconnectGuard(dfone::DfOneSession &session)
+        : session_(session)
+    {
+    }
+
+    ~SessionDisconnectGuard()
+    {
+        session_.disconnect();
+    }
+
+    SessionDisconnectGuard(const SessionDisconnectGuard &) = delete;
+    SessionDisconnectGuard &operator=(const SessionDisconnectGuard &) = delete;
+
+private:
+    dfone::DfOneSession &session_;
+};
+
 }  // namespace
 
 int main(int argc, char **argv)
@@ -157,8 +176,22 @@ int main(int argc, char **argv)
         std::cerr << "connect failed: " << session.last_error() << '\n';
         return 1;
     }
-    if (!session.configure(config)) {
-        std::cerr << "configure failed: " << session.last_error() << '\n';
+    SessionDisconnectGuard disconnect_guard(session);
+
+    if (!session.set_reference_clock(config.reference_clock)) {
+        std::cerr << "set reference clock failed: " << session.last_error() << '\n';
+        return 1;
+    }
+    if (!session.set_sample_rate_hz(config.sample_rate_hz)) {
+        std::cerr << "set sample rate failed: " << session.last_error() << '\n';
+        return 1;
+    }
+    if (!session.set_frequency_hz(config.rx_lo_hz)) {
+        std::cerr << "set frequency failed: " << session.last_error() << '\n';
+        return 1;
+    }
+    if (!session.set_gain_db(config.rx_gain_db)) {
+        std::cerr << "set gain failed: " << session.last_error() << '\n';
         return 1;
     }
 
