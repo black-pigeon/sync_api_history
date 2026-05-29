@@ -63,6 +63,9 @@ dkms.conf
 **/.vscode/
 scripts/__pycache__/
 
+# DFONE factory authorization keys are production secrets/materials.
+board/dfone/factory-auth/
+
 # Nested repositories copied into board/application source trees
 **/.git/
 

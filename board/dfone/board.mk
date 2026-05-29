@@ -8,6 +8,7 @@ BOOT_BIN_INCLUDE_BITSTREAM := n
 SD_BOOT_IMAGE_NAME := BOOT.BIN
 SD_BITSTREAM_NAME := dfone_system_top.bit
 FSBL_BOOT_PROFILE := sd
+PMUFW_ENABLE_EFUSE_ACCESS := 1
 
 LINUX_DEFCONFIG := xilinx_zynqmp_defconfig
 UBOOT_DEFCONFIG := xilinx_zynqmp_virt_defconfig

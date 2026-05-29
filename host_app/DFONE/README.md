@@ -7,7 +7,7 @@
 当前已经建好：
 
 - 独立的 `CMake` 工程
-- `public / internal` 两类交付边界，其中内部程序放在 `internal/programs`
+- `public / src / factory / apps` 四类目录边界
 - 一个可编译的 `dfone_cli` 入口
 - 面向后续开发的高层接口和占位实现
 - 功能需求和校准流程记录在 `FUNCTIONAL_PLAN.md`
@@ -28,12 +28,14 @@
 所以这里先把职责拆成：
 
 - `public/include/dfone`
-  - 客户可交付基础 API，目前入口是 `dfone/session.hpp`
-- `internal/include/dfone/internal` 和 `internal/src`
-  - 内部协议、transport、host、校准、processing 实现
-- `internal/programs/cli`
+  - 客户可交付 API，目前入口是 `dfone/session.hpp` 和 `dfone/maintenance.hpp`
+- `src`
+  - 客户公开库实现、普通采集 TCP transport，以及可公开的网口/固件维护 TCP 客户端
+- `factory`
+  - 内部工厂 host、校准、IQ/DOA processing 和测试
+- `apps/cli`
   - 内部 CLI 或联调程序
-- `internal/programs/gui`
+- `apps/calibration_gui`、`apps/factory_gui`、`apps/gui_common`
   - 内部 ImGui 上位机
 
 ## 第一阶段开发建议
@@ -60,8 +62,15 @@
 - `dfone::DfOneSession::set_sample_rate`
 - `dfone::DfOneSession::capture_iq`
 - `dfone::DfOneSession::capture_uncorrected_iq`
+- `dfone::DfOneMaintenance::get_board_id`
+- `dfone::DfOneMaintenance::get_network_config`
+- `dfone::DfOneMaintenance::set_network_config`
+- `dfone::DfOneMaintenance::update_firmware`
 
-内部 GUI、工厂校准和调试工具可以继续使用 `dfone/internal/*` 下的低层接口。
+客户侧 API 的快速使用说明见 `API_USAGE.md`，完整接口手册见
+`PUBLIC_API_MANUAL.md`。
+
+内部 GUI、工厂校准、授权加密和调试工具可以继续使用 `dfone/internal/*` 下的低层接口。
 
 ## 功能目标摘要
 

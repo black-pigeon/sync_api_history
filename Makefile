@@ -75,12 +75,14 @@ FIT_ITS := $(BUILD_DIR)/image.its
 IMAGE_UB := $(BUILD_DIR)/image.ub
 BOOT_BIF := $(BUILD_DIR)/boot.bif
 BOOT_BIN := $(BUILD_DIR)/BOOT.BIN
+BOOT_PROFILE_STAMP := $(BUILD_DIR)/.boot-profile
 
 SD_DIR := $(BUILD_DIR)/sd
 EMMC_DIR := $(BUILD_DIR)/emmc
 QSPI_DIR := $(BUILD_DIR)/qspi
 QSPI_IMAGE := $(QSPI_DIR)/flash_$(BOARD).bin
 QSPI_LAYOUT := $(QSPI_DIR)/layout.txt
+EMMC_BOOT_BIN_FILE := $(EMMC_DIR)/$(SD_BOOT_IMAGE_NAME)
 QSPI_BOOT_BIN_FILE := $(QSPI_DIR)/BOOT.BIN
 QSPI_IMAGE_UB_FILE := $(QSPI_DIR)/image.ub
 FIRMWARE_DIR := $(BUILD_DIR)/firmware
@@ -116,7 +118,9 @@ ATF_FETCH_STAMP := $(SOURCE_STAMP_DIR)/arm-trusted-firmware-$(ATF_REPO_REF).stam
 EMBEDDEDSW_FETCH_STAMP := $(SOURCE_STAMP_DIR)/embeddedsw-$(EMBEDDEDSW_REPO_REF).stamp
 DEVICE_TREE_FETCH_STAMP := $(SOURCE_STAMP_DIR)/device-tree-xlnx-$(DEVICE_TREE_REPO_REF).stamp
 
-.PHONY: help list-boards show-config scaffold-board purge-sources reset-sources check-source-board all fetch repos toolchain rootfs rootfs-ext4 ramdisk kernel u-boot fsbl pmufw atf dt imageub bootbin sd emmc-package qspi dfone-emmc-frm dfone-qspi-frm clean distclean
+.PHONY: FORCE help list-boards show-config scaffold-board purge-sources reset-sources check-source-board all fetch repos toolchain rootfs rootfs-ext4 ramdisk kernel u-boot fsbl pmufw atf dt imageub bootbin sd emmc-package qspi dfone-emmc-frm dfone-qspi-frm clean distclean
+
+FORCE:
 
 all: check-source-board $(BOOT_BIN) $(IMAGE_UB) sd qspi
 
@@ -245,6 +249,7 @@ $(CONSOLE_STAMP): | $(STAMP_DIR)
 		'FSBL_STDIO=$(FSBL_STDIO)' \
 		'PMUFW_STDIO=$(PMUFW_STDIO)' \
 		'FSBL_DEBUG_LEVEL=$(FSBL_DEBUG_LEVEL)' \
+		'PMUFW_ENABLE_EFUSE_ACCESS=$(PMUFW_ENABLE_EFUSE_ACCESS)' \
 		'ATF_MAKE_FLAGS=$(ATF_MAKE_FLAGS)' > $@
 
 $(CONSOLE_DIR):
@@ -363,7 +368,7 @@ $(BL31_ELF): $(ATF_FETCH_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(CONSOLE_STAMP
 $(BSP_STAMP): $(HARDWARE_FILE) $(EMBEDDEDSW_FETCH_STAMP) scripts/build_zynqmp_bsp.tcl $(CONSOLE_STAMP) | $(STAMP_DIR)
 	test -n "$(VIVADO_SETTINGS)"
 	source "$(VIVADO_SETTINGS)" && command -v xsct >/dev/null && \
-		xsct scripts/build_zynqmp_bsp.tcl "$(HARDWARE_FILE)" "$(BUILD_DIR)/sdk" "$(CURDIR)/embeddedsw" "$(FSBL_PROC)" "$(PMUFW_PROC)" "$(FSBL_STDIO)" "$(PMUFW_STDIO)" "$(FSBL_BOOT_PROFILE)" "$(FSBL_DEBUG_LEVEL)"
+		xsct scripts/build_zynqmp_bsp.tcl "$(HARDWARE_FILE)" "$(BUILD_DIR)/sdk" "$(CURDIR)/embeddedsw" "$(FSBL_PROC)" "$(PMUFW_PROC)" "$(FSBL_STDIO)" "$(PMUFW_STDIO)" "$(FSBL_BOOT_PROFILE)" "$(FSBL_DEBUG_LEVEL)" "$(PMUFW_ENABLE_EFUSE_ACCESS)"
 	touch $@
 
 $(FSBL_ELF): $(BSP_STAMP)
@@ -428,6 +433,7 @@ $(BOOT_BIN): $(BOOT_BIF) $(FSBL_ELF) $(PMUFW_ELF) $(BL31_ELF) $(UBOOT_ELF) $(if 
 	test -n "$(VIVADO_SETTINGS)"
 	source "$(VIVADO_SETTINGS)" && command -v bootgen >/dev/null && \
 		bootgen -arch $(BOOTGEN_ARCH) -image "$(BOOT_BIF)" -o "$@" -w on
+	printf '%s\n' "$(FSBL_BOOT_PROFILE)|$(BOOT_BIN_INCLUDE_BITSTREAM)" > "$(BOOT_PROFILE_STAMP)"
 
 $(SD_DIR)/$(SD_BOOT_IMAGE_NAME): $(BOOT_BIN) | $(SD_DIR)
 	cp $< $@
@@ -451,8 +457,13 @@ $(SD_DIR)/uEnv.txt: $(RENDERED_UENV_FILE) | $(SD_DIR)
 
 sd: check-source-board $(SD_DIR)/$(SD_BOOT_IMAGE_NAME) $(SD_DIR)/$(SD_KERNEL_IMAGE_NAME) $(SD_DIR)/uEnv.txt $(SD_DIR)/$(SD_DTB_NAME) $(SD_DIR)/$(SD_RAMDISK_NAME) $(SD_BITSTREAM_FILE)
 
-$(EMMC_DIR)/$(SD_BOOT_IMAGE_NAME): $(BOOT_BIN) | $(EMMC_DIR)
-	cp $< $@
+$(EMMC_BOOT_BIN_FILE): FORCE | $(EMMC_DIR)
+	if [ "$$(cat "$(BOOT_PROFILE_STAMP)" 2>/dev/null)" != "sd|n" ]; then \
+		rm -rf "$(BUILD_DIR)/sdk" "$(BOOT_BIN)" "$(BOOT_BIF)" \
+			"$(FSBL_ELF)" "$(PMUFW_ELF)" "$(BSP_STAMP)"; \
+	fi
+	$(MAKE) BOARD="$(BOARD)" FSBL_BOOT_PROFILE=sd BOOT_BIN_INCLUDE_BITSTREAM=n "$(BOOT_BIN)"
+	cp "$(BOOT_BIN)" $@
 
 $(EMMC_DIR)/$(SD_KERNEL_IMAGE_NAME): $(KERNEL_IMAGE) | $(EMMC_DIR)
 	cp $< $@
@@ -475,7 +486,7 @@ $(EMMC_DIR)/prepare-emmc-persistent-rootfs: $(BOARD_DIR)/buildroot/rootfs-overla
 	cp $< $@
 	chmod +x $@
 
-emmc-package: check-source-board $(EMMC_DIR)/$(SD_BOOT_IMAGE_NAME) $(EMMC_DIR)/$(SD_KERNEL_IMAGE_NAME) $(EMMC_DIR)/uEnv-emmc.txt $(EMMC_DIR)/$(SD_DTB_NAME) $(EMMC_DIR)/rootfs.ext4 $(EMMC_DIR)/prepare-emmc-persistent-rootfs $(if $(strip $(SD_BITSTREAM_NAME)),$(EMMC_DIR)/$(SD_BITSTREAM_NAME))
+emmc-package: check-source-board $(EMMC_BOOT_BIN_FILE) $(EMMC_DIR)/$(SD_KERNEL_IMAGE_NAME) $(EMMC_DIR)/uEnv-emmc.txt $(EMMC_DIR)/$(SD_DTB_NAME) $(EMMC_DIR)/rootfs.ext4 $(EMMC_DIR)/prepare-emmc-persistent-rootfs $(if $(strip $(SD_BITSTREAM_NAME)),$(EMMC_DIR)/$(SD_BITSTREAM_NAME))
 	rm -f $(EMMC_DIR)/uEnv.txt
 
 $(QSPI_LAYOUT): | $(QSPI_DIR)
@@ -486,11 +497,16 @@ $(QSPI_LAYOUT): | $(QSPI_DIR)
 		'' \
 		'Adjust offsets in board/$(BOARD)/board.mk if your flash map differs.' > $@
 
-$(QSPI_IMAGE): scripts/mkqspi_image.sh $(BOOT_BIN) $(IMAGE_UB) | $(QSPI_DIR)
-	scripts/mkqspi_image.sh "$@" "$(QSPI_TOTAL_SIZE)" "$(BOOT_BIN)" "$(IMAGE_UB)" "$(QSPI_BOOT_OFFSET)" "$(QSPI_IMAGE_OFFSET)" "$(QSPI_IMAGE_MAX_SIZE)"
+$(QSPI_IMAGE): scripts/mkqspi_image.sh $(QSPI_BOOT_BIN_FILE) $(IMAGE_UB) | $(QSPI_DIR)
+	scripts/mkqspi_image.sh "$@" "$(QSPI_TOTAL_SIZE)" "$(QSPI_BOOT_BIN_FILE)" "$(IMAGE_UB)" "$(QSPI_BOOT_OFFSET)" "$(QSPI_IMAGE_OFFSET)" "$(QSPI_IMAGE_MAX_SIZE)"
 
-$(QSPI_BOOT_BIN_FILE): $(BOOT_BIN) | $(QSPI_DIR)
-	cp $< $@
+$(QSPI_BOOT_BIN_FILE): FORCE | $(QSPI_DIR)
+	if [ "$$(cat "$(BOOT_PROFILE_STAMP)" 2>/dev/null)" != "qspi|y" ]; then \
+		rm -rf "$(BUILD_DIR)/sdk" "$(BOOT_BIN)" "$(BOOT_BIF)" \
+			"$(FSBL_ELF)" "$(PMUFW_ELF)" "$(BSP_STAMP)"; \
+	fi
+	$(MAKE) BOARD="$(BOARD)" FSBL_BOOT_PROFILE=qspi BOOT_BIN_INCLUDE_BITSTREAM=y "$(BOOT_BIN)"
+	cp "$(BOOT_BIN)" $@
 
 $(QSPI_IMAGE_UB_FILE): $(IMAGE_UB) | $(QSPI_DIR)
 	cp $< $@

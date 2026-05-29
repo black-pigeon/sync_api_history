@@ -6,6 +6,7 @@
 
 ```cpp
 #include "dfone/session.hpp"
+#include "dfone/maintenance.hpp"
 ```
 
 不允许包含：
@@ -24,9 +25,10 @@
 - `dfone_user_gui`
   - 简单 GUI 示例。
   - 支持连接、配置同步采集参数、获取校准后 IQ、获取未校准 IQ。
+  - 支持客户可用的板端维护功能：读取 32 hex 板卡唯一标识，读取/写入 eth0 IP/MAC 配置，eMMC/QSPI 固件更新和进度显示。
   - 解析公开 API 返回的 CS16 payload，绘制 8 通道 I/Q 时域曲线。
   - 在客户程序本地从 IQ payload 计算并绘制通道 `CH1..CH7` 相对 `CH0` 的相位趋势。
-  - 绘图交互与内部 `dfone_gui` 保持一致：滚轮缩放、左键拖动平移、双击或 `Reset View` 复位。
+  - 绘图交互支持滚轮缩放、左键拖动平移、双击或 `Reset View` 复位。
 
 ## 构建
 

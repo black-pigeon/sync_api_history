@@ -40,6 +40,7 @@
 #include "dfone_manager.h"
 #include "dfone_cal_table.h"
 #include "dfone_cal_table_service.h"
+#include "dfone_hardware_auth.h"
 #include "adf4002.h"
 #include "dfone_ad9361_config.h"
 
@@ -943,6 +944,9 @@ int main(void)
 	pthread_mutex_t  mutex_e100;
 	struct no_os_spi_desc *adf4002_spi = NULL;
 	state_t state;
+
+	if (dfone_hardware_auth_check_default() != 0)
+		return EXIT_FAILURE;
 
 	pthread_mutex_init(&mutex_e100, NULL);
 	memset(&state, 0, sizeof(state));

@@ -36,6 +36,285 @@ build/dfone/emmc/
 build/dfone/firmware/
 ```
 
+## 板卡唯一标识
+
+DFONE rootfs 内置 `dfone-board-id`，用于在板端 Linux 里读取 QSPI Flash UID 和
+ZynqMP eFUSE DNA：
+
+```sh
+dfone-board-id
+dfone-board-id --json
+dfone-board-id --key-material
+dfone-board-id --board-id
+```
+
+典型输出包含：
+
+```text
+board_id: <由 UID/DNA 派生的 32 个小写 hex 字符>
+QSPI flash unique_id
+ZynqMP DNA raw
+ZynqMP DNA byte_reversed
+```
+
+如果只需要给客户系统使用的板卡唯一标识，可以执行：
+
+```sh
+dfone-board-id --board-id
+```
+
+它只输出 32 个小写 hex 字符，不输出原始 QSPI UID 和 ZynqMP DNA。
+
+QSPI UID 来自：
+
+```text
+/sys/bus/spi/devices/*/spi-nor/unique_id
+```
+
+ZynqMP DNA 来自：
+
+```text
+/sys/bus/nvmem/devices/zynqmp-nvmem*/nvmem
+offset 0x0c, length 12
+```
+
+如果 `dfone-board-id` 能读到 DNA，但 QSPI `unique_id` 显示 unavailable，通常说明当前
+板上的内核还没有包含 `board/dfone/patches/linux/0003-spi-nor-expose-qspi-flash-unique-id.patch`。
+重新生成并烧录包含新内核的 SD/eMMC/QSPI 镜像后再测试。
+
+如果 QSPI UID 正常，但 DNA 显示 unavailable，串口或 `dmesg` 中出现：
+
+```text
+zynqmp-nvmem ... efuse access is not enabled
+```
+
+说明当前启动的 PMUFW 没有打开 eFUSE 访问。DFONE 已在 `board/dfone/board.mk`
+中启用 `PMUFW_ENABLE_EFUSE_ACCESS := 1`，同时内核补丁
+`0004-zynqmp-nvmem-make-efuse-read-only.patch` 会把 Linux nvmem sysfs 设为只读。
+重新生成并烧录包含新 `BOOT.BIN` 的 eMMC/QSPI 固件后，DNA 才会读出。
+
+### 程序硬件授权
+
+目标：`init_ad9361` 只能在微相出厂授权的 DFONE 硬件上运行。程序启动时会读取当前板的
+QSPI UID 和 ZynqMP DNA，再验证 `/etc/dfone/hardware-auth.txt` 是否由微相出厂私钥签发。
+
+授权文件不是秘密，它相当于发给某一块硬件的证书。真正必须保密的是微相出厂私钥。
+
+授权文件格式：
+
+```text
+format=dfone-hardware-auth-v1
+vendor=microphase
+product=dfone
+qspi_unique_id=<当前板 QSPI UID>
+zynqmp_dna=<当前板 ZynqMP DNA>
+signature=<微相出厂私钥签名>
+```
+
+程序校验顺序：
+
+```text
+1. 读取当前板 QSPI UID。
+2. 读取当前板 ZynqMP DNA。
+3. 读取 /etc/dfone/hardware-auth.txt。
+4. 检查授权文件中的 vendor/product/UID/DNA 是否匹配当前硬件。
+5. 使用 init_ad9361 内置公钥验证 signature。
+6. 全部通过后才初始化 AD9361/DMA/网络服务。
+```
+
+如果授权文件缺失、签名不对，或者 QSPI UID/DNA 与当前硬件不匹配，`init_ad9361`
+会在初始化 AD9361/DMA/网络服务前退出。
+
+#### 1. 建立微相出厂授权密钥
+
+只需要做一次，建议在离线生产授权机上执行：
+
+```bash
+mkdir -p factory-auth
+cd factory-auth
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 \
+  -out microphase-factory-private.pem
+openssl pkey -in microphase-factory-private.pem -pubout \
+  -out microphase-factory-public.pem
+chmod 0400 microphase-factory-private.pem
+```
+
+要求：
+
+```text
+microphase-factory-private.pem  只能保存在生产授权机，不能进仓库、镜像、板端文件系统。
+microphase-factory-public.pem   可以放进源码，用于编译 init_ad9361。
+```
+
+#### 2. 把微相公钥内置进程序
+
+把 `microphase-factory-public.pem` 的 PEM 内容填入下面这个头文件：
+
+```text
+board/dfone/init_ad9361_dfone/include/dfone_hardware_auth_pubkey.h
+```
+
+替换后应类似：
+
+```c
+#define DFONE_HARDWARE_AUTH_PUBLIC_KEY_PEM \
+	"-----BEGIN PUBLIC KEY-----\n" \
+	"...base64 public key...\n" \
+	"-----END PUBLIC KEY-----\n"
+```
+
+当前仓库里的值是占位公钥：
+
+```text
+REPLACE_WITH_MICROPHASE_FACTORY_AUTH_PUBLIC_KEY
+```
+
+生产版镜像必须先替换占位公钥，再重新编译 `init_ad9361` 和 rootfs。
+
+#### 3. 生成带硬件身份读取能力的系统
+
+确认 DFONE 配置中包含：
+
+```text
+BR2_PACKAGE_DFONE_BOARD_ID=y
+BR2_PACKAGE_OPENSSL=y
+BR2_PACKAGE_LIBOPENSSL=y
+```
+
+然后重新构建并烧录包含新内核、PMUFW、rootfs 和 `init_ad9361` 的镜像。关键点：
+
+```text
+PMUFW_ENABLE_EFUSE_ACCESS := 1
+board/dfone/patches/linux/0003-spi-nor-expose-qspi-flash-unique-id.patch
+board/dfone/patches/linux/0004-zynqmp-nvmem-make-efuse-read-only.patch
+```
+
+这些用于让 Linux 能读取 QSPI UID 和 ZynqMP DNA，同时保持 eFUSE sysfs 只读。
+
+#### 4. 在板端导出硬件身份
+
+板子启动后执行：
+
+```sh
+dfone-board-id
+dfone-board-id --key-material > /tmp/dfone-board-key.txt
+```
+
+`dfone-board-key.txt` 应类似：
+
+```text
+format=dfone-board-key-v1
+board_id=00112233445566778899aabbccddeeff
+qspi_unique_id=0123456789abcdef
+zynqmp_dna=00112233445566778899aabb
+```
+
+如果 QSPI UID 或 DNA 显示 unavailable，先不要授权，按上一节故障提示修复内核/PMUFW。
+
+#### 5. 在生产授权机签发授权文件
+
+把 `dfone-board-key.txt` 拷回生产授权机，执行：
+
+```bash
+scripts/mkdfone_hardware_auth.sh \
+  dfone-board-key.txt \
+  microphase-factory-private.pem \
+  hardware-auth.txt
+```
+
+生成的 `hardware-auth.txt` 应类似：
+
+```text
+format=dfone-hardware-auth-v1
+vendor=microphase
+product=dfone
+qspi_unique_id=0123456789abcdef
+zynqmp_dna=00112233445566778899aabb
+signature=<hex signature>
+```
+
+可在生产授权机上人工验签：
+
+```bash
+awk -F= '$1 != "signature" { print }' hardware-auth.txt > signed.txt
+awk -F= '$1 == "signature" { print $2 }' hardware-auth.txt | xxd -r -p > signature.bin
+openssl dgst -sha256 \
+  -verify microphase-factory-public.pem \
+  -signature signature.bin \
+  signed.txt
+```
+
+正常输出：
+
+```text
+Verified OK
+```
+
+#### 6. 安装授权文件到目标板
+
+把 `hardware-auth.txt` 写入目标板：
+
+```sh
+install -D -m 0644 hardware-auth.txt /etc/dfone/hardware-auth.txt
+sync
+```
+
+在当前 eMMC 持久化 rootfs 中，系统启动时会把 `/data/dfone/auth/hardware-auth.txt`
+恢复/bind 到 `/etc/dfone/hardware-auth.txt`。通过工厂上位机安装授权时，板端服务也会
+同步写入 data 分区；执行 eMMC `.frm` 更新前，更新脚本会先把已有
+`/etc/dfone/hardware-auth.txt` 备份到 data 分区。因此后续升级 rootfs 不需要重新签发授权文件。
+
+#### 7. 验证程序绑定效果
+
+正常板卡：
+
+```sh
+init_ad9361
+```
+
+应看到类似：
+
+```text
+DFONE hardware authorization ok: qspi_unique_id=... zynqmp_dna=...
+```
+
+负向测试：
+
+```sh
+cp /etc/dfone/hardware-auth.txt /tmp/hardware-auth.bad
+sed -i 's/qspi_unique_id=./qspi_unique_id=0/' /tmp/hardware-auth.bad
+cp /tmp/hardware-auth.bad /etc/dfone/hardware-auth.txt
+init_ad9361
+```
+
+应拒绝启动。测试完成后恢复正确授权文件。
+
+#### 8. 安全边界
+
+这个机制可以防止：
+
+```text
+把 init_ad9361 拷到非微相出厂硬件上运行。
+把 A 板授权文件拷到 B 板上使用。
+手工篡改 hardware-auth.txt。
+```
+
+它不能单独防止：
+
+```text
+攻击者有 root 权限后替换 init_ad9361 二进制，把授权检查 patch 掉。
+攻击者替换整个 rootfs 或启动镜像。
+```
+
+要防止修改程序本身，需要继续启用启动链和 rootfs 完整性保护，例如：
+
+```text
+Xilinx Secure Boot
+U-Boot/Linux/rootfs 签名校验
+dm-verity 或 IMA appraisal
+关闭或管控生产版调试入口
+```
+
 ## SD 卡启动包
 
 SD 卡用于 ramdisk 启动，也建议作为救援和 eMMC/QSPI 烧录入口。当前工程生成的是
@@ -226,6 +505,47 @@ eMMC 推荐布局：
 
 所以下位机程序和上位机仍然使用 `/etc/dfone/calibration/dfone_calibration_table.txt`，
 但后续固件更新重写 rootfs 时不会覆盖每块板自己的校准表。
+
+以太网 `eth0` 的板级网络配置也可以放在 data 分区持久保存：
+
+```text
+/data/dfone/network/eth0.conf
+```
+
+启动时 `S04dfone-network` 会在 `S40network` 之前读取该文件，并生成
+`/etc/network/interfaces`。如果配置文件不存在，首次启动会自动创建默认配置：
+
+```text
+mode=static
+mac=<由 QSPI UID 派生的本地管理 MAC>
+address=192.168.1.10
+netmask=255.255.255.0
+```
+
+示例：设置静态 IP 和 MAC 地址：
+
+```sh
+dfone-network-config static \
+  --ip 192.168.1.10 \
+  --netmask 255.255.255.0 \
+  --gateway 192.168.1.1 \
+  --dns 8.8.8.8,1.1.1.1 \
+  --mac 02:11:22:33:44:55
+reboot
+```
+
+示例：保留 DHCP，但指定 MAC 地址：
+
+```sh
+dfone-network-config dhcp --mac 02:11:22:33:44:55
+reboot
+```
+
+查看当前持久化配置：
+
+```sh
+dfone-network-config show
+```
 
 ### 生成 eMMC 安装包
 
@@ -472,6 +792,9 @@ eMMC 更新包里的 `rootfs.ext4` 逻辑大小通常比 `.frm` 大很多；例�
 更新只会写 `/dev/mmcblk0p1` 和 `/dev/mmcblk0p2`，不会格式化或覆盖
 `/dev/mmcblk0p3`，因此 `/data/dfone/calibration` 中的每板校准表会保留。
 系统启动后会自动尝试把 rootfs 扩展到 `/dev/mmcblk0p2` 分区大小；DATA 分区不受影响。
+普通在线 eMMC 更新默认不写 `/dev/mmcblk0boot0`，避免把 BootROM 第一阶段启动镜像
+改坏后卡在 FSBL。只有首次装机、救援重装，或确认包内 `BOOT.BIN` 适合 eMMC boot0
+启动时，才显式加 `--boot0`。
 
 当前新版更新脚本默认要求存在 `/dev/mmcblk0p3`。如果旧板仍是两分区 eMMC 布局，
 先从 SD 救援系统重新执行一次 `prepare-emmc-persistent-rootfs --yes --install-boot0`
@@ -513,11 +836,11 @@ DFONE_UPDATE_TMPDIR=/mnt/update \
   /mnt/update/dfone-firmware-update --file /mnt/update/dfone-emmc.frm --yes --reboot
 ```
 
-如果不想更新 eMMC boot0：
+如果确认需要同时更新 eMMC boot0：
 
 ```sh
 DFONE_UPDATE_TMPDIR=/mnt/update \
-  /mnt/update/dfone-firmware-update --file /mnt/update/dfone-emmc.frm --yes --no-boot0 --reboot
+  /mnt/update/dfone-firmware-update --file /mnt/update/dfone-emmc.frm --yes --boot0 --reboot
 ```
 
 从正在运行的 eMMC rootfs 更新自身时必须带 `--reboot`。脚本会在写 rootfs 前尝试

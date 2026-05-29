@@ -14,7 +14,10 @@ EMMC_ROOTFS_SIZE="${EMMC_ROOTFS_SIZE:-1024M}"
 DFONE_PRESERVE_CALIBRATION="${DFONE_PRESERVE_CALIBRATION:-1}"
 DFONE_CALIBRATION_DIR="${DFONE_CALIBRATION_DIR:-/etc/dfone/calibration}"
 DFONE_DATA_CALIBRATION_DIR="${DFONE_DATA_CALIBRATION_DIR:-/dfone/calibration}"
+DFONE_HARDWARE_AUTH_PATH="${DFONE_HARDWARE_AUTH_PATH:-/etc/dfone/hardware-auth.txt}"
+DFONE_DATA_HARDWARE_AUTH_PATH="${DFONE_DATA_HARDWARE_AUTH_PATH:-/dfone/auth/hardware-auth.txt}"
 CALIBRATION_STAGING_DIR=""
+AUTH_STAGING_FILE=""
 INSTALL_BOOT0=0
 SKIP_PARTITION=0
 YES=0
@@ -63,6 +66,8 @@ Environment overrides:
   DFONE_PRESERVE_CALIBRATION=1
   DFONE_CALIBRATION_DIR=/etc/dfone/calibration
   DFONE_DATA_CALIBRATION_DIR=/dfone/calibration
+  DFONE_HARDWARE_AUTH_PATH=/etc/dfone/hardware-auth.txt
+  DFONE_DATA_HARDWARE_AUTH_PATH=/dfone/auth/hardware-auth.txt
 EOF
 }
 
@@ -156,6 +161,9 @@ cleanup_mounts() {
 	fi
 	if [ -n "$CALIBRATION_STAGING_DIR" ]; then
 		rm -rf "$CALIBRATION_STAGING_DIR"
+	fi
+	if [ -n "$AUTH_STAGING_FILE" ]; then
+		rm -f "$AUTH_STAGING_FILE"
 	fi
 }
 
@@ -289,6 +297,51 @@ stage_existing_calibration() {
 	fi
 }
 
+stage_existing_auth() {
+	local auth_path data_auth_path src_file
+
+	auth_path="${DFONE_HARDWARE_AUTH_PATH%/}"
+	data_auth_path="${DFONE_DATA_HARDWARE_AUTH_PATH%/}"
+	src_file=""
+
+	if [ -b "$EMMC_DATA_PART" ]; then
+		mkdir -p "$EMMC_OLD_DATA_MNT"
+		if [ "$EMMC_OLD_DATA_MOUNTED_BY_SCRIPT" -eq 0 ] &&
+			mount -o ro "$EMMC_DATA_PART" "$EMMC_OLD_DATA_MNT" >/dev/null 2>&1; then
+			EMMC_OLD_DATA_MOUNTED_BY_SCRIPT=1
+		fi
+		if [ -f "$EMMC_OLD_DATA_MNT${data_auth_path}" ]; then
+			src_file="$EMMC_OLD_DATA_MNT${data_auth_path}"
+		fi
+	fi
+
+	if [ -z "$src_file" ] && [ -b "$EMMC_ROOTFS_PART" ]; then
+		mkdir -p "$EMMC_OLD_ROOT_MNT"
+		if [ "$EMMC_OLD_ROOT_MOUNTED_BY_SCRIPT" -eq 0 ] &&
+			mount -o ro "$EMMC_ROOTFS_PART" "$EMMC_OLD_ROOT_MNT" >/dev/null 2>&1; then
+			EMMC_OLD_ROOT_MOUNTED_BY_SCRIPT=1
+		fi
+		if [ -f "$EMMC_OLD_ROOT_MNT${auth_path}" ]; then
+			src_file="$EMMC_OLD_ROOT_MNT${auth_path}"
+		fi
+	fi
+
+	if [ -z "$src_file" ] && [ -f "$auth_path" ]; then
+		src_file="$auth_path"
+	fi
+
+	if [ -n "$src_file" ]; then
+		AUTH_STAGING_FILE="$(mktemp /tmp/dfone-hardware-auth.XXXXXX)"
+		echo "Staging existing hardware authorization:"
+		echo "  source: $src_file"
+		echo "  staging: $AUTH_STAGING_FILE"
+		cp -a "$src_file" "$AUTH_STAGING_FILE"
+		sync
+	else
+		echo "No existing hardware authorization file to migrate: $auth_path"
+	fi
+}
+
 populate_data_calibration() {
 	local data_cal_dir
 
@@ -306,6 +359,21 @@ populate_data_calibration() {
 		copy_dir_contents "${DFONE_CALIBRATION_DIR%/}" "$data_cal_dir"
 	fi
 	sync
+}
+
+populate_data_auth() {
+	local data_auth_path
+
+	data_auth_path="$EMMC_DATA_MNT${DFONE_DATA_HARDWARE_AUTH_PATH%/}"
+	mkdir -p "$(dirname "$data_auth_path")"
+
+	if [ -n "$AUTH_STAGING_FILE" ] && [ -f "$AUTH_STAGING_FILE" ]; then
+		echo "Migrating hardware authorization to data partition:"
+		echo "  source: $AUTH_STAGING_FILE"
+		echo "  target: $data_auth_path"
+		cp -a "$AUTH_STAGING_FILE" "$data_auth_path"
+		sync
+	fi
 }
 
 find_mkfs_ext4() {
@@ -425,6 +493,7 @@ for f in BOOT.BIN Image devicetree.dtb dfone_system_top.bit uEnv-emmc.txt rootfs
 done
 
 stage_existing_calibration
+stage_existing_auth
 
 if [ "$SKIP_PARTITION" -eq 0 ]; then
 	require_cmd fdisk
@@ -455,6 +524,7 @@ fi
 
 mount_data_partition
 populate_data_calibration
+populate_data_auth
 
 if command -v blockdev >/dev/null 2>&1; then
 	rootfs_image_size="$(wc -c < "$SD_MNT/rootfs.ext4")"

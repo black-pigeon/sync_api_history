@@ -1,0 +1,8 @@
+config BR2_PACKAGE_DFONE_HARDWARE_AUTHD
+	bool "dfone-hardware-authd"
+	select BR2_PACKAGE_OPENSSL
+	select BR2_PACKAGE_LIBOPENSSL
+	help
+	  Small DFONE factory authorization TCP service. It exposes board
+	  key-material reading, authorization file installation and
+	  verification without SSH/SCP.

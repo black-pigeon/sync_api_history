@@ -4,6 +4,7 @@
 
 ```cpp
 #include "dfone/session.hpp"
+#include "dfone/maintenance.hpp"
 ```
 
 不要包含：
@@ -12,7 +13,7 @@
 #include "dfone/internal/..."
 ```
 
-Public API 的目标是提供稳定的“连接设备、配置采集参数、获取 IQ 数据”接口。校准表、工厂校准、相位补偿细节、DOA、GUI 绘图和内部调试接口不属于本手册范围。
+Public API 的目标是提供稳定的“连接设备、配置采集参数、获取 IQ 数据”和“客户可用板端维护”接口。生产、调试和内部维护接口不属于本手册范围。
 
 推荐用户优先使用直观对象式接口：
 
@@ -37,6 +38,9 @@ auto iq = dev.get_iq(65536);
 - 获取板端已校准/已补偿的 8 通道 IQ。
 - 获取未补偿的 8 通道 IQ。
 - 返回采集元数据和原始 CS16 payload。
+- 读取板卡 32 个 hex 字符唯一标识 `board_id`。
+- 读写板端 eth0 持久化 IP/MAC 配置。
+- eMMC/QSPI 固件 `.frm` 更新，并通过回调返回上传和刷写进度。
 - 通过 `last_error()` 获取最近错误说明。
 
 当前 Public API 保留但未实现：
@@ -59,8 +63,6 @@ cmake --build build -j
 
 ```text
 build/libdfone_host.a
-build/dfone_cli
-build/dfone_gui
 ```
 
 其中客户程序只需要链接：
@@ -522,7 +524,7 @@ bool set_sample_rate(std::uint32_t sample_rate_hz);
 注意：
 
 - `set_rx_lo()` 会使板端设置所有 RX LO，同时 active TX LO 也会跟随设置。
-- `set_rx_lo()` 在板端会触发 AD9361 MCS、FPGA baseband sync、校准表应用和内部校准。
+- `set_rx_lo()` 在板端会触发 AD9361 MCS、FPGA baseband sync 和必要的板端同步流程。
 - `set_sample_rate()` 在板端会更新所有 AD9361 的 RX/TX sampling frequency 和 RF bandwidth，并触发内部校准。
 
 #### 10.4.6 `capture_iq`
@@ -531,7 +533,7 @@ bool set_sample_rate(std::uint32_t sample_rate_hz);
 bool capture_iq(std::size_t frames, DfOneIqCapture &out);
 ```
 
-采集板端当前 active calibration table 和内部校准补偿后的同步 IQ。
+采集板端当前补偿状态下的同步 IQ。
 
 参数：
 
@@ -709,7 +711,7 @@ config.rx_gain_db = 30;
 session.configure(config);
 ```
 
-如果板端需要重新配置 ADF4002，当前 Public API 不暴露该接口；内部维护工具 `dfone_gui` 和 `dfone_cli configure-adf4002` 可以完成该动作。
+如果外部参考时钟无法锁定，请检查参考输入、线缆和板端启动日志。
 
 ## 14. 请求帧数和实际帧数
 
@@ -789,27 +791,77 @@ if (!session.capture_iq(frames, capture)) {
 
 - 板端 `init_ad9361_dfone` 已运行。
 - Host 能 ping 通板卡 IP。
-- 板端 active calibration table 已准备好，否则校准后 IQ 的一致性取决于板端当前默认补偿状态。
-- 使用外部参考时钟时，参考源和 ADF4002 锁定状态正确。
+- 板端补偿状态已准备好，否则同步 IQ 的一致性取决于板端当前默认补偿状态。
+- 使用外部参考时钟时，参考源和外部时钟锁定状态正确。
 
-## 18. Public API 与内部工具的区别
+## 18. Public API 范围
 
-| 功能 | Public API | 内部 GUI/CLI |
-| --- | --- | --- |
-| 连接设备 | 支持 | 支持 |
-| 配置 sample rate / RX LO / gain / ref clock | 支持 | 支持 |
-| 校准后 IQ 采集 | 支持 | 支持 |
-| 未补偿 IQ 采集 | 支持 | 支持 |
-| 工厂校准 internal/external IQ | 不暴露 | 支持 |
-| 校准表生成/保存 | 不暴露 | 支持 |
-| 板端 eMMC 校准表上传/下载 | 不暴露 | 支持 |
-| TX attenuation / TX calibration source | 不暴露 | 支持 |
-| ADF4002 重新配置 | 不暴露 | 支持 |
-| 相位差计算函数 | 不暴露 | 支持 |
-| DOA | 不暴露 | 支持 |
-| GUI 绘图 | 不暴露 | 支持 |
+Public API 覆盖客户侧常用能力：
 
-## 19. 最小检查清单
+| 功能 | Public API |
+| --- | --- |
+| 连接设备 | 支持 |
+| 配置 sample rate / RX LO / gain / ref clock | 支持 |
+| 同步 IQ 采集 | 支持 |
+| 未补偿 IQ 采集 | 支持 |
+| 32 hex 板卡唯一标识 | 支持 |
+| eth0 IP/MAC 配置 | 支持 |
+| eMMC/QSPI 固件更新 | 支持 |
+
+交付源码包只包含客户侧接口、传输层、用户 GUI/CLI 示例和构建脚本。
+
+## 19. 维护 API
+
+维护 API 入口：
+
+```cpp
+#include "dfone/maintenance.hpp"
+```
+
+示例：
+
+```cpp
+dfone::DfOneMaintenance maintenance("192.168.7.2");
+
+std::string board_id;
+if (maintenance.get_board_id(board_id)) {
+    std::cout << "board_id=" << board_id << "\n";
+}
+
+dfone::DfOneNetworkConfig net;
+net.mode = dfone::DfOneNetworkMode::kStatic;
+net.address = "192.168.1.10";
+net.netmask = "255.255.255.0";
+
+std::string output;
+if (!maintenance.set_network_config(net, output)) {
+    std::cerr << maintenance.last_error() << "\n";
+}
+```
+
+固件更新示例：
+
+```cpp
+dfone::DfOneFirmwareUpdateConfig update;
+update.target = dfone::DfOneFirmwareTarget::kEmmc;
+update.package_path = "dfone-emmc.frm";
+update.reboot_after = true;
+
+std::string output;
+maintenance.update_firmware(
+    update,
+    [](const dfone::DfOneFirmwareProgress &progress) {
+        std::cout << progress.percent << "% " << progress.stage << "\n";
+    },
+    output);
+```
+
+`get_board_id()` 返回由板端硬件身份材料派生的稳定 32 个 hex 字符字符串，
+可作为客户系统里的板卡唯一标识。它不会返回原始 UID/DNA。
+
+这部分只连接板端 firmware update TCP service，默认端口 `49312`。它只覆盖客户侧可用的板卡唯一标识、网口配置和固件更新能力。
+
+## 20. 最小检查清单
 
 如果无法采集 IQ，按下面顺序检查：
 
@@ -820,4 +872,4 @@ if (!session.capture_iq(frames, capture)) {
 5. `configure()` 是否成功。
 6. 请求 `frames` 是否过大，实际以 `capture.frames` 为准。
 7. 如果只在 `capture_iq()` 失败，检查板端 DMA 和 FPGA 采集链路。
-8. 如果外部参考相关失败，使用内部 GUI 或板端日志检查 ADF4002 和 `ref_clk_sel`。
+8. 如果外部参考相关失败，检查外部参考输入和板端日志。

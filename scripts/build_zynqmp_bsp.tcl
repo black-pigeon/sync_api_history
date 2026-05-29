@@ -7,6 +7,7 @@ set fsbl_stdio [lindex $argv 5]
 set pmufw_stdio [lindex $argv 6]
 set fsbl_boot_profile [lindex $argv 7]
 set fsbl_debug_level [lindex $argv 8]
+set pmufw_enable_efuse_access [lindex $argv 9]
 
 if {$fsbl_stdio eq ""} {
 	set fsbl_stdio "psu_uart_0"
@@ -22,6 +23,10 @@ if {$fsbl_boot_profile eq ""} {
 
 if {$fsbl_debug_level eq ""} {
 	set fsbl_debug_level "off"
+}
+
+if {$pmufw_enable_efuse_access eq ""} {
+	set pmufw_enable_efuse_access "0"
 }
 
 proc configure_fsbl_debug {cfg_path level} {
@@ -134,6 +139,33 @@ proc configure_fsbl_boot_profile {cfg_path profile} {
 	}
 }
 
+proc configure_pmufw_efuse_access {cfg_path enable} {
+	if {![file exists $cfg_path]} {
+		return
+	}
+
+	switch -- $enable {
+		0 -
+		false -
+		no -
+		off {
+			return
+		}
+		1 -
+		true -
+		yes -
+		on {
+			rewrite_file $cfg_path [list \
+				"#define ENABLE_EFUSE_ACCESS\t\t\t\t\t(0U)" "#define ENABLE_EFUSE_ACCESS\t\t\t\t\t(1U)" \
+				"#define ENABLE_EFUSE_ACCESS					(0U)" "#define ENABLE_EFUSE_ACCESS					(1U)" \
+			]
+		}
+		default {
+			error "unsupported PMUFW efuse access setting: $enable"
+		}
+	}
+}
+
 proc uart_baseaddr {inst} {
 	switch -- $inst {
 		psu_uart_0 { return 0xFF000000 }
@@ -181,7 +213,7 @@ proc export_elf {src_candidates dst} {
 }
 
 if {$hw eq "" || $out_dir eq "" || $fsbl_proc eq "" || $pmufw_proc eq ""} {
-	puts "usage: xsct build_zynqmp_bsp.tcl <hw.hdf|hw.xsa> <out_dir> <embeddedsw_repo> <fsbl_proc> <pmufw_proc> ?<fsbl_stdio>? ?<pmufw_stdio>? ?<fsbl_boot_profile>? ?<fsbl_debug_level>?"
+	puts "usage: xsct build_zynqmp_bsp.tcl <hw.hdf|hw.xsa> <out_dir> <embeddedsw_repo> <fsbl_proc> <pmufw_proc> ?<fsbl_stdio>? ?<pmufw_stdio>? ?<fsbl_boot_profile>? ?<fsbl_debug_level>? ?<pmufw_enable_efuse_access>?"
 	exit 1
 }
 
@@ -217,6 +249,7 @@ hsi::close_hw_design [hsi::current_hw_design]
 
 configure_fsbl_boot_profile [file join $fsbl_dir xfsbl_config.h] $fsbl_boot_profile
 configure_fsbl_debug [file join $fsbl_dir xfsbl_config.h] $fsbl_debug_level
+configure_pmufw_efuse_access [file join $pmufw_dir xpfw_config.h] $pmufw_enable_efuse_access
 relocate_fsbl_handoff [file join $fsbl_dir xfsbl_image_header.c]
 configure_stdio \
 	[file join $fsbl_dir zynqmp_fsbl_bsp fsbl_sw.mss] \

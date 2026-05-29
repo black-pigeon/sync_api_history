@@ -11,7 +11,7 @@ host_app/DFONE/
 当前工程同时服务两类使用场景：
 
 - 客户程序：只使用公开头文件 `dfone/session.hpp` 和静态库 `dfone_host`。
-- 内部工具：使用 `dfone/internal/*`，支持工厂校准、校准表维护、补偿验证、DOA、调试绘图和 GUI。
+- 内部工具：使用 `dfone/internal/*` 和静态库 `dfone_factory_host`，支持工厂校准、校准表维护、补偿验证、DOA、调试绘图和 GUI。
 
 ## 1. 总体定位
 
@@ -51,29 +51,32 @@ host_app/DFONE/
   public/include/dfone/
     session.hpp                         客户公开 API，稳定交付边界
 
-  internal/include/dfone/internal/
+  src/common/include/dfone/internal/
     protocol.hpp                        内部协议常量、命令地址、数据结构
     control_client.hpp                  TCP 控制通道封装
     stream_client.hpp                   TCP 数据通道封装
+    log.hpp                             内部日志辅助
+
+  src/
+    public/session.cpp                  public DfOneSession 的实现
+    transport/control_client.cpp        command socket、命令包、响应解析
+    transport/stream_client.cpp         data socket、IQ 包接收
+
+  factory/include/dfone/internal/
     dfone_host.hpp                      内部 Host/factory API
     iq_processing.hpp                   IQ 解包、相位计算、分析数据构建
     doa_processing.hpp                  DOA 配置、结果和估计入口
-    log.hpp                             内部日志辅助
 
-  internal/src/
-    device/
-      session.cpp                       public DfOneSession 的实现
-      dfone_host.cpp                    内部设备状态机、校准和采集流程
-    transport/
-      control_client.cpp                command socket、命令包、响应解析
-      stream_client.cpp                 data socket、IQ 包接收
-    processing/
-      iq_processing.cpp                 CS16 解析、相位估计
-      doa_processing.cpp                beamforming DOA
+  factory/src/
+    dfone_host.cpp                      内部设备状态机、校准和采集流程
+    iq_processing.cpp                   CS16 解析、相位估计
+    doa_processing.cpp                  beamforming DOA
 
-  internal/programs/
+  apps/
     cli/dfone_cli.cpp                   内部联调 CLI
-    gui/src/                            内部 ImGui GUI
+    calibration_gui/dfone_gui.cpp       内部校准/采集 GUI
+    factory_gui/dfone_factory_gui.cpp   内部维护 GUI
+    gui_common/                         内部 GUI 共用绘图和工具
 
   user_gui/
     src/user_cli.cpp                    只使用 public API 的客户 CLI 示例
@@ -111,7 +114,8 @@ flowchart TD
     UserCli --> Public
     UserGui --> Public
     Public --> SessionImpl
-    SessionImpl --> Host
+    SessionImpl --> Control
+    SessionImpl --> Stream
 
     InternalCli --> Host
     InternalGui --> Host
@@ -131,7 +135,8 @@ flowchart TD
 关键原则：
 
 - `public/include/dfone/session.hpp` 是客户交付边界。
-- `internal/include/dfone/internal/*` 是内部工具边界，不建议客户包含。
+- `src/common/include/dfone/internal/*` 是公开库私有通信层头文件，不作为客户 API 安装。
+- `factory/include/dfone/internal/*` 是内部工厂工具边界，不建议客户包含。
 - `DfOneSession` 隐藏 TCP 协议、校准表、phase counts、工厂校准和 GUI 细节。
 - `DfOneHost` 是内部功能入口，用于 GUI、CLI、工厂校准和调试。
 - GUI 是 Host API 的使用者，不拥有底层硬件协议。
@@ -142,9 +147,11 @@ flowchart TD
 
 | Target | 类型 | 说明 |
 | --- | --- | --- |
-| `dfone_host` | static library | Host SDK 核心库，包含 public facade 和 internal 实现 |
+| `dfone_host` | static library | 客户公开库，包含 public facade 和普通采集所需 TCP transport |
+| `dfone_factory_host` | static library | 内部工厂库，包含 `DfOneHost`、工厂校准、IQ/DOA processing 和完整内部控制命令 |
 | `dfone_cli` | executable | 内部 CLI，使用 `dfone/internal/dfone_host.hpp` |
-| `dfone_gui` | executable | 内部 ImGui GUI，使用内部 API、处理算法和校准表服务 |
+| `dfone_gui` | executable | 内部 ImGui 校准/采集 GUI，链接 `dfone_factory_host` |
+| `dfone_factory_gui` | executable | 内部维护 GUI，包含授权、固件更新和网口配置 |
 
 `user_gui/CMakeLists.txt` 定义：
 
@@ -160,7 +167,7 @@ dfone_host
 public/include/
 ```
 
-不会安装 `internal/include` 和内部 GUI/CLI 源码。
+不会安装 `dfone_factory_host`、`src/common/include`、`factory/include` 和内部 GUI/CLI 源码。
 
 ## 5. Public API 层
 
@@ -168,8 +175,10 @@ Public API 位于：
 
 ```text
 public/include/dfone/session.hpp
-internal/src/device/session.cpp
+src/public/session.cpp
 ```
+
+`DfOneSession` 直接使用普通采集所需的 `ControlClient` / `StreamClient` 命令，不依赖 `DfOneHost`。这样客户链接 `dfone_host` 时，静态库中不会带出 `run_calibration_once()`、校准表读写、硬件授权或固件维护入口。
 
 公开类型：
 
@@ -217,8 +226,8 @@ Public API 不暴露：
 内部 Host 入口：
 
 ```text
-internal/include/dfone/internal/dfone_host.hpp
-internal/src/device/dfone_host.cpp
+factory/include/dfone/internal/dfone_host.hpp
+factory/src/dfone_host.cpp
 ```
 
 `DfOneHost` 负责把较高层的“采集/校准/配置”动作编排成一组 `ControlClient` 命令和 `StreamClient` 数据接收。
@@ -257,8 +266,8 @@ internal/src/device/dfone_host.cpp
 `ControlClient` 位于：
 
 ```text
-internal/include/dfone/internal/control_client.hpp
-internal/src/transport/control_client.cpp
+src/common/include/dfone/internal/control_client.hpp
+src/transport/control_client.cpp
 ```
 
 职责：
@@ -299,8 +308,8 @@ timestamp   = 0
 `StreamClient` 位于：
 
 ```text
-internal/include/dfone/internal/stream_client.hpp
-internal/src/transport/stream_client.cpp
+src/common/include/dfone/internal/stream_client.hpp
+src/transport/stream_client.cpp
 ```
 
 职责：
@@ -329,7 +338,7 @@ read response on 49208
 内部协议定义位于：
 
 ```text
-internal/include/dfone/internal/protocol.hpp
+src/common/include/dfone/internal/protocol.hpp
 ```
 
 常量：
@@ -527,7 +536,9 @@ internal_phase[7] external_phase[7] switch_phase_delta[7]
 内部 GUI 位于：
 
 ```text
-internal/programs/gui/src/
+apps/calibration_gui/
+apps/factory_gui/
+apps/gui_common/
 ```
 
 主要职责：
@@ -602,10 +613,9 @@ user_gui/src/user_gui.cpp
 内部工具包才包含：
 
 ```text
-internal/include/
-internal/src/
-internal/programs/gui/
-internal/programs/cli/
+src/common/include/
+factory/
+apps/
 HOST_GUI_API_BOUNDARY.md
 FUNCTIONAL_PLAN.md
 ```

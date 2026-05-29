@@ -36,6 +36,7 @@ file(GLOB NO_OS_SRC CONFIGURE_DEPENDS lib/no_os/*.c)
 
 add_executable(init_ad9361
     main.c
+    dfone_hardware_auth.c
     dfone_cal_table.c
     dfone_cal_table_service.c
     ${AD9361_SRC}
@@ -57,8 +58,10 @@ target_include_directories(init_ad9361 PRIVATE
 )
 
 find_package(Threads REQUIRED)
+find_package(OpenSSL REQUIRED)
 
 target_link_libraries(init_ad9361 PRIVATE
     Threads::Threads
+    OpenSSL::Crypto
     m
 )

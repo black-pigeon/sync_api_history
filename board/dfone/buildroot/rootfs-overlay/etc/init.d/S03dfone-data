@@ -5,6 +5,8 @@ ROOTFS_PART="${DFONE_ROOTFS_PART:-${EMMC_ROOTFS_PART:-/dev/mmcblk0p2}}"
 DATA_MNT="${DFONE_DATA_MNT:-/data}"
 CAL_DIR="${DFONE_CALIBRATION_DIR:-/etc/dfone/calibration}"
 DATA_CAL_DIR="${DFONE_DATA_CALIBRATION_DIR:-/data/dfone/calibration}"
+AUTH_FILE="${DFONE_HARDWARE_AUTH_PATH:-/etc/dfone/hardware-auth.txt}"
+DATA_AUTH_FILE="${DFONE_DATA_HARDWARE_AUTH_PATH:-/data/dfone/auth/hardware-auth.txt}"
 
 is_mounted_at() {
 	awk -v mnt="$1" '$2 == mnt { found = 1 } END { exit found ? 0 : 1 }' /proc/mounts
@@ -29,6 +31,26 @@ copy_defaults_if_empty() {
 	fi
 }
 
+restore_auth_from_data() {
+	mkdir -p "$(dirname "$DATA_AUTH_FILE")" "$(dirname "$AUTH_FILE")"
+
+	if [ ! -f "$DATA_AUTH_FILE" ] && [ -f "$AUTH_FILE" ]; then
+		cp -a "$AUTH_FILE" "$DATA_AUTH_FILE"
+		sync
+	fi
+
+	if [ -f "$DATA_AUTH_FILE" ]; then
+		if is_mounted_at "$AUTH_FILE"; then
+			return 0
+		fi
+		touch "$AUTH_FILE"
+		mount --bind "$DATA_AUTH_FILE" "$AUTH_FILE" || {
+			echo "Failed to bind DFONE hardware auth: $DATA_AUTH_FILE -> $AUTH_FILE" >&2
+			cp -a "$DATA_AUTH_FILE" "$AUTH_FILE" || true
+		}
+	fi
+}
+
 start() {
 	if ! root_is_emmc; then
 		return 0
@@ -49,6 +71,7 @@ start() {
 
 	mkdir -p "$DATA_CAL_DIR" "$CAL_DIR"
 	copy_defaults_if_empty
+	restore_auth_from_data
 
 	if ! is_mounted_at "$CAL_DIR"; then
 		mount --bind "$DATA_CAL_DIR" "$CAL_DIR" || {
@@ -59,6 +82,7 @@ start() {
 }
 
 stop() {
+	umount "$AUTH_FILE" >/dev/null 2>&1 || true
 	umount "$CAL_DIR" >/dev/null 2>&1 || true
 	umount "$DATA_MNT" >/dev/null 2>&1 || true
 }

@@ -6,6 +6,7 @@
 #include "backends/imgui_impl_opengl3.h"
 #include "imgui.h"
 
+#include "dfone/maintenance.hpp"
 #include "dfone/session.hpp"
 
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <string>
@@ -32,6 +34,8 @@ constexpr std::size_t kPreviewPhaseBlocks = 256;
 constexpr std::size_t kPreviewPhaseBlockFrames = 2048;
 constexpr std::size_t kChannelCount = dfone::kDfOneApiChannelCount;
 constexpr double kPi = 3.14159265358979323846;
+
+namespace fs = std::filesystem;
 
 constexpr ImU32 kChannelColors[kChannelCount] = {
     IM_COL32(238, 95, 91, 255),
@@ -71,12 +75,30 @@ struct AppState {
     int record_length_mb = 4;
     bool record_has_ssd = false;
     char record_output_path[kTextBufLen] = "dfone_record.cs16";
+    int firmware_update_port = dfone::kDfOneFirmwareUpdatePort;
+    int board_network_mode = 0;
+    char board_network_mac[kTextBufLen] = "";
+    char board_network_ip[kTextBufLen] = "192.168.1.10";
+    char board_network_netmask[kTextBufLen] = "255.255.255.0";
+    char board_network_gateway[kTextBufLen] = "";
+    char board_network_dns[kTextBufLen] = "";
+    char emmc_firmware_path[kTextBufLen] = "build/dfone/firmware/dfone-emmc.frm";
+    char qspi_firmware_path[kTextBufLen] = "build/dfone/firmware/dfone-qspi.frm";
+    bool firmware_update_reboot_after = true;
     bool busy = false;
     bool connected = false;
     bool capture_continuous_running = false;
     bool capture_continuous_cancel = false;
     std::uint64_t capture_continuous_iterations = 0;
     PendingControlUpdate pending_control_update{};
+    bool firmware_update_running = false;
+    double firmware_update_progress = 0.0;
+    std::string firmware_update_stage;
+    std::string board_id;
+    std::string maintenance_output;
+    bool has_pending_network_config = false;
+    dfone::DfOneNetworkConfig pending_network_config;
+    std::string pending_network_raw_config;
     std::string status = "Idle";
     std::string error;
     dfone::DfOneIqCapture last_capture;
@@ -106,6 +128,16 @@ struct AppSnapshot {
     int record_length_mb = 4;
     bool record_has_ssd = false;
     std::string record_output_path;
+    int firmware_update_port = dfone::kDfOneFirmwareUpdatePort;
+    int board_network_mode = 0;
+    std::string board_network_mac;
+    std::string board_network_ip;
+    std::string board_network_netmask;
+    std::string board_network_gateway;
+    std::string board_network_dns;
+    std::string emmc_firmware_path;
+    std::string qspi_firmware_path;
+    bool firmware_update_reboot_after = true;
 };
 
 struct AppUiSnapshot {
@@ -126,6 +158,16 @@ struct AppUiSnapshot {
     std::array<std::array<float, kPreviewPhaseBlocks>, kChannelCount> phase_deg{};
     std::size_t preview_count = 0;
     std::size_t phase_count = 0;
+    bool firmware_update_running = false;
+    double firmware_update_progress = 0.0;
+    std::string firmware_update_stage;
+    std::string board_id;
+    std::string maintenance_output;
+};
+
+struct FilePickerState {
+    fs::path current_dir;
+    std::string error;
 };
 
 void apply_style()
@@ -239,6 +281,249 @@ std::uint32_t sample_rate_hz_from_msps(double msps)
 std::uint64_t rx_lo_hz_from_mhz(double mhz)
 {
     return static_cast<std::uint64_t>(std::max(0.0, mhz * 1.0e6));
+}
+
+std::string path_for_input(const fs::path &path)
+{
+    std::error_code ec;
+    const auto absolute_path = fs::absolute(path, ec);
+    const auto &candidate = ec ? path : absolute_path;
+    const auto cwd = fs::current_path(ec);
+    if (!ec) {
+        const auto relative_path = fs::relative(candidate, cwd, ec);
+        if (!ec && !relative_path.empty()) {
+            const auto rel = relative_path.generic_string();
+            if (rel.rfind("..", 0) != 0) {
+                return rel;
+            }
+        }
+    }
+    return candidate.generic_string();
+}
+
+void copy_path_to_buffer(const std::string &path, char *target, std::size_t target_size)
+{
+    if (!target || target_size == 0) {
+        return;
+    }
+    std::snprintf(target, target_size, "%s", path.c_str());
+}
+
+bool is_existing_directory(const fs::path &path)
+{
+    std::error_code ec;
+    return fs::is_directory(path, ec) && !ec;
+}
+
+fs::path nearest_existing_parent(fs::path path)
+{
+    while (!path.empty()) {
+        if (is_existing_directory(path)) {
+            return path;
+        }
+        const auto parent = path.parent_path();
+        if (parent.empty() || parent == path) {
+            break;
+        }
+        path = parent;
+    }
+    return {};
+}
+
+int existing_relative_prefix_count(const fs::path &root, const fs::path &relative_path)
+{
+    int count = 0;
+    fs::path probe = root;
+    for (const auto &part : relative_path) {
+        if (part == "." || part.empty()) {
+            continue;
+        }
+        if (part == "..") {
+            return -1;
+        }
+        probe /= part;
+        if (!is_existing_directory(probe)) {
+            break;
+        }
+        ++count;
+    }
+    return count;
+}
+
+fs::path picker_start_dir_for_text(const char *current_text)
+{
+    std::error_code ec;
+    const auto cwd = fs::current_path(ec);
+    const fs::path fallback = ec ? fs::path(".") : cwd;
+    const fs::path current_path(current_text ? current_text : "");
+    if (current_path.empty()) {
+        return fallback;
+    }
+
+    const fs::path base = current_path.has_parent_path()
+                              ? current_path.parent_path()
+                              : fs::path();
+    if (base.empty()) {
+        return fallback;
+    }
+
+    if (base.is_absolute()) {
+        const auto exact = fs::absolute(base, ec);
+        if (!ec && is_existing_directory(exact)) {
+            return exact;
+        }
+        const auto parent = nearest_existing_parent(exact);
+        return parent.empty() ? fallback : parent;
+    }
+
+    std::vector<fs::path> roots;
+    for (fs::path root = fallback; !root.empty();) {
+        roots.push_back(root);
+        const auto parent = root.parent_path();
+        if (parent.empty() || parent == root) {
+            break;
+        }
+        root = parent;
+    }
+
+    for (const auto &root : roots) {
+        const auto candidate = root / base;
+        if (is_existing_directory(candidate)) {
+            return candidate;
+        }
+    }
+
+    int best_match = -1;
+    fs::path best_dir;
+    for (const auto &root : roots) {
+        const int match = existing_relative_prefix_count(root, base);
+        const auto candidate = nearest_existing_parent(root / base);
+        if (!candidate.empty() && match > best_match) {
+            best_match = match;
+            best_dir = candidate;
+        }
+    }
+
+    return best_dir.empty() ? fallback : best_dir;
+}
+
+void open_file_picker_for_current_text(FilePickerState &picker, const char *current_text)
+{
+    picker.current_dir = picker_start_dir_for_text(current_text);
+    picker.error.clear();
+}
+
+void draw_file_picker_popup(const char *popup_id,
+                            FilePickerState &state,
+                            char *target,
+                            std::size_t target_size)
+{
+    if (!ImGui::BeginPopupModal(popup_id, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        return;
+    }
+
+    if (state.current_dir.empty()) {
+        std::error_code ec;
+        state.current_dir = fs::current_path(ec);
+        if (ec) {
+            state.current_dir = ".";
+            state.error = ec.message();
+        }
+    } else if (!is_existing_directory(state.current_dir)) {
+        const auto parent = nearest_existing_parent(state.current_dir);
+        state.current_dir = parent.empty() ? fs::path(".") : parent;
+    }
+
+    ImGui::TextUnformatted("Current Directory");
+    ImGui::TextWrapped("%s", state.current_dir.generic_string().c_str());
+    if (ImGui::Button("Up", ImVec2(90, 0))) {
+        const auto parent = state.current_dir.parent_path();
+        if (!parent.empty()) {
+            state.current_dir = parent;
+        }
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Use Current Text", ImVec2(150, 0))) {
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Cancel", ImVec2(90, 0))) {
+        ImGui::CloseCurrentPopup();
+    }
+
+    std::vector<fs::directory_entry> dirs;
+    std::vector<fs::directory_entry> files;
+    std::error_code ec;
+    for (const auto &entry : fs::directory_iterator(state.current_dir, ec)) {
+        std::error_code type_ec;
+        if (entry.is_directory(type_ec)) {
+            dirs.push_back(entry);
+        } else if (!type_ec && entry.is_regular_file(type_ec)) {
+            files.push_back(entry);
+        }
+    }
+    if (ec) {
+        state.error = ec.message();
+    } else {
+        state.error.clear();
+    }
+
+    auto by_name = [](const fs::directory_entry &a, const fs::directory_entry &b) {
+        return a.path().filename().generic_string() < b.path().filename().generic_string();
+    };
+    std::sort(dirs.begin(), dirs.end(), by_name);
+    std::sort(files.begin(), files.end(), by_name);
+
+    ImGui::Separator();
+    ImGui::BeginChild("file_list", ImVec2(620, 360), true);
+    for (const auto &dir : dirs) {
+        const auto label = std::string("[") + dir.path().filename().generic_string() + "]";
+        if (ImGui::Selectable(label.c_str(), false)) {
+            state.current_dir = dir.path();
+        }
+    }
+    for (const auto &file : files) {
+        const auto name = file.path().filename().generic_string();
+        if (ImGui::Selectable(name.c_str(), false)) {
+            copy_path_to_buffer(path_for_input(file.path()), target, target_size);
+            ImGui::CloseCurrentPopup();
+        }
+    }
+    ImGui::EndChild();
+
+    if (!state.error.empty()) {
+        ImGui::TextColored(ImVec4(1.0f, 0.35f, 0.25f, 1.0f),
+                           "File browser error: %s",
+                           state.error.c_str());
+    }
+
+    ImGui::EndPopup();
+}
+
+void draw_path_picker(const char *label,
+                      const char *popup_id,
+                      char *target,
+                      std::size_t target_size,
+                      FilePickerState &picker)
+{
+    const float button_width = 95.0f;
+    const float label_width = ImGui::CalcTextSize(label).x;
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float input_width =
+        std::max(170.0f, ImGui::GetContentRegionAvail().x - button_width -
+                             label_width - spacing * 3.0f);
+    ImGui::PushItemWidth(input_width);
+    ImGui::InputText((std::string("##") + popup_id).c_str(), target, target_size);
+    ImGui::PopItemWidth();
+    ImGui::SameLine();
+    if (ImGui::Button((std::string("Browse##") + popup_id).c_str(),
+                      ImVec2(button_width, 0))) {
+        open_file_picker_for_current_text(picker, target);
+        ImGui::OpenPopup(popup_id);
+    }
+    ImGui::SameLine();
+    ImGui::TextUnformatted(label);
+    draw_file_picker_popup(popup_id, picker, target, target_size);
 }
 
 struct PlotView {
@@ -777,6 +1062,64 @@ dfone::DfOneRecordConfig make_record_config(const AppSnapshot &snapshot)
     return config;
 }
 
+dfone::DfOneMaintenanceEndpoint make_maintenance_endpoint(const AppSnapshot &snapshot)
+{
+    dfone::DfOneMaintenanceEndpoint endpoint;
+    endpoint.device_ip = snapshot.device_ip;
+    endpoint.firmware_update_port =
+        static_cast<std::uint16_t>(std::max(1, std::min(65535,
+                                                        snapshot.firmware_update_port)));
+    return endpoint;
+}
+
+dfone::DfOneNetworkConfig make_network_config(const AppSnapshot &snapshot)
+{
+    dfone::DfOneNetworkConfig config;
+    if (snapshot.board_network_mode == 1) {
+        config.mode = dfone::DfOneNetworkMode::kDhcp;
+    } else if (snapshot.board_network_mode == 2) {
+        config.mode = dfone::DfOneNetworkMode::kDisabled;
+    } else {
+        config.mode = dfone::DfOneNetworkMode::kStatic;
+    }
+    config.mac = snapshot.board_network_mac;
+    config.address = snapshot.board_network_ip.empty() ? "192.168.1.10"
+                                                       : snapshot.board_network_ip;
+    config.netmask = snapshot.board_network_netmask.empty() ? "255.255.255.0"
+                                                            : snapshot.board_network_netmask;
+    config.gateway = snapshot.board_network_gateway;
+    config.dns = snapshot.board_network_dns;
+    return config;
+}
+
+void copy_string_to_buffer(const std::string &text, char *target, std::size_t target_size)
+{
+    if (!target || target_size == 0) {
+        return;
+    }
+    std::snprintf(target, target_size, "%s", text.c_str());
+}
+
+void apply_network_config_to_app(AppState &app, const dfone::DfOneNetworkConfig &config)
+{
+    if (config.mode == dfone::DfOneNetworkMode::kDhcp) {
+        app.board_network_mode = 1;
+    } else if (config.mode == dfone::DfOneNetworkMode::kDisabled) {
+        app.board_network_mode = 2;
+    } else {
+        app.board_network_mode = 0;
+    }
+    copy_string_to_buffer(config.mac, app.board_network_mac, sizeof(app.board_network_mac));
+    copy_string_to_buffer(config.address, app.board_network_ip, sizeof(app.board_network_ip));
+    copy_string_to_buffer(config.netmask,
+                          app.board_network_netmask,
+                          sizeof(app.board_network_netmask));
+    copy_string_to_buffer(config.gateway,
+                          app.board_network_gateway,
+                          sizeof(app.board_network_gateway));
+    copy_string_to_buffer(config.dns, app.board_network_dns, sizeof(app.board_network_dns));
+}
+
 AppSnapshot snapshot_app(const AppState &app)
 {
     AppSnapshot snapshot;
@@ -795,6 +1138,16 @@ AppSnapshot snapshot_app(const AppState &app)
     snapshot.record_length_mb = app.record_length_mb;
     snapshot.record_has_ssd = app.record_has_ssd;
     snapshot.record_output_path = app.record_output_path;
+    snapshot.firmware_update_port = app.firmware_update_port;
+    snapshot.board_network_mode = app.board_network_mode;
+    snapshot.board_network_mac = app.board_network_mac;
+    snapshot.board_network_ip = app.board_network_ip;
+    snapshot.board_network_netmask = app.board_network_netmask;
+    snapshot.board_network_gateway = app.board_network_gateway;
+    snapshot.board_network_dns = app.board_network_dns;
+    snapshot.emmc_firmware_path = app.emmc_firmware_path;
+    snapshot.qspi_firmware_path = app.qspi_firmware_path;
+    snapshot.firmware_update_reboot_after = app.firmware_update_reboot_after;
     return snapshot;
 }
 
@@ -819,6 +1172,11 @@ AppUiSnapshot snapshot_ui(AppState &app)
     snapshot.phase_deg = app.phase_deg;
     snapshot.preview_count = app.preview_count;
     snapshot.phase_count = app.phase_count;
+    snapshot.firmware_update_running = app.firmware_update_running;
+    snapshot.firmware_update_progress = app.firmware_update_progress;
+    snapshot.firmware_update_stage = app.firmware_update_stage;
+    snapshot.board_id = app.board_id;
+    snapshot.maintenance_output = app.maintenance_output;
     return snapshot;
 }
 
@@ -832,6 +1190,24 @@ bool input_double_commit(const char *label, double *value)
 {
     ImGui::InputDouble(label, value, 0.0, 0.0, "%.6f");
     return ImGui::IsItemDeactivatedAfterEdit();
+}
+
+void consume_pending_network_config(AppState &app)
+{
+    dfone::DfOneNetworkConfig config;
+    bool has_config = false;
+    {
+        std::lock_guard<std::mutex> lock(app.mutex);
+        if (app.has_pending_network_config) {
+            config = app.pending_network_config;
+            app.pending_network_raw_config.clear();
+            app.has_pending_network_config = false;
+            has_config = true;
+        }
+    }
+    if (has_config) {
+        apply_network_config_to_app(app, config);
+    }
 }
 
 template <typename Fn>
@@ -1099,6 +1475,132 @@ void set_rx_gain(AppState &app, std::uint32_t value)
     });
 }
 
+void read_firmware_status(AppState &app, const AppSnapshot &snapshot)
+{
+    start_worker(app, "Checking firmware update service", [snapshot, &app](std::string &error) {
+        dfone::DfOneMaintenance maintenance(make_maintenance_endpoint(snapshot));
+        std::string output;
+        if (!maintenance.read_firmware_status(output)) {
+            error = maintenance.last_error();
+            return false;
+        }
+
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.maintenance_output = output;
+        return true;
+    });
+}
+
+void read_board_id(AppState &app, const AppSnapshot &snapshot)
+{
+    start_worker(app, "Reading board ID", [snapshot, &app](std::string &error) {
+        dfone::DfOneMaintenance maintenance(make_maintenance_endpoint(snapshot));
+        std::string board_id;
+        if (!maintenance.get_board_id(board_id)) {
+            error = maintenance.last_error();
+            return false;
+        }
+
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.board_id = board_id;
+        app.maintenance_output = "board_id=" + board_id + "\n";
+        return true;
+    });
+}
+
+void read_network_config(AppState &app, const AppSnapshot &snapshot)
+{
+    start_worker(app, "Reading ethernet config", [snapshot, &app](std::string &error) {
+        dfone::DfOneMaintenance maintenance(make_maintenance_endpoint(snapshot));
+        dfone::DfOneNetworkConfig config;
+        std::string raw_config;
+        if (!maintenance.get_network_config(config, raw_config)) {
+            error = maintenance.last_error();
+            return false;
+        }
+
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.pending_network_config = config;
+        app.pending_network_raw_config = raw_config.empty()
+                                             ? dfone::serialize_network_config(config)
+                                             : raw_config;
+        app.has_pending_network_config = true;
+        app.maintenance_output =
+            raw_config.empty()
+                ? "No persistent eth0 config; using default static 192.168.1.10/24.\n"
+                : raw_config;
+        return true;
+    });
+}
+
+void apply_network_config(AppState &app, const AppSnapshot &snapshot)
+{
+    start_worker(app, "Writing ethernet config", [snapshot, &app](std::string &error) {
+        dfone::DfOneMaintenance maintenance(make_maintenance_endpoint(snapshot));
+        std::string output;
+        if (!maintenance.set_network_config(make_network_config(snapshot), output)) {
+            error = maintenance.last_error();
+            return false;
+        }
+
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.maintenance_output = output + "Ethernet config written. Reboot board to apply.\n";
+        return true;
+    });
+}
+
+void update_firmware(AppState &app,
+                     const AppSnapshot &snapshot,
+                     dfone::DfOneFirmwareTarget target)
+{
+    const bool qspi = target == dfone::DfOneFirmwareTarget::kQspi;
+    start_worker(app,
+                 qspi ? "Updating QSPI firmware" : "Updating eMMC firmware",
+                 [snapshot, target, qspi, &app](std::string &error) {
+        {
+            std::lock_guard<std::mutex> lock(app.mutex);
+            app.firmware_update_running = true;
+            app.firmware_update_progress = 0.0;
+            app.firmware_update_stage =
+                qspi ? "Starting QSPI firmware update" : "Starting eMMC firmware update";
+            app.maintenance_output.clear();
+        }
+
+        dfone::DfOneFirmwareUpdateConfig config;
+        config.target = target;
+        config.package_path = qspi ? snapshot.qspi_firmware_path
+                                   : snapshot.emmc_firmware_path;
+        config.reboot_after = snapshot.firmware_update_reboot_after;
+
+        dfone::DfOneMaintenance maintenance(make_maintenance_endpoint(snapshot));
+        std::string output;
+        const bool ok = maintenance.update_firmware(
+            config,
+            [&app](const dfone::DfOneFirmwareProgress &progress) {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                app.firmware_update_progress = progress.fraction;
+                app.firmware_update_stage = progress.stage;
+                if (!progress.output.empty()) {
+                    app.maintenance_output = progress.output;
+                }
+            },
+            output);
+
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.firmware_update_running = false;
+        if (!ok) {
+            error = maintenance.last_error();
+            app.maintenance_output = output.empty() ? error : output;
+            return false;
+        }
+        app.firmware_update_progress = 1.0;
+        app.firmware_update_stage =
+            qspi ? "QSPI firmware update complete" : "eMMC firmware update complete";
+        app.maintenance_output = output;
+        return true;
+    });
+}
+
 void start_continuous_capture(AppState &app, const AppSnapshot &snapshot)
 {
     start_worker(app, "Continuous IQ Capture", [snapshot, &app](std::string &error) {
@@ -1218,6 +1720,8 @@ int main()
     ImGui_ImplOpenGL3_Init("#version 330");
 
     AppState app;
+    FilePickerState emmc_firmware_picker;
+    FilePickerState qspi_firmware_picker;
     while (!glfwWindowShouldClose(window)) {
         join_worker_if_idle(app);
         glfwPollEvents();
@@ -1225,6 +1729,7 @@ int main()
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
+        consume_pending_network_config(app);
         const AppUiSnapshot ui = snapshot_ui(app);
 
         const ImGuiViewport *viewport = ImGui::GetMainViewport();
@@ -1372,6 +1877,84 @@ int main()
         ImGui::InputText("Record Output", app.record_output_path, sizeof(app.record_output_path));
         if (ImGui::Button("Start IQ Record", ImVec2(210, 0)) && !ui.busy && ui.connected) {
             record_iq(app, snapshot_app(app));
+        }
+
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Text("Board Maintenance");
+        ImGui::InputInt("Firmware TCP Port", &app.firmware_update_port);
+        app.firmware_update_port =
+            std::max(1, std::min(65535, app.firmware_update_port));
+        if (ImGui::Button("Check Update Service", ImVec2(190, 0)) && !ui.busy) {
+            read_firmware_status(app, snapshot_app(app));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Read Board ID", ImVec2(145, 0)) && !ui.busy) {
+            read_board_id(app, snapshot_app(app));
+        }
+        ImGui::TextDisabled("Board ID: %s",
+                            ui.board_id.empty() ? "not read" : ui.board_id.c_str());
+
+        ImGui::Spacing();
+        ImGui::Text("Ethernet");
+        ImGui::Combo("eth0 Mode", &app.board_network_mode, "Static IP\0DHCP\0Disabled\0");
+        app.board_network_mode = std::max(0, std::min(2, app.board_network_mode));
+        ImGui::InputText("eth0 MAC", app.board_network_mac, sizeof(app.board_network_mac));
+        if (app.board_network_mode == 0) {
+            ImGui::InputText("eth0 IP", app.board_network_ip, sizeof(app.board_network_ip));
+            ImGui::InputText("eth0 Netmask",
+                             app.board_network_netmask,
+                             sizeof(app.board_network_netmask));
+            ImGui::InputText("eth0 Gateway",
+                             app.board_network_gateway,
+                             sizeof(app.board_network_gateway));
+            ImGui::InputText("eth0 DNS", app.board_network_dns, sizeof(app.board_network_dns));
+        }
+        if (ImGui::Button("Read Ethernet Config", ImVec2(190, 0)) && !ui.busy) {
+            read_network_config(app, snapshot_app(app));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Apply Ethernet Config", ImVec2(205, 0)) && !ui.busy) {
+            apply_network_config(app, snapshot_app(app));
+        }
+
+        ImGui::Spacing();
+        ImGui::Text("Firmware");
+        ImGui::Checkbox("Reboot After Update", &app.firmware_update_reboot_after);
+        draw_path_picker("eMMC .frm",
+                         "Select eMMC Firmware Package",
+                         app.emmc_firmware_path,
+                         sizeof(app.emmc_firmware_path),
+                         emmc_firmware_picker);
+        draw_path_picker("QSPI .frm",
+                         "Select QSPI Firmware Package",
+                         app.qspi_firmware_path,
+                         sizeof(app.qspi_firmware_path),
+                         qspi_firmware_picker);
+        if (ImGui::Button("Update eMMC Firmware", ImVec2(210, 0)) && !ui.busy) {
+            update_firmware(app, snapshot_app(app), dfone::DfOneFirmwareTarget::kEmmc);
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Update QSPI Firmware", ImVec2(210, 0)) && !ui.busy) {
+            update_firmware(app, snapshot_app(app), dfone::DfOneFirmwareTarget::kQspi);
+        }
+        if (ui.firmware_update_running || ui.firmware_update_progress > 0.0) {
+            const float fraction =
+                static_cast<float>(std::max(0.0,
+                                            std::min(1.0,
+                                                     ui.firmware_update_progress)));
+            char overlay[160];
+            std::snprintf(overlay,
+                          sizeof(overlay),
+                          "%.1f%%  %s",
+                          ui.firmware_update_progress * 100.0,
+                          ui.firmware_update_stage.empty()
+                              ? "Firmware update"
+                              : ui.firmware_update_stage.c_str());
+            ImGui::ProgressBar(fraction, ImVec2(-1, 0), overlay);
+        }
+        if (!ui.maintenance_output.empty()) {
+            ImGui::TextWrapped("%s", ui.maintenance_output.c_str());
         }
         ImGui::EndChild();
 

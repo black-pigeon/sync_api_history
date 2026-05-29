@@ -1,0 +1,44 @@
+#!/bin/sh
+
+DAEMON="/usr/sbin/dfone-hardware-authd"
+PIDFILE="/var/run/dfone-hardware-authd.pid"
+PORT="${DFONE_HARDWARE_AUTH_PORT:-49311}"
+AUTH_PATH="${DFONE_HARDWARE_AUTH_PATH:-/etc/dfone/hardware-auth.txt}"
+DATA_AUTH_PATH="${DFONE_DATA_HARDWARE_AUTH_PATH:-/data/dfone/auth/hardware-auth.txt}"
+
+start() {
+	[ -x "$DAEMON" ] || exit 0
+	if [ -f "$DATA_AUTH_PATH" ]; then
+		AUTH_PATH="$DATA_AUTH_PATH"
+	fi
+	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+		return 0
+	fi
+	echo "Starting DFONE hardware authorization service"
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- -p "$PORT" -f "$AUTH_PATH"
+}
+
+stop() {
+	echo "Stopping DFONE hardware authorization service"
+	start-stop-daemon -K -q -p "$PIDFILE"
+	rm -f "$PIDFILE"
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart|reload)
+		stop
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
+
+exit 0

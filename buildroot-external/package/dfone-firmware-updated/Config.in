@@ -1,0 +1,6 @@
+config BR2_PACKAGE_DFONE_FIRMWARE_UPDATED
+	bool "dfone-firmware-updated"
+	select BR2_PACKAGE_DFONE_BOARD_ID
+	help
+	  DFONE board-side TCP firmware update service. It receives DFONE .frm
+	  packages and invokes /usr/sbin/dfone-firmware-update for eMMC or QSPI.

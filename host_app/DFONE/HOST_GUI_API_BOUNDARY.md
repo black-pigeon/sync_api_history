@@ -9,7 +9,7 @@
 当前已经新增基础 API facade：
 
 - `public/include/dfone/session.hpp`
-- `internal/src/device/session.cpp`
+- `src/public/session.cpp`
 
 客户侧和内部普通采集流程都应优先包含 `dfone/session.hpp`，不要直接依赖内部头文件
 `dfone/internal/dfone_host.hpp`。
@@ -17,9 +17,9 @@
 源码目录已经按交付边界拆分：
 
 - `public/include/dfone/`：客户可交付 API 头文件。
-- `internal/include/dfone/internal/`：内部 host、协议、transport、processing 头文件。
-- `internal/src/`：内部实现。
-- `internal/programs/gui/` 和 `internal/programs/cli/`：内部 GUI 与联调工具。
+- `src/`：公开库实现和普通采集所需 TCP transport。
+- `factory/`：内部 host、工厂校准、IQ/DOA processing 和测试。
+- `apps/`：内部 GUI 与联调工具。
 
 ## 目标分层
 
@@ -50,10 +50,10 @@
 
 主要位置：
 
-- `internal/include/dfone/internal/`
-- `internal/src/device/`
-- `internal/src/transport/`
-- `internal/src/processing/`
+- `src/common/include/dfone/internal/`
+- `src/transport/`
+- `factory/include/dfone/internal/`
+- `factory/src/`
 
 连接与硬件交互层负责把 C++ 调用转换成板端控制命令和 IQ 数据流。这里可以包含校准表和相位计算所需的底层能力，但这些内容不等于基础 API，也不直接面向客户。
 
@@ -108,7 +108,7 @@
 主要位置：
 
 - `public/include/dfone/session.hpp`
-- `internal/src/device/session.cpp`
+- `src/public/session.cpp`
 
 基础 API 层是用户程序和内部 API 共同使用的设备访问入口。
 
@@ -280,10 +280,11 @@ struct DfOneCaptureConfig {
 
 主要位置：
 
-- `internal/programs/gui/src/dfone_gui.cpp`
-- `internal/programs/gui/src/dfone_gui_common.hpp`
-- `internal/programs/gui/src/dfone_gui_utils.cpp`
-- `internal/programs/gui/src/dfone_gui_plots.cpp`
+- `apps/calibration_gui/dfone_gui.cpp`
+- `apps/gui_common/dfone_gui_common.hpp`
+- `apps/gui_common/dfone_gui_utils.cpp`
+- `apps/gui_common/dfone_gui_plots.cpp`
+- `apps/factory_gui/dfone_factory_gui.cpp`
 
 GUI 层只负责交互、状态显示和可视化。
 
@@ -397,7 +398,7 @@ public:
 
 这些内容目前放在 GUI 或内部 host 层里对实验室工具是可接受的，但发布客户常规 API 时应隐藏：
 
-- 板端 eMMC 校准表 TCP 上传/下载目前在 `internal/programs/gui/src/dfone_gui_utils.cpp`。
+- 板端 eMMC 校准表 TCP 上传/下载目前在 `apps/gui_common/dfone_gui_utils.cpp`。
   - 这应属于 factory/service API，不属于客户 IQ capture API。
 - 工厂校准 sweep 编排目前在 GUI 按钮回调里。
   - 这应属于内部工厂工具，不属于客户 IQ capture API。
@@ -426,7 +427,7 @@ public:
 基础 API facade 已经新增：
 
 - `public/include/dfone/session.hpp`
-- `internal/src/device/session.cpp`
+- `src/public/session.cpp`
 
 这一层对外只提供稳定的连接、配置和 IQ 采集接口，同时隐藏校准表、相位差算法、GUI 和实验室调试流程。之后 GUI 的 normal capture 也应改为调用同一套 session API，这样客户程序、CLI 和 GUI 的采集行为会保持一致。
 

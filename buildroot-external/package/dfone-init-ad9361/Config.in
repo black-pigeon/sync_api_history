@@ -1,0 +1,9 @@
+config BR2_PACKAGE_DFONE_INIT_AD9361
+	bool "dfone-init-ad9361"
+	select BR2_PACKAGE_OPENSSL
+	select BR2_PACKAGE_LIBOPENSSL
+	select BR2_PACKAGE_DFONE_BOARD_ID
+	help
+	  DFONE board control service for AD9361, DMA and host control.
+	  The program verifies Microphase hardware authorization before
+	  initializing hardware or accepting host connections.

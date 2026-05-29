@@ -1,0 +1,7 @@
+config BR2_PACKAGE_DFONE_BOARD_ID
+	bool "dfone-board-id"
+	select BR2_PACKAGE_OPENSSL
+	help
+	  Small DFONE board-side identity utility. It reads the QSPI SPI NOR
+	  unique ID from sysfs and the ZynqMP eFUSE DNA from the nvmem sysfs
+	  device.

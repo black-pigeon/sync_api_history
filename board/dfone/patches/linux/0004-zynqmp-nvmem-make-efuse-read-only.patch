@@ -1,0 +1,29 @@
+From: DFONE Builder <builder@example.com>
+Date: 2026-05-27
+Subject: nvmem: zynqmp: expose eFUSE as read-only on DFONE
+
+DFONE needs Linux to read the ZynqMP DNA through the firmware nvmem
+provider, which requires PMUFW eFUSE access to be enabled. Keep the Linux
+sysfs nvmem node read-only so root userspace cannot program eFUSE rows
+through /sys/bus/nvmem/devices/zynqmp-nvmem*/nvmem.
+
+Signed-off-by: DFONE Builder <builder@example.com>
+---
+ drivers/nvmem/zynqmp_nvmem.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/nvmem/zynqmp_nvmem.c b/drivers/nvmem/zynqmp_nvmem.c
+index 12b5b90f4..4e3edc812 100644
+--- a/drivers/nvmem/zynqmp_nvmem.c
++++ b/drivers/nvmem/zynqmp_nvmem.c
+@@ -206,7 +206,7 @@ static int zynqmp_nvmem_probe(struct platform_device *pdev)
+ 	econfig.dev = &pdev->dev;
+ 	econfig.priv = &pdev->dev;
+ 	econfig.reg_read = zynqmp_nvmem_read;
+-	econfig.reg_write = zynqmp_nvmem_write;
++	econfig.read_only = true;
+ 
+ 	nvmem = nvmem_register(&econfig);
+ 	if (IS_ERR(nvmem))
+-- 
+2.34.1
