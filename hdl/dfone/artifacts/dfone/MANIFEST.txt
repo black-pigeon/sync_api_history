@@ -1,0 +1,6 @@
+format=dfone-fpga-artifacts-v1
+project=/home/wcc/vm_box/xilinx_image_builder/hdl/dfone/vivado/project/dfone/dfone.xpr
+top=system_top
+bit=dfone_system_top.bit
+xsa=dfone_system_top.xsa
+exported_at=2026-06-01T17:38:15+0800

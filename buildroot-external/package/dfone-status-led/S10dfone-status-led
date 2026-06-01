@@ -1,0 +1,55 @@
+#!/bin/sh
+
+PATH="/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
+export PATH
+
+DAEMON="/usr/sbin/dfone-status-led"
+PIDFILE="/var/run/dfone-status-led.pid"
+MODE_FILE="${DFONE_STATUS_LED_MODE_FILE:-/run/dfone-status-led/mode}"
+GPIO_OFFSET="${DFONE_STATUS_LED_GPIO_OFFSET:-83}"
+
+start() {
+	[ -x "$DAEMON" ] || exit 0
+	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+		return 0
+	fi
+
+	echo "Starting DFONE status LED service"
+	mkdir -p "$(dirname "$PIDFILE")" "$(dirname "$MODE_FILE")"
+	"$DAEMON" --mode-file "$MODE_FILE" --set-mode heartbeat || true
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- \
+		--gpio-offset "$GPIO_OFFSET" --mode-file "$MODE_FILE"
+}
+
+stop() {
+	echo "Stopping DFONE status LED service"
+	start-stop-daemon -K -q -p "$PIDFILE"
+	rm -f "$PIDFILE"
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart|reload)
+		stop
+		start
+		;;
+	status)
+		if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+			echo "dfone-status-led running"
+			exit 0
+		fi
+		echo "dfone-status-led stopped"
+		exit 1
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart|status}"
+		exit 1
+		;;
+esac
+
+exit 0

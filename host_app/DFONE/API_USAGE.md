@@ -181,6 +181,22 @@ if (!dev.record_iq(rec)) {
 }
 ```
 
+录制大文件时可以使用进度回调。`fraction` 是 0.0 到 1.0 的比例，
+`bytes_written` 和 `total_bytes` 可用于显示已写入容量：
+
+```cpp
+if (!dev.record_iq(
+        rec,
+        [](const dfone::DfOneRecordProgress &progress) {
+            std::cout << "\rrecord "
+                      << progress.fraction * 100.0 << "% "
+                      << progress.bytes_written << "/"
+                      << progress.total_bytes << " bytes" << std::flush;
+        })) {
+    std::cerr << "\n" << dev.last_error() << "\n";
+}
+```
+
 可以先查询板端 record 存储状态：
 
 ```cpp

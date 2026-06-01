@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -17,6 +18,7 @@ constexpr std::uint32_t kCommandWriteReg = 0x0002;
 constexpr std::uint32_t kCommandReadReg = 0x0003;
 constexpr std::uint32_t kCommandFlagRead = 0x01;
 constexpr std::uint32_t kCommandFlagWrite = 0x02;
+constexpr std::size_t kPhaseCompCount = 7;
 constexpr std::size_t kIqChannelCount = 8;
 
 enum class PacketType : std::uint16_t {
@@ -71,6 +73,8 @@ struct RecordRequest {
     std::uint32_t length_mb = 4;
     std::string output_path = "dfone_record.cs16";
 };
+
+using RecordProgressCallback = std::function<void(std::uint64_t, std::uint64_t)>;
 
 struct PacketHeader {
     std::uint16_t magic_type = 0;

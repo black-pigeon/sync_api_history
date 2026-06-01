@@ -203,7 +203,9 @@ bool ControlClient::request_uncorrected_iq(IqCapture &capture,
                                     capture);
 }
 
-bool ControlClient::start_record(const RecordRequest &request, StreamClient &stream)
+bool ControlClient::start_record(const RecordRequest &request,
+                                 StreamClient &stream,
+                                 RecordProgressCallback progress_callback)
 {
     bool has_ssd = false;
     if (!get_record_storage_has_ssd(has_ssd)) {
@@ -239,7 +241,7 @@ bool ControlClient::start_record(const RecordRequest &request, StreamClient &str
         return false;
     }
 
-    return stream.read_record_packets(request);
+    return stream.read_record_packets(request, std::move(progress_callback));
 }
 
 bool ControlClient::send_command_raw(std::uint32_t addr, std::uint64_t value)

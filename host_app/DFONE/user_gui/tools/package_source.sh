@@ -33,12 +33,20 @@ rsync -a \
   --exclude 'HOST_GUI_API_BOUNDARY.md' \
   --exclude 'SOURCE_LAYOUT.md' \
   --exclude 'apps/' \
-  --exclude 'factory/' \
   --exclude 'user_gui/tools/package_source.sh' \
   --exclude 'imgui.ini' \
   --exclude 'third_party/imgui/examples/' \
   "${repo_dir}/host_app/DFONE" \
   "${package_root}/host_app/"
+
+if [[ -d "${package_root}/host_app/DFONE/factory" ]]; then
+  find "${package_root}/host_app/DFONE/factory" -type f \
+    ! -path '*/include/dfone/internal/doa_processing.hpp' \
+    ! -path '*/include/dfone/internal/iq_processing.hpp' \
+    ! -path '*/src/doa_processing.cpp' \
+    -delete
+  find "${package_root}/host_app/DFONE/factory" -type d -empty -delete
+fi
 
 cat > "${package_root}/host_app/DFONE/CMakeLists.txt" <<'EOF'
 cmake_minimum_required(VERSION 3.16)
@@ -326,6 +334,21 @@ if (!dev.record_iq(rec)) {
 }
 ```
 
+Use the progress overload for large records:
+
+```cpp
+if (!dev.record_iq(
+        rec,
+        [](const dfone::DfOneRecordProgress &progress) {
+            std::cout << "\rrecord "
+                      << progress.fraction * 100.0 << "% "
+                      << progress.bytes_written << "/"
+                      << progress.total_bytes << " bytes" << std::flush;
+        })) {
+    std::cerr << "\n" << dev.last_error() << "\n";
+}
+```
+
 Query record storage status:
 
 ```cpp
@@ -544,6 +567,7 @@ cat > "${package_root}/host_app/DFONE/src/common/include/dfone/internal/protocol
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -558,6 +582,7 @@ constexpr std::uint32_t kCommandWriteReg = 0x0002;
 constexpr std::uint32_t kCommandReadReg = 0x0003;
 constexpr std::uint32_t kCommandFlagRead = 0x01;
 constexpr std::uint32_t kCommandFlagWrite = 0x02;
+constexpr std::size_t kPhaseCompCount = 7;
 constexpr std::size_t kIqChannelCount = 8;
 
 enum class PacketType : std::uint16_t {
@@ -612,6 +637,8 @@ struct RecordRequest {
     std::uint32_t length_mb = 4;
     std::string output_path = "dfone_record.cs16";
 };
+
+using RecordProgressCallback = std::function<void(std::uint64_t, std::uint64_t)>;
 
 struct PacketHeader {
     std::uint16_t magic_type = 0;

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -141,6 +142,8 @@ struct RecordRequest {
     std::uint32_t length_mb = 4;
     std::string output_path = "dfone_record.cs16";
 };
+
+using RecordProgressCallback = std::function<void(std::uint64_t, std::uint64_t)>;
 
 struct PacketHeader {
     std::uint16_t magic_type = 0;

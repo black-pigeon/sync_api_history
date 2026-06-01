@@ -1,0 +1,54 @@
+#!/bin/sh
+
+DAEMON="/usr/sbin/init_ad9361"
+PIDFILE="/var/run/init_ad9361.pid"
+LOGFILE="${DFONE_INIT_AD9361_LOG:-/var/log/init_ad9361.log}"
+
+start() {
+	if [ ! -x "$DAEMON" ]; then
+		echo "missing $DAEMON"
+		return 1
+	fi
+	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+		echo "init_ad9361 already running"
+		return 0
+	fi
+
+	echo "Starting init_ad9361..."
+	mkdir -p "$(dirname "$PIDFILE")" "$(dirname "$LOGFILE")"
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- \
+		>>"$LOGFILE" 2>&1
+}
+
+stop() {
+	echo "Stopping init_ad9361..."
+	start-stop-daemon -K -p "$PIDFILE" -x "$DAEMON" 2>/dev/null || true
+	rm -f "$PIDFILE"
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart|reload)
+		stop
+		start
+		;;
+	status)
+		if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+			echo "init_ad9361 running"
+			exit 0
+		fi
+		echo "init_ad9361 stopped"
+		exit 1
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart|status}"
+		exit 1
+		;;
+esac
+
+exit 0

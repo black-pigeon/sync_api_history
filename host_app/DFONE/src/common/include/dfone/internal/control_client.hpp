@@ -33,7 +33,9 @@ public:
     bool request_uncorrected_iq(IqCapture &capture,
                                 StreamClient &stream,
                                 std::size_t sample_count = 0);
-    bool start_record(const RecordRequest &request, StreamClient &stream);
+    bool start_record(const RecordRequest &request,
+                      StreamClient &stream,
+                      RecordProgressCallback progress_callback = {});
     bool send_command_raw(std::uint32_t addr, std::uint64_t value);
     bool request_iq_raw(std::uint32_t addr,
                         IqCapture &capture,

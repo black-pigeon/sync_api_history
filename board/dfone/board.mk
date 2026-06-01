@@ -1,5 +1,5 @@
 BOARD_NAME := dfone
-BOARD_DESC := DFONE Zynq UltraScale+ RFSoC firmware builder
+BOARD_DESC := DFONE Zynq UltraScale+ firmware builder
 
 HW_PROJECT_DIR := $(CURDIR)/hdl/dfone
 HW_FILE := $(HW_PROJECT_DIR)/artifacts/dfone/dfone_system_top.xsa

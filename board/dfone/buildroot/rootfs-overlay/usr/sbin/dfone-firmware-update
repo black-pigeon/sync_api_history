@@ -30,6 +30,8 @@ WORKDIR=""
 DFONE_UPDATE_TMPDIR="${DFONE_UPDATE_TMPDIR:-${TMPDIR:-/tmp}}"
 DFONE_VERIFY_ROOTFS_STREAM="${DFONE_VERIFY_ROOTFS_STREAM:-0}"
 DFONE_REQUIRE_DATA_PART="${DFONE_REQUIRE_DATA_PART:-1}"
+DFONE_STATUS_LED="${DFONE_STATUS_LED:-/usr/sbin/dfone-status-led}"
+DFONE_STATUS_LED_MODE_FILE="${DFONE_STATUS_LED_MODE_FILE:-/run/dfone-status-led/mode}"
 EMMC_BOOT_MOUNTED=0
 EMMC_DATA_MOUNTED=0
 FRM_STREAM_FILE=""
@@ -106,6 +108,19 @@ require_cmd() {
 
 current_uid() {
 	awk '/^Uid:/ { print $2; exit }' /proc/self/status 2>/dev/null || echo 1
+}
+
+set_status_led_mode() {
+	local mode="$1"
+
+	if [ -x "$DFONE_STATUS_LED" ]; then
+		"$DFONE_STATUS_LED" --mode-file "$DFONE_STATUS_LED_MODE_FILE" --set-mode "$mode" >/dev/null 2>&1 || true
+	fi
+}
+
+firmware_update_exit() {
+	set_status_led_mode heartbeat
+	cleanup
 }
 
 detect_dd_status_progress() {
@@ -592,7 +607,8 @@ require_cmd wc
 
 mkdir -p "$DFONE_UPDATE_TMPDIR"
 WORKDIR="$(mktemp -d "$DFONE_UPDATE_TMPDIR/dfone-firmware-update.XXXXXX")"
-trap cleanup EXIT
+set_status_led_mode update
+trap firmware_update_exit EXIT
 
 frm_size="$(wc -c < "$FRM_FILE" | tr -d ' ')"
 if [ "$frm_size" -le 33 ]; then

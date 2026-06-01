@@ -889,10 +889,10 @@ module system_top(
             counter <=  counter + 1'b1;
         end
     end
-    assign pl_led0 = adf4002_mux_out;
-    assign pl_led1 = 1'b0;
-    assign pl_led2 = 1'b0;
-    assign pl_led3 = 1'b0;
+    assign pl_led0 = ~adf4002_mux_out;
+    assign pl_led1 = gpio_o[5];
+    assign pl_led2 = pps_in;
+    assign pl_led3 = gps_pps;
 
     always @(posedge clk_50m ) begin
         if (axil_rst_n==1'b0) begin

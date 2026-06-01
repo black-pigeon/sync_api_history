@@ -131,7 +131,8 @@ bool StreamClient::read_capture_packet(IqCapture &capture)
     return true;
 }
 
-bool StreamClient::read_record_packets(const RecordRequest &request)
+bool StreamClient::read_record_packets(const RecordRequest &request,
+                                       RecordProgressCallback progress_callback)
 {
     if (!open_) {
         log(LogLevel::Error, "data channel is not open");
@@ -151,6 +152,9 @@ bool StreamClient::read_record_packets(const RecordRequest &request)
     const std::uint64_t expected_bytes =
         static_cast<std::uint64_t>(request.length_mb) * 1024ULL * 1024ULL;
     std::uint64_t received_bytes = 0;
+    if (progress_callback) {
+        progress_callback(received_bytes, expected_bytes);
+    }
 
     while (received_bytes < expected_bytes) {
         PacketHeader header{};
@@ -179,6 +183,9 @@ bool StreamClient::read_record_packets(const RecordRequest &request)
             return false;
         }
         received_bytes += payload.size();
+        if (progress_callback) {
+            progress_callback(received_bytes, expected_bytes);
+        }
     }
 
     return true;

@@ -186,6 +186,21 @@ if (!dev.record_iq(rec)) {
 }
 ```
 
+Use the progress overload for large records:
+
+```cpp
+if (!dev.record_iq(
+        rec,
+        [](const dfone::DfOneRecordProgress &progress) {
+            std::cout << "\rrecord "
+                      << progress.fraction * 100.0 << "% "
+                      << progress.bytes_written << "/"
+                      << progress.total_bytes << " bytes" << std::flush;
+        })) {
+    std::cerr << "\n" << dev.last_error() << "\n";
+}
+```
+
 Query record storage status:
 
 ```cpp

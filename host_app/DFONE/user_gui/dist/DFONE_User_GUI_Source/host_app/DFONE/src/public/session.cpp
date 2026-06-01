@@ -232,13 +232,39 @@ public:
         return true;
     }
 
-    bool record_iq(const DfOneRecordConfig &record)
+    bool record_iq(const DfOneRecordConfig &record,
+                   DfOneRecordProgressCallback progress_callback)
     {
         if (!require_synchronized_mode()) {
             return false;
         }
 
-        if (!control_->start_record(to_internal_record_request(record), *stream_)) {
+        RecordProgressCallback internal_progress;
+        if (progress_callback) {
+            internal_progress =
+                [progress_callback = std::move(progress_callback)](
+                    std::uint64_t bytes_written,
+                    std::uint64_t total_bytes) {
+                    DfOneRecordProgress progress;
+                    progress.bytes_written = bytes_written;
+                    progress.total_bytes = total_bytes;
+                    progress.fraction =
+                        total_bytes == 0
+                            ? 0.0
+                            : static_cast<double>(bytes_written) /
+                                  static_cast<double>(total_bytes);
+                    if (progress.fraction < 0.0) {
+                        progress.fraction = 0.0;
+                    } else if (progress.fraction > 1.0) {
+                        progress.fraction = 1.0;
+                    }
+                    progress_callback(progress);
+                };
+        }
+
+        if (!control_->start_record(to_internal_record_request(record),
+                                    *stream_,
+                                    std::move(internal_progress))) {
             last_error_ = "record IQ failed";
             return false;
         }
@@ -449,7 +475,13 @@ bool DfOneSession::capture_uncorrected_iq(std::size_t frames, DfOneIqCapture &ou
 
 bool DfOneSession::record_iq(const DfOneRecordConfig &record)
 {
-    return impl_->record_iq(record);
+    return impl_->record_iq(record, {});
+}
+
+bool DfOneSession::record_iq(const DfOneRecordConfig &record,
+                             DfOneRecordProgressCallback progress_callback)
+{
+    return impl_->record_iq(record, std::move(progress_callback));
 }
 
 const DfOneCaptureConfig &DfOneSession::config() const

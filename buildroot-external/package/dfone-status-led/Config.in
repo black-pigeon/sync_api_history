@@ -1,0 +1,6 @@
+config BR2_PACKAGE_DFONE_STATUS_LED
+	bool "dfone-status-led"
+	help
+	  DFONE board status LED service. It drives pl_led1 through ZynqMP
+	  EMIO GPIO: heartbeat during normal operation and fast blink during
+	  firmware update.

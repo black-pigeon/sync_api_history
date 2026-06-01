@@ -17,6 +17,13 @@ option(DFONE_USER_STATIC_MSVC_RUNTIME "Use the static MSVC runtime for single-ex
 option(DFONE_USER_STATIC_GLEW "Define GLEW_STATIC for static GLEW builds" ${WIN32})
 set(DFONE_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." CACHE PATH "Path to the DFONE host SDK root")
 
+set(DFONE_USER_ENABLE_DOA_DEFAULT OFF)
+if (EXISTS "${DFONE_ROOT}/factory/src/doa_processing.cpp" AND
+    EXISTS "${DFONE_ROOT}/factory/include/dfone/internal/doa_processing.hpp")
+    set(DFONE_USER_ENABLE_DOA_DEFAULT ON)
+endif()
+option(DFONE_USER_ENABLE_DOA "Build the DOA estimation panel into the user GUI" ${DFONE_USER_ENABLE_DOA_DEFAULT})
+
 if (MSVC AND DFONE_USER_STATIC_MSVC_RUNTIME)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
@@ -109,6 +116,19 @@ if (DFONE_USER_BUILD_GUI)
         IMGUI_IMPL_OPENGL_LOADER_GLEW
         $<$<BOOL:${DFONE_USER_STATIC_GLEW}>:GLEW_STATIC>
     )
+    if (DFONE_USER_ENABLE_DOA)
+        if (NOT EXISTS "${DFONE_ROOT}/factory/src/doa_processing.cpp")
+            message(FATAL_ERROR "DFONE_USER_ENABLE_DOA requires factory/src/doa_processing.cpp")
+        endif()
+        target_sources(dfone_user_gui PRIVATE
+            "${DFONE_ROOT}/factory/src/doa_processing.cpp"
+        )
+        target_include_directories(dfone_user_gui PRIVATE
+            "${DFONE_ROOT}/factory/include"
+            "${DFONE_ROOT}/src/common/include"
+        )
+        target_compile_definitions(dfone_user_gui PRIVATE DFONE_USER_ENABLE_DOA)
+    endif()
     dfone_user_target_warnings(dfone_user_gui)
     target_compile_options(dfone_user_gui PRIVATE
         ${GLFW3_CFLAGS_OTHER}

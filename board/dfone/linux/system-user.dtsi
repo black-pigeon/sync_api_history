@@ -1,5 +1,5 @@
 / {
-	model = "DFONE Zynq UltraScale+ RFSoC";
+	model = "DFONE Zynq UltraScale+";
 	compatible = "xlnx,zynqmp-rfsoc", "xlnx,zynqmp", "xlnx,zynqmp-2022.2";
 
 	aliases {
@@ -132,4 +132,3 @@
 &axi_dma_1 {
 	compatible = "xlnx,my-axi-dma-wrapper-zynquplus-1.0";
 };
-

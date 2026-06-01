@@ -557,13 +557,42 @@ bool capture_uncorrected_iq(std::size_t frames, DfOneIqCapture &out);
 
 #### 10.4.8 `config`
 
+#### 10.4.8 `record_iq`
+
+```cpp
+bool record_iq(const DfOneRecordConfig &record);
+bool record_iq(const DfOneRecordConfig &record,
+               DfOneRecordProgressCallback progress_callback);
+```
+
+按 `record.length_mb` 从板端 record 数据通道接收 IQ，并写入 `record.output_path`。
+带回调的重载适合 GUI 或命令行显示大文件录制进度：
+
+```cpp
+dfone::DfOneRecordConfig rec;
+rec.channel_mask = 0x1;
+rec.length_mb = 1024;
+rec.output_path = "record.cs16";
+
+dev.record_iq(rec, [](const dfone::DfOneRecordProgress &progress) {
+    std::cout << progress.fraction * 100.0 << "% "
+              << progress.bytes_written << "/"
+              << progress.total_bytes << " bytes\n";
+});
+```
+
+回调由调用 `record_iq()` 的线程同步触发。GUI 程序应在回调里只更新受保护的界面状态，
+避免执行耗时操作。
+
+#### 10.4.9 `config`
+
 ```cpp
 const DfOneCaptureConfig &config() const;
 ```
 
 返回 session 最近一次成功记录的配置。
 
-#### 10.4.9 `last_error`
+#### 10.4.10 `last_error`
 
 ```cpp
 const std::string &last_error() const;

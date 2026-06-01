@@ -9,6 +9,10 @@
 #include "dfone/maintenance.hpp"
 #include "dfone/session.hpp"
 
+#ifdef DFONE_USER_ENABLE_DOA
+#include "dfone/internal/doa_processing.hpp"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -75,6 +79,11 @@ struct AppState {
     int record_length_mb = 4;
     bool record_has_ssd = false;
     char record_output_path[kTextBufLen] = "dfone_record.cs16";
+    bool record_running = false;
+    double record_progress = 0.0;
+    std::uint64_t record_written_bytes = 0;
+    std::uint64_t record_total_bytes = 0;
+    std::string record_stage;
     int firmware_update_port = dfone::kDfOneFirmwareUpdatePort;
     int board_network_mode = 0;
     char board_network_mac[kTextBufLen] = "";
@@ -96,12 +105,35 @@ struct AppState {
     std::string firmware_update_stage;
     std::string board_id;
     std::string maintenance_output;
-    bool has_pending_network_config = false;
-    dfone::DfOneNetworkConfig pending_network_config;
-    std::string pending_network_raw_config;
     std::string status = "Idle";
     std::string error;
     dfone::DfOneIqCapture last_capture;
+#ifdef DFONE_USER_ENABLE_DOA
+    bool doa_follow_rx_lo = true;
+    double doa_center_freq_mhz = 2400.0;
+    int doa_algorithm = 1;
+    double doa_element_spacing_m = 0.0625;
+    double doa_array_radius_m = 0.065;
+    double doa_angle_min_deg = -180.0;
+    double doa_angle_max_deg = 180.0;
+    double doa_angle_step_deg = 1.0;
+    int doa_start_sample = 0;
+    int doa_sample_count = 4096;
+    int doa_peak_count = 1;
+    int doa_signal_count = 1;
+    bool doa_remove_dc = true;
+    bool doa_normalize_channels = true;
+    std::array<bool, kChannelCount> doa_enabled_channels = {
+        true, true, true, true, true, true, true, true};
+    bool doa_running = false;
+    bool doa_cancel = false;
+    std::uint64_t doa_iterations = 0;
+    dfone::DfOneIqCapture doa_capture;
+    std::array<std::array<float, kPreviewSamples>, kChannelCount> doa_preview_i{};
+    std::size_t doa_preview_count = 0;
+    dfone::DoaResult doa_result;
+    std::string doa_error;
+#endif
     std::array<std::array<float, kPreviewSamples>, kChannelCount> preview_i{};
     std::array<std::array<float, kPreviewSamples>, kChannelCount> preview_q{};
     std::array<std::array<float, kPreviewPhaseBlocks>, kChannelCount> phase_deg{};
@@ -153,11 +185,24 @@ struct AppUiSnapshot {
     std::uint64_t rx_lo_hz = 0;
     std::size_t frames = 0;
     std::size_t bytes = 0;
+#ifdef DFONE_USER_ENABLE_DOA
+    bool doa_running = false;
+    std::uint64_t doa_iterations = 0;
+    dfone::DoaResult doa_result;
+    std::string doa_error;
+    std::array<std::array<float, kPreviewSamples>, kChannelCount> doa_preview_i{};
+    std::size_t doa_preview_count = 0;
+#endif
     std::array<std::array<float, kPreviewSamples>, kChannelCount> preview_i{};
     std::array<std::array<float, kPreviewSamples>, kChannelCount> preview_q{};
     std::array<std::array<float, kPreviewPhaseBlocks>, kChannelCount> phase_deg{};
     std::size_t preview_count = 0;
     std::size_t phase_count = 0;
+    bool record_running = false;
+    double record_progress = 0.0;
+    std::uint64_t record_written_bytes = 0;
+    std::uint64_t record_total_bytes = 0;
+    std::string record_stage;
     bool firmware_update_running = false;
     double firmware_update_progress = 0.0;
     std::string firmware_update_stage;
@@ -267,6 +312,35 @@ void update_preview(AppState &app)
         app.phase_count = block + 1;
     }
 }
+
+#ifdef DFONE_USER_ENABLE_DOA
+void update_doa_preview_locked(AppState &app, const dfone::DfOneIqCapture &capture)
+{
+    app.doa_preview_count = 0;
+    const auto &payload = capture.payload;
+    const std::size_t frame_bytes = capture.bytes_per_frame;
+    const std::size_t channel_count =
+        std::min<std::size_t>(capture.channel_count, kChannelCount);
+    if (channel_count == 0 || frame_bytes < channel_count * 4 ||
+        payload.size() < frame_bytes) {
+        return;
+    }
+
+    const std::size_t frames = std::min(capture.frames, payload.size() / frame_bytes);
+    const std::size_t preview_frames = std::min(frames, kPreviewSamples);
+    for (std::size_t frame = 0; frame < preview_frames; ++frame) {
+        const std::uint8_t *base = payload.data() + frame * frame_bytes;
+        for (std::size_t ch = 0; ch < channel_count; ++ch) {
+            app.doa_preview_i[ch][frame] =
+                static_cast<float>(read_i16_le(base + ch * 4));
+        }
+        for (std::size_t ch = channel_count; ch < kChannelCount; ++ch) {
+            app.doa_preview_i[ch][frame] = 0.0f;
+        }
+    }
+    app.doa_preview_count = preview_frames;
+}
+#endif
 
 float clamp01(float v)
 {
@@ -529,6 +603,8 @@ void draw_path_picker(const char *label,
 struct PlotView {
     bool initialized = false;
     std::size_t sample_count = 0;
+    double data_min_x = 0.0;
+    double data_max_x = 1.0;
     double data_min_y = 0.0;
     double data_max_y = 0.0;
     double x_min = 0.0;
@@ -582,6 +658,39 @@ void clamp_x_view(PlotView &view, std::size_t count)
     }
 }
 
+#ifdef DFONE_USER_ENABLE_DOA
+void clamp_x_view_range(PlotView &view, double data_min, double data_max)
+{
+    if (data_max <= data_min) {
+        view.x_min = data_min;
+        view.x_max = data_min + 1.0;
+        return;
+    }
+
+    double range = view.x_max - view.x_min;
+    const double full_range = data_max - data_min;
+    if (range < 1.0e-9) {
+        const double center = (view.x_min + view.x_max) * 0.5;
+        view.x_min = center - full_range * 0.005;
+        view.x_max = center + full_range * 0.005;
+        range = view.x_max - view.x_min;
+    }
+    if (range >= full_range) {
+        view.x_min = data_min;
+        view.x_max = data_max;
+        return;
+    }
+    if (view.x_min < data_min) {
+        view.x_max += data_min - view.x_min;
+        view.x_min = data_min;
+    }
+    if (view.x_max > data_max) {
+        view.x_min -= view.x_max - data_max;
+        view.x_max = data_max;
+    }
+}
+#endif
+
 void clamp_y_view(PlotView &view, double data_min, double data_max)
 {
     double range = view.y_max - view.y_min;
@@ -614,6 +723,8 @@ void reset_plot_view_fixed_y(PlotView &view,
 {
     view.initialized = true;
     view.sample_count = count;
+    view.data_min_x = 0.0;
+    view.data_max_x = count > 1 ? static_cast<double>(count - 1) : 1.0;
     view.data_min_y = min_y;
     view.data_max_y = max_y;
     view.x_min = 0.0;
@@ -640,6 +751,8 @@ void reset_plot_view_auto_y(PlotView &view,
 
     view.initialized = true;
     view.sample_count = count;
+    view.data_min_x = 0.0;
+    view.data_max_x = count > 1 ? static_cast<double>(count - 1) : 1.0;
     view.data_min_y = min_y;
     view.data_max_y = max_y;
     view.x_min = 0.0;
@@ -823,6 +936,61 @@ void update_plot_interaction(PlotView &view,
         clamp_y_view(view, min_y, max_y);
     }
 }
+
+#ifdef DFONE_USER_ENABLE_DOA
+void update_plot_interaction_range(PlotView &view,
+                                   double min_x,
+                                   double max_x,
+                                   const ImVec2 &origin,
+                                   const ImVec2 &canvas_size,
+                                   double min_y,
+                                   double max_y)
+{
+    const bool hovered = ImGui::IsItemHovered();
+    const bool active = ImGui::IsItemActive();
+    ImGuiIO &io = ImGui::GetIO();
+
+    if (hovered && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+        view.x_min = min_x;
+        view.x_max = max_x;
+        view.y_min = min_y;
+        view.y_max = max_y;
+    }
+    if (hovered && io.MouseWheel != 0.0f) {
+        const ImVec2 mouse = io.MousePos;
+        const double fx = clamp01((mouse.x - origin.x) / canvas_size.x);
+        const double fy = clamp01((mouse.y - origin.y) / canvas_size.y);
+        const double zoom = io.MouseWheel > 0.0f ? 0.82 : 1.22;
+
+        const double x_range = std::max(view.x_max - view.x_min, 1.0e-9);
+        const double y_range = std::max(view.y_max - view.y_min, 1.0);
+        const double x_at_mouse = view.x_min + fx * x_range;
+        const double y_at_mouse = view.y_max - fy * y_range;
+        const double new_x_range = std::max(1.0e-9, x_range * zoom);
+        const double new_y_range = std::max(1.0, y_range * zoom);
+
+        view.x_min = x_at_mouse - fx * new_x_range;
+        view.x_max = view.x_min + new_x_range;
+        view.y_max = y_at_mouse + fy * new_y_range;
+        view.y_min = view.y_max - new_y_range;
+        clamp_x_view_range(view, min_x, max_x);
+        clamp_y_view(view, min_y, max_y);
+    }
+    if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
+        const ImVec2 delta = io.MouseDelta;
+        const double x_range = std::max(view.x_max - view.x_min, 1.0e-9);
+        const double y_range = std::max(view.y_max - view.y_min, 1.0);
+        const double dx = static_cast<double>(delta.x) / std::max(canvas_size.x, 1.0f) * x_range;
+        const double dy = static_cast<double>(delta.y) / std::max(canvas_size.y, 1.0f) * y_range;
+        view.x_min -= dx;
+        view.x_max -= dx;
+        view.y_min += dy;
+        view.y_max += dy;
+        clamp_x_view_range(view, min_x, max_x);
+        clamp_y_view(view, min_y, max_y);
+    }
+}
+#endif
 
 void draw_channel_legend()
 {
@@ -1011,6 +1179,241 @@ void draw_phase_plot(const char *label,
     ImGui::PopID();
 }
 
+#ifdef DFONE_USER_ENABLE_DOA
+dfone::DoaAlgorithm doa_algorithm_from_index(int index)
+{
+    switch (index) {
+    case 0:
+        return dfone::DoaAlgorithm::kConventional;
+    case 2:
+        return dfone::DoaAlgorithm::kMusicCircular;
+    case 3:
+        return dfone::DoaAlgorithm::kCaponCircular;
+    default:
+        return dfone::DoaAlgorithm::kConventionalCircular;
+    }
+}
+
+dfone::IqAnalysis build_doa_iq_analysis(const dfone::DfOneIqCapture &capture)
+{
+    dfone::IqAnalysis iq;
+    iq.segment_len = kPreviewPhaseBlockFrames;
+
+    const std::size_t channel_count =
+        std::min<std::size_t>(capture.channel_count, kChannelCount);
+    const std::size_t frame_bytes = capture.bytes_per_frame;
+    if (channel_count == 0 || frame_bytes < channel_count * 4 ||
+        capture.payload.size() < frame_bytes) {
+        iq.error = "IQ payload is too small for DOA";
+        return iq;
+    }
+
+    const std::size_t frames = std::min(capture.frames,
+                                        capture.payload.size() / frame_bytes);
+    if (frames == 0) {
+        iq.error = "No IQ frames available for DOA";
+        return iq;
+    }
+
+    iq.valid = true;
+    iq.frames = frames;
+    iq.plot_samples = std::min(frames, kPreviewSamples);
+    iq.segments = frames / iq.segment_len;
+    iq.i.assign(channel_count, std::vector<float>(frames));
+    iq.q.assign(channel_count, std::vector<float>(frames));
+
+    for (std::size_t frame = 0; frame < frames; ++frame) {
+        const std::uint8_t *base = capture.payload.data() + frame * frame_bytes;
+        for (std::size_t ch = 0; ch < channel_count; ++ch) {
+            iq.i[ch][frame] = static_cast<float>(read_i16_le(base + ch * 4));
+            iq.q[ch][frame] = static_cast<float>(read_i16_le(base + ch * 4 + 2));
+        }
+    }
+
+    return iq;
+}
+
+dfone::DoaConfig make_doa_config(const AppState &app, const dfone::DfOneIqCapture &capture)
+{
+    dfone::DoaConfig config;
+    config.algorithm = doa_algorithm_from_index(app.doa_algorithm);
+    const double followed_rx_lo_mhz = capture.rx_lo_hz > 0
+                                          ? static_cast<double>(capture.rx_lo_hz) / 1.0e6
+                                          : app.rx_lo_mhz;
+    const double center_freq_mhz =
+        app.doa_follow_rx_lo ? followed_rx_lo_mhz : app.doa_center_freq_mhz;
+    config.center_freq_hz = std::max(0.000001, center_freq_mhz) * 1.0e6;
+    config.element_spacing_m = std::max(0.000001, app.doa_element_spacing_m);
+    config.array_radius_m = std::max(0.000001, app.doa_array_radius_m);
+    config.angle_min_deg = app.doa_angle_min_deg;
+    config.angle_max_deg = app.doa_angle_max_deg;
+    config.angle_step_deg = std::max(0.01, app.doa_angle_step_deg);
+    config.start_sample =
+        static_cast<std::size_t>(std::max(0, app.doa_start_sample));
+    config.sample_count =
+        static_cast<std::size_t>(std::max(0, app.doa_sample_count));
+    config.peak_count =
+        static_cast<std::size_t>(std::max(1, std::min(8, app.doa_peak_count)));
+    config.signal_count =
+        static_cast<std::size_t>(std::max(1, std::min(7, app.doa_signal_count)));
+    config.remove_dc = app.doa_remove_dc;
+    config.normalize_channels = app.doa_normalize_channels;
+    config.enabled_channels = app.doa_enabled_channels;
+    return config;
+}
+
+dfone::DoaResult estimate_doa_for_capture(const dfone::DfOneIqCapture &capture,
+                                          const dfone::DoaConfig &config)
+{
+    const dfone::IqAnalysis iq = build_doa_iq_analysis(capture);
+    if (!iq.valid) {
+        dfone::DoaResult result;
+        result.error = iq.error;
+        return result;
+    }
+    return dfone::estimate_doa(iq, config);
+}
+
+void draw_doa_spectrum_plot(const char *label, const dfone::DoaResult &result)
+{
+    ImGui::PushID(label);
+    if (result.angles_deg.size() < 2 ||
+        result.angles_deg.size() != result.spectrum_db.size()) {
+        ImGui::TextUnformatted(label);
+        ImGui::TextDisabled("No DOA spectrum");
+        ImGui::PopID();
+        return;
+    }
+
+    double min_y = result.spectrum_db.front();
+    double max_y = result.spectrum_db.front();
+    for (const double value : result.spectrum_db) {
+        min_y = std::min(min_y, value);
+        max_y = std::max(max_y, value);
+    }
+    min_y = std::max(-80.0, std::floor(min_y - 3.0));
+    max_y = std::min(5.0, std::ceil(max_y + 3.0));
+    if (max_y - min_y < 1.0) {
+        max_y = min_y + 1.0;
+    }
+
+    static std::unordered_map<std::string, PlotView> views;
+    PlotView &view = views[label];
+    if (!view.initialized ||
+        view.sample_count != result.angles_deg.size() ||
+        std::abs(view.data_min_x - result.angles_deg.front()) > 0.01 ||
+        std::abs(view.data_max_x - result.angles_deg.back()) > 0.01 ||
+        plot_data_bounds_changed(view, min_y, max_y)) {
+        view.initialized = true;
+        view.sample_count = result.angles_deg.size();
+        view.data_min_x = result.angles_deg.front();
+        view.data_max_x = result.angles_deg.back();
+        view.data_min_y = min_y;
+        view.data_max_y = max_y;
+        view.x_min = result.angles_deg.front();
+        view.x_max = result.angles_deg.back();
+        view.y_min = min_y;
+        view.y_max = max_y;
+    }
+    if (draw_plot_header(label, view, " dB", 1)) {
+        view.x_min = result.angles_deg.front();
+        view.x_max = result.angles_deg.back();
+        view.y_min = min_y;
+        view.y_max = max_y;
+    }
+
+    const ImVec2 canvas_size(ImGui::GetContentRegionAvail().x, 210.0f);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImDrawList *draw_list = ImGui::GetWindowDrawList();
+    ImGui::InvisibleButton("doa_spectrum_canvas", canvas_size);
+    update_plot_interaction_range(view,
+                                  result.angles_deg.front(),
+                                  result.angles_deg.back(),
+                                  origin,
+                                  canvas_size,
+                                  min_y,
+                                  max_y);
+
+    draw_list->AddRectFilled(origin,
+                             ImVec2(origin.x + canvas_size.x, origin.y + canvas_size.y),
+                             IM_COL32(16, 22, 23, 255));
+    draw_plot_grid(draw_list, origin, canvas_size);
+    draw_y_axis_labels(draw_list, origin, canvas_size, view, " dB", 0);
+
+    draw_list->PushClipRect(origin,
+                            ImVec2(origin.x + canvas_size.x, origin.y + canvas_size.y),
+                            true);
+    std::size_t first = 0;
+    while (first + 1 < result.angles_deg.size() &&
+           result.angles_deg[first] < view.x_min) {
+        ++first;
+    }
+    if (first > 0) {
+        --first;
+    }
+    std::size_t last = result.angles_deg.size() - 1;
+    while (last > 0 && result.angles_deg[last] > view.x_max) {
+        --last;
+    }
+    if (last + 1 < result.angles_deg.size()) {
+        ++last;
+    }
+    if (last > first) {
+        const std::size_t visible_count = last - first + 1;
+        const std::size_t step = std::max<std::size_t>(1, visible_count / 2400U);
+        std::size_t prev = first;
+        for (std::size_t i = first + step; i <= last; i += step) {
+            draw_list->AddLine(
+                map_plot_point_view(origin,
+                                    canvas_size,
+                                    result.angles_deg[prev],
+                                    result.spectrum_db[prev],
+                                    view),
+                map_plot_point_view(origin,
+                                    canvas_size,
+                                    result.angles_deg[i],
+                                    result.spectrum_db[i],
+                                    view),
+                IM_COL32(75, 190, 220, 255),
+                1.5f);
+            prev = i;
+        }
+        if (prev != last) {
+            draw_list->AddLine(
+                map_plot_point_view(origin,
+                                    canvas_size,
+                                    result.angles_deg[prev],
+                                    result.spectrum_db[prev],
+                                    view),
+                map_plot_point_view(origin,
+                                    canvas_size,
+                                    result.angles_deg[last],
+                                    result.spectrum_db[last],
+                                    view),
+                IM_COL32(75, 190, 220, 255),
+                1.5f);
+        }
+    }
+    for (const auto &peak : result.peaks) {
+        const ImVec2 p = map_plot_point_view(origin,
+                                             canvas_size,
+                                             peak.angle_deg,
+                                             peak.value_db,
+                                             view);
+        draw_list->AddCircleFilled(p, 4.0f, IM_COL32(245, 166, 35, 255));
+        char text[64];
+        std::snprintf(text, sizeof(text), "%.1f deg", peak.angle_deg);
+        draw_list->AddText(ImVec2(p.x + 6.0f, p.y - 8.0f),
+                           IM_COL32(240, 230, 205, 255),
+                           text);
+    }
+    draw_list->PopClipRect();
+    draw_hover_value(draw_list, origin, canvas_size, view, " dB", 1);
+    ImGui::Dummy(ImVec2(0.0f, 10.0f));
+    ImGui::PopID();
+}
+#endif
+
 bool write_capture_file(const char *path, const std::vector<std::uint8_t> &payload)
 {
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
@@ -1072,54 +1475,6 @@ dfone::DfOneMaintenanceEndpoint make_maintenance_endpoint(const AppSnapshot &sna
     return endpoint;
 }
 
-dfone::DfOneNetworkConfig make_network_config(const AppSnapshot &snapshot)
-{
-    dfone::DfOneNetworkConfig config;
-    if (snapshot.board_network_mode == 1) {
-        config.mode = dfone::DfOneNetworkMode::kDhcp;
-    } else if (snapshot.board_network_mode == 2) {
-        config.mode = dfone::DfOneNetworkMode::kDisabled;
-    } else {
-        config.mode = dfone::DfOneNetworkMode::kStatic;
-    }
-    config.mac = snapshot.board_network_mac;
-    config.address = snapshot.board_network_ip.empty() ? "192.168.1.10"
-                                                       : snapshot.board_network_ip;
-    config.netmask = snapshot.board_network_netmask.empty() ? "255.255.255.0"
-                                                            : snapshot.board_network_netmask;
-    config.gateway = snapshot.board_network_gateway;
-    config.dns = snapshot.board_network_dns;
-    return config;
-}
-
-void copy_string_to_buffer(const std::string &text, char *target, std::size_t target_size)
-{
-    if (!target || target_size == 0) {
-        return;
-    }
-    std::snprintf(target, target_size, "%s", text.c_str());
-}
-
-void apply_network_config_to_app(AppState &app, const dfone::DfOneNetworkConfig &config)
-{
-    if (config.mode == dfone::DfOneNetworkMode::kDhcp) {
-        app.board_network_mode = 1;
-    } else if (config.mode == dfone::DfOneNetworkMode::kDisabled) {
-        app.board_network_mode = 2;
-    } else {
-        app.board_network_mode = 0;
-    }
-    copy_string_to_buffer(config.mac, app.board_network_mac, sizeof(app.board_network_mac));
-    copy_string_to_buffer(config.address, app.board_network_ip, sizeof(app.board_network_ip));
-    copy_string_to_buffer(config.netmask,
-                          app.board_network_netmask,
-                          sizeof(app.board_network_netmask));
-    copy_string_to_buffer(config.gateway,
-                          app.board_network_gateway,
-                          sizeof(app.board_network_gateway));
-    copy_string_to_buffer(config.dns, app.board_network_dns, sizeof(app.board_network_dns));
-}
-
 AppSnapshot snapshot_app(const AppState &app)
 {
     AppSnapshot snapshot;
@@ -1167,11 +1522,24 @@ AppUiSnapshot snapshot_ui(AppState &app)
     snapshot.rx_lo_hz = app.last_capture.rx_lo_hz;
     snapshot.frames = app.last_capture.frames;
     snapshot.bytes = app.last_capture.payload.size();
+#ifdef DFONE_USER_ENABLE_DOA
+    snapshot.doa_running = app.doa_running;
+    snapshot.doa_iterations = app.doa_iterations;
+    snapshot.doa_result = app.doa_result;
+    snapshot.doa_error = app.doa_error;
+    snapshot.doa_preview_i = app.doa_preview_i;
+    snapshot.doa_preview_count = app.doa_preview_count;
+#endif
     snapshot.preview_i = app.preview_i;
     snapshot.preview_q = app.preview_q;
     snapshot.phase_deg = app.phase_deg;
     snapshot.preview_count = app.preview_count;
     snapshot.phase_count = app.phase_count;
+    snapshot.record_running = app.record_running;
+    snapshot.record_progress = app.record_progress;
+    snapshot.record_written_bytes = app.record_written_bytes;
+    snapshot.record_total_bytes = app.record_total_bytes;
+    snapshot.record_stage = app.record_stage;
     snapshot.firmware_update_running = app.firmware_update_running;
     snapshot.firmware_update_progress = app.firmware_update_progress;
     snapshot.firmware_update_stage = app.firmware_update_stage;
@@ -1190,24 +1558,6 @@ bool input_double_commit(const char *label, double *value)
 {
     ImGui::InputDouble(label, value, 0.0, 0.0, "%.6f");
     return ImGui::IsItemDeactivatedAfterEdit();
-}
-
-void consume_pending_network_config(AppState &app)
-{
-    dfone::DfOneNetworkConfig config;
-    bool has_config = false;
-    {
-        std::lock_guard<std::mutex> lock(app.mutex);
-        if (app.has_pending_network_config) {
-            config = app.pending_network_config;
-            app.pending_network_raw_config.clear();
-            app.has_pending_network_config = false;
-            has_config = true;
-        }
-    }
-    if (has_config) {
-        apply_network_config_to_app(app, config);
-    }
 }
 
 template <typename Fn>
@@ -1298,6 +1648,66 @@ bool sleep_with_capture_cancel(AppState &app, int interval_ms)
     }
     return true;
 }
+
+#ifdef DFONE_USER_ENABLE_DOA
+bool sleep_with_doa_cancel(AppState &app, int interval_ms)
+{
+    const int total_ms = std::max(0, interval_ms);
+    int elapsed_ms = 0;
+    while (elapsed_ms < total_ms) {
+        {
+            std::lock_guard<std::mutex> lock(app.mutex);
+            if (app.doa_cancel) {
+                return false;
+            }
+        }
+        const int step_ms = std::min(50, total_ms - elapsed_ms);
+        std::this_thread::sleep_for(std::chrono::milliseconds(step_ms));
+        elapsed_ms += step_ms;
+    }
+    return true;
+}
+
+bool capture_and_estimate_doa(AppState &app,
+                              const AppSnapshot &snapshot,
+                              std::string &error)
+{
+    dfone::DfOneIqCapture capture;
+    const std::size_t frames = static_cast<std::size_t>(std::max(1, snapshot.frames));
+    if (!app.session.capture_iq(frames, capture)) {
+        error = app.session.last_error();
+        return false;
+    }
+
+    dfone::DoaConfig config;
+    {
+        std::lock_guard<std::mutex> lock(app.mutex);
+        if (app.doa_follow_rx_lo) {
+            app.doa_center_freq_mhz = capture.rx_lo_hz > 0
+                                          ? static_cast<double>(capture.rx_lo_hz) / 1.0e6
+                                          : snapshot.rx_lo_mhz;
+        }
+        config = make_doa_config(app, capture);
+        app.doa_error.clear();
+    }
+
+    const dfone::DoaResult result = estimate_doa_for_capture(capture, config);
+
+    {
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.doa_capture = std::move(capture);
+        update_doa_preview_locked(app, app.doa_capture);
+        app.doa_result = result;
+        app.doa_error = result.valid ? std::string{} : result.error;
+    }
+
+    if (!result.valid) {
+        error = result.error;
+        return false;
+    }
+    return true;
+}
+#endif
 
 void store_capture(AppState &app, dfone::DfOneIqCapture capture)
 {
@@ -1391,6 +1801,108 @@ void capture_iq(AppState &app, const AppSnapshot &snapshot, bool uncorrected)
     });
 }
 
+#ifdef DFONE_USER_ENABLE_DOA
+void run_doa_once(AppState &app, const AppSnapshot &snapshot)
+{
+    start_worker(app, "Running DOA Estimate", [snapshot, &app](std::string &error) {
+        {
+            std::lock_guard<std::mutex> lock(app.mutex);
+            if (!app.connected) {
+                error = "connect first";
+                return false;
+            }
+            app.doa_running = true;
+            app.doa_cancel = false;
+            app.doa_error.clear();
+        }
+
+        if (!app.session.configure(make_config(snapshot))) {
+            error = app.session.last_error();
+            std::lock_guard<std::mutex> lock(app.mutex);
+            app.doa_running = false;
+            app.doa_error = error;
+            return false;
+        }
+
+        const bool ok = capture_and_estimate_doa(app, snapshot, error);
+
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.doa_running = false;
+        app.doa_cancel = false;
+        if (!ok && app.doa_error.empty()) {
+            app.doa_error = error;
+        }
+        return ok;
+    });
+}
+
+void start_continuous_doa(AppState &app, const AppSnapshot &snapshot)
+{
+    start_worker(app, "Continuous DOA Estimation", [snapshot, &app](std::string &error) {
+        {
+            std::lock_guard<std::mutex> lock(app.mutex);
+            if (!app.connected) {
+                error = "connect first";
+                return false;
+            }
+            app.doa_running = true;
+            app.doa_cancel = false;
+            app.doa_iterations = 0;
+            app.doa_error.clear();
+        }
+
+        if (!app.session.configure(make_config(snapshot))) {
+            error = app.session.last_error();
+            std::lock_guard<std::mutex> lock(app.mutex);
+            app.doa_running = false;
+            app.doa_error = error;
+            return false;
+        }
+
+        bool ok = true;
+        while (true) {
+            {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                if (app.doa_cancel) {
+                    break;
+                }
+            }
+
+            AppState::PendingControlUpdate pending_update{};
+            if (take_pending_control_update(app, pending_update) &&
+                !apply_pending_control_update(app.session, pending_update, error)) {
+                ok = false;
+                break;
+            }
+
+            if (!capture_and_estimate_doa(app, snapshot, error)) {
+                ok = false;
+                break;
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                ++app.doa_iterations;
+            }
+
+            if (!sleep_with_doa_cancel(app, snapshot.capture_continuous_interval_ms)) {
+                break;
+            }
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(app.mutex);
+            app.doa_running = false;
+            app.doa_cancel = false;
+            if (!ok && app.doa_error.empty()) {
+                app.doa_error = error;
+            }
+        }
+        return ok;
+    });
+}
+#endif
+
 void record_iq(AppState &app, const AppSnapshot &snapshot)
 {
     start_worker(app, "Recording IQ", [snapshot, &app](std::string &error) {
@@ -1400,18 +1912,45 @@ void record_iq(AppState &app, const AppSnapshot &snapshot)
                 error = "connect first";
                 return false;
             }
+            app.record_running = true;
+            app.record_progress = 0.0;
+            app.record_written_bytes = 0;
+            app.record_total_bytes =
+                static_cast<std::uint64_t>(std::max(0, snapshot.record_length_mb)) *
+                1024ULL * 1024ULL;
+            app.record_stage = "Starting IQ record";
         }
 
         if (!app.session.configure(make_config(snapshot))) {
             error = app.session.last_error();
+            std::lock_guard<std::mutex> lock(app.mutex);
+            app.record_running = false;
+            app.record_stage = error;
             return false;
         }
 
-        if (!app.session.record_iq(make_record_config(snapshot))) {
+        const auto config = make_record_config(snapshot);
+        if (!app.session.record_iq(
+                config,
+                [&app](const dfone::DfOneRecordProgress &progress) {
+                    std::lock_guard<std::mutex> lock(app.mutex);
+                    app.record_progress = progress.fraction;
+                    app.record_written_bytes = progress.bytes_written;
+                    app.record_total_bytes = progress.total_bytes;
+                    app.record_stage = "Recording IQ";
+                })) {
             error = app.session.last_error();
+            std::lock_guard<std::mutex> lock(app.mutex);
+            app.record_running = false;
+            app.record_stage = error;
             return false;
         }
 
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.record_running = false;
+        app.record_progress = 1.0;
+        app.record_written_bytes = app.record_total_bytes;
+        app.record_stage = "IQ record complete";
         return true;
     });
 }
@@ -1471,80 +2010,6 @@ void set_rx_gain(AppState &app, std::uint32_t value)
             error = app.session.last_error();
             return false;
         }
-        return true;
-    });
-}
-
-void read_firmware_status(AppState &app, const AppSnapshot &snapshot)
-{
-    start_worker(app, "Checking firmware update service", [snapshot, &app](std::string &error) {
-        dfone::DfOneMaintenance maintenance(make_maintenance_endpoint(snapshot));
-        std::string output;
-        if (!maintenance.read_firmware_status(output)) {
-            error = maintenance.last_error();
-            return false;
-        }
-
-        std::lock_guard<std::mutex> lock(app.mutex);
-        app.maintenance_output = output;
-        return true;
-    });
-}
-
-void read_board_id(AppState &app, const AppSnapshot &snapshot)
-{
-    start_worker(app, "Reading board ID", [snapshot, &app](std::string &error) {
-        dfone::DfOneMaintenance maintenance(make_maintenance_endpoint(snapshot));
-        std::string board_id;
-        if (!maintenance.get_board_id(board_id)) {
-            error = maintenance.last_error();
-            return false;
-        }
-
-        std::lock_guard<std::mutex> lock(app.mutex);
-        app.board_id = board_id;
-        app.maintenance_output = "board_id=" + board_id + "\n";
-        return true;
-    });
-}
-
-void read_network_config(AppState &app, const AppSnapshot &snapshot)
-{
-    start_worker(app, "Reading ethernet config", [snapshot, &app](std::string &error) {
-        dfone::DfOneMaintenance maintenance(make_maintenance_endpoint(snapshot));
-        dfone::DfOneNetworkConfig config;
-        std::string raw_config;
-        if (!maintenance.get_network_config(config, raw_config)) {
-            error = maintenance.last_error();
-            return false;
-        }
-
-        std::lock_guard<std::mutex> lock(app.mutex);
-        app.pending_network_config = config;
-        app.pending_network_raw_config = raw_config.empty()
-                                             ? dfone::serialize_network_config(config)
-                                             : raw_config;
-        app.has_pending_network_config = true;
-        app.maintenance_output =
-            raw_config.empty()
-                ? "No persistent eth0 config; using default static 192.168.1.10/24.\n"
-                : raw_config;
-        return true;
-    });
-}
-
-void apply_network_config(AppState &app, const AppSnapshot &snapshot)
-{
-    start_worker(app, "Writing ethernet config", [snapshot, &app](std::string &error) {
-        dfone::DfOneMaintenance maintenance(make_maintenance_endpoint(snapshot));
-        std::string output;
-        if (!maintenance.set_network_config(make_network_config(snapshot), output)) {
-            error = maintenance.last_error();
-            return false;
-        }
-
-        std::lock_guard<std::mutex> lock(app.mutex);
-        app.maintenance_output = output + "Ethernet config written. Reboot board to apply.\n";
         return true;
     });
 }
@@ -1673,6 +2138,9 @@ void shutdown_app(AppState &app)
     {
         std::lock_guard<std::mutex> lock(app.mutex);
         app.capture_continuous_cancel = true;
+#ifdef DFONE_USER_ENABLE_DOA
+        app.doa_cancel = true;
+#endif
     }
     if (app.worker.joinable()) {
         app.worker.join();
@@ -1683,6 +2151,131 @@ void shutdown_app(AppState &app)
         app.connected = false;
     }
 }
+
+#ifdef DFONE_USER_ENABLE_DOA
+void draw_doa_panel(AppState &app, const AppUiSnapshot &ui)
+{
+    ImGui::Spacing();
+    ImGui::Separator();
+    if (!ImGui::CollapsingHeader("DOA Estimation", ImGuiTreeNodeFlags_DefaultOpen)) {
+        return;
+    }
+
+    if (app.doa_follow_rx_lo) {
+        app.doa_center_freq_mhz =
+            ui.rx_lo_hz > 0
+                ? static_cast<double>(ui.rx_lo_hz) / 1.0e6
+                : app.rx_lo_mhz;
+    }
+    ImGui::Checkbox("Follow Main RX LO", &app.doa_follow_rx_lo);
+    ImGui::SameLine();
+    ImGui::TextDisabled("center=%.6f MHz", app.doa_center_freq_mhz);
+    ImGui::BeginDisabled(app.doa_follow_rx_lo);
+    input_double_commit("DOA Center MHz", &app.doa_center_freq_mhz);
+    if (app.doa_center_freq_mhz < 0.000001) {
+        app.doa_center_freq_mhz = 0.000001;
+    }
+    ImGui::EndDisabled();
+
+    ImGui::Combo("DOA Algorithm",
+                 &app.doa_algorithm,
+                 "Conventional ULA\0Conventional Circular\0MUSIC Circular\0Capon Circular\0");
+    app.doa_algorithm = std::max(0, std::min(3, app.doa_algorithm));
+    if (app.doa_algorithm == 0) {
+        input_double_commit("Element Spacing m", &app.doa_element_spacing_m);
+        app.doa_element_spacing_m = std::max(0.000001, app.doa_element_spacing_m);
+    } else {
+        input_double_commit("Array Radius m", &app.doa_array_radius_m);
+        app.doa_array_radius_m = std::max(0.000001, app.doa_array_radius_m);
+    }
+    input_double_commit("Angle Min deg", &app.doa_angle_min_deg);
+    input_double_commit("Angle Max deg", &app.doa_angle_max_deg);
+    if (app.doa_angle_max_deg <= app.doa_angle_min_deg) {
+        app.doa_angle_max_deg = app.doa_angle_min_deg + 1.0;
+    }
+    input_double_commit("Angle Step deg", &app.doa_angle_step_deg);
+    app.doa_angle_step_deg = std::max(0.01, app.doa_angle_step_deg);
+    input_int_commit("DOA Start Sample", &app.doa_start_sample);
+    app.doa_start_sample = std::max(0, app.doa_start_sample);
+    input_int_commit("DOA Sample Count", &app.doa_sample_count);
+    app.doa_sample_count = std::max(0, app.doa_sample_count);
+    input_int_commit("Peak Count", &app.doa_peak_count);
+    app.doa_peak_count = std::max(1, std::min(8, app.doa_peak_count));
+    input_int_commit("Signal Count", &app.doa_signal_count);
+    app.doa_signal_count = std::max(1, std::min(7, app.doa_signal_count));
+    ImGui::Checkbox("Remove DC", &app.doa_remove_dc);
+    ImGui::SameLine();
+    ImGui::Checkbox("Normalize Channels", &app.doa_normalize_channels);
+
+    ImGui::TextDisabled("DOA Channels:");
+    ImGui::SameLine();
+    for (std::size_t ch = 0; ch < kChannelCount; ++ch) {
+        ImGui::PushID(static_cast<int>(ch));
+        ImGui::Checkbox((std::string("CH") + std::to_string(ch)).c_str(),
+                        &app.doa_enabled_channels[ch]);
+        ImGui::PopID();
+        if (ch + 1 < kChannelCount) {
+            ImGui::SameLine();
+        }
+    }
+
+    if (ui.doa_running) {
+        if (ImGui::Button("Stop DOA", ImVec2(180, 0))) {
+            std::lock_guard<std::mutex> lock(app.mutex);
+            app.doa_cancel = true;
+        }
+        ImGui::SameLine();
+        ImGui::TextDisabled("DOA running, updates=%llu",
+                            static_cast<unsigned long long>(ui.doa_iterations));
+    } else {
+        if (ImGui::Button("Run DOA Once", ImVec2(180, 0)) &&
+            !ui.busy && ui.connected) {
+            run_doa_once(app, snapshot_app(app));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Start Continuous DOA", ImVec2(190, 0)) &&
+            !ui.busy && ui.connected) {
+            start_continuous_doa(app, snapshot_app(app));
+        }
+    }
+    if (!ui.doa_error.empty()) {
+        ImGui::TextColored(ImVec4(1.0f, 0.38f, 0.28f, 1.0f),
+                           "%s",
+                           ui.doa_error.c_str());
+    }
+    if (ui.doa_result.valid) {
+        const double peak_angle =
+            ui.doa_result.peaks.empty() ? 0.0 : ui.doa_result.peaks.front().angle_deg;
+        ImGui::Text("DOA peak=%.2f deg  confidence=%s  SNR=%.1f dB",
+                    peak_angle,
+                    ui.doa_result.confidence.c_str(),
+                    ui.doa_result.estimated_snr_db);
+        ImGui::TextDisabled("center=%.6f MHz  samples=%zu  spacing=%.3f lambda",
+                            ui.doa_result.center_freq_hz / 1.0e6,
+                            ui.doa_result.sample_count,
+                            ui.doa_result.spacing_wavelengths);
+        if (!ui.doa_result.warning.empty()) {
+            ImGui::TextColored(ImVec4(1.0f, 0.74f, 0.30f, 1.0f),
+                               "%s",
+                               ui.doa_result.warning.c_str());
+        }
+    }
+
+    if (ui.doa_preview_count > 1) {
+        draw_multichannel_plot("DOA I waveform",
+                               ui.doa_preview_i,
+                               ui.doa_preview_count,
+                               -4096.0f,
+                               4096.0f,
+                               150.0f);
+    } else {
+        ImGui::TextDisabled("Run DOA to show the DOA I waveform");
+    }
+    if (ui.doa_result.valid) {
+        draw_doa_spectrum_plot("DOA spectrum", ui.doa_result);
+    }
+}
+#endif
 
 }  // namespace
 
@@ -1729,8 +2322,13 @@ int main()
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
 
-        consume_pending_network_config(app);
         const AppUiSnapshot ui = snapshot_ui(app);
+#ifdef DFONE_USER_ENABLE_DOA
+        const bool live_acquisition_running =
+            ui.capture_continuous_running || ui.doa_running;
+#else
+        const bool live_acquisition_running = ui.capture_continuous_running;
+#endif
 
         const ImGuiViewport *viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -1783,7 +2381,7 @@ int main()
                          "Default\0External\0Source 2\0Source 3\0")) {
             app.reference_clock = std::max(0, std::min(3, app.reference_clock));
             const auto value = static_cast<dfone::DfOneReferenceClock>(app.reference_clock);
-            if (ui.capture_continuous_running && ui.connected) {
+            if (live_acquisition_running && ui.connected) {
                 std::lock_guard<std::mutex> lock(app.mutex);
                 app.pending_control_update.has_reference_clock = true;
                 app.pending_control_update.reference_clock = value;
@@ -1796,7 +2394,7 @@ int main()
                 app.sample_rate_msps = 0.000001;
             }
             const std::uint32_t value = sample_rate_hz_from_msps(app.sample_rate_msps);
-            if (ui.capture_continuous_running && ui.connected) {
+            if (live_acquisition_running && ui.connected) {
                 std::lock_guard<std::mutex> lock(app.mutex);
                 app.pending_control_update.has_sample_rate_hz = true;
                 app.pending_control_update.sample_rate_hz = value;
@@ -1809,7 +2407,7 @@ int main()
                 app.rx_lo_mhz = 0.0;
             }
             const std::uint64_t value = rx_lo_hz_from_mhz(app.rx_lo_mhz);
-            if (ui.capture_continuous_running && ui.connected) {
+            if (live_acquisition_running && ui.connected) {
                 std::lock_guard<std::mutex> lock(app.mutex);
                 app.pending_control_update.has_rx_lo_hz = true;
                 app.pending_control_update.rx_lo_hz = value;
@@ -1820,7 +2418,7 @@ int main()
         if (input_int_commit("RX Gain dB", &app.rx_gain_db)) {
             app.rx_gain_db = std::max(0, std::min(76, app.rx_gain_db));
             const std::uint32_t value = static_cast<std::uint32_t>(app.rx_gain_db);
-            if (ui.capture_continuous_running && ui.connected) {
+            if (live_acquisition_running && ui.connected) {
                 std::lock_guard<std::mutex> lock(app.mutex);
                 app.pending_control_update.has_rx_gain_db = true;
                 app.pending_control_update.rx_gain_db = value;
@@ -1878,47 +2476,25 @@ int main()
         if (ImGui::Button("Start IQ Record", ImVec2(210, 0)) && !ui.busy && ui.connected) {
             record_iq(app, snapshot_app(app));
         }
+        if (ui.record_running || ui.record_progress > 0.0) {
+            const float fraction =
+                static_cast<float>(std::max(0.0, std::min(1.0, ui.record_progress)));
+            char overlay[128];
+            std::snprintf(overlay,
+                          sizeof(overlay),
+                          "%.1f%%  %s",
+                          ui.record_progress * 100.0,
+                          ui.record_stage.empty() ? "IQ record" : ui.record_stage.c_str());
+            ImGui::ProgressBar(fraction, ImVec2(-1, 0), overlay);
+            ImGui::TextDisabled("Record data: %.2f / %.2f MB",
+                                static_cast<double>(ui.record_written_bytes) /
+                                    (1024.0 * 1024.0),
+                                static_cast<double>(ui.record_total_bytes) /
+                                    (1024.0 * 1024.0));
+        }
 
         ImGui::Spacing();
         ImGui::Separator();
-        ImGui::Text("Board Maintenance");
-        ImGui::InputInt("Firmware TCP Port", &app.firmware_update_port);
-        app.firmware_update_port =
-            std::max(1, std::min(65535, app.firmware_update_port));
-        if (ImGui::Button("Check Update Service", ImVec2(190, 0)) && !ui.busy) {
-            read_firmware_status(app, snapshot_app(app));
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Read Board ID", ImVec2(145, 0)) && !ui.busy) {
-            read_board_id(app, snapshot_app(app));
-        }
-        ImGui::TextDisabled("Board ID: %s",
-                            ui.board_id.empty() ? "not read" : ui.board_id.c_str());
-
-        ImGui::Spacing();
-        ImGui::Text("Ethernet");
-        ImGui::Combo("eth0 Mode", &app.board_network_mode, "Static IP\0DHCP\0Disabled\0");
-        app.board_network_mode = std::max(0, std::min(2, app.board_network_mode));
-        ImGui::InputText("eth0 MAC", app.board_network_mac, sizeof(app.board_network_mac));
-        if (app.board_network_mode == 0) {
-            ImGui::InputText("eth0 IP", app.board_network_ip, sizeof(app.board_network_ip));
-            ImGui::InputText("eth0 Netmask",
-                             app.board_network_netmask,
-                             sizeof(app.board_network_netmask));
-            ImGui::InputText("eth0 Gateway",
-                             app.board_network_gateway,
-                             sizeof(app.board_network_gateway));
-            ImGui::InputText("eth0 DNS", app.board_network_dns, sizeof(app.board_network_dns));
-        }
-        if (ImGui::Button("Read Ethernet Config", ImVec2(190, 0)) && !ui.busy) {
-            read_network_config(app, snapshot_app(app));
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Apply Ethernet Config", ImVec2(205, 0)) && !ui.busy) {
-            apply_network_config(app, snapshot_app(app));
-        }
-
-        ImGui::Spacing();
         ImGui::Text("Firmware");
         ImGui::Checkbox("Reboot After Update", &app.firmware_update_reboot_after);
         draw_path_picker("eMMC .frm",
@@ -1990,24 +2566,39 @@ int main()
                         ui.bytes);
             ImGui::TextDisabled("Payload format: CS16 little-endian, CH0_I CH0_Q ... CH7_I CH7_Q");
             draw_channel_legend();
-            ImGui::Spacing();
-            if (ui.preview_count > 1) {
-                draw_multichannel_plot("I waveform",
-                                       ui.preview_i,
-                                       ui.preview_count,
-                                       -4096.0f,
-                                       4096.0f,
-                                       190.0f);
-                ImGui::Spacing();
-                draw_multichannel_plot("Q waveform",
-                                       ui.preview_q,
-                                       ui.preview_count,
-                                       -4096.0f,
-                                       4096.0f,
-                                       190.0f);
-                ImGui::Spacing();
-                draw_phase_plot("Relative phase vs CH0", ui.phase_deg, ui.phase_count);
+        }
+
+        ImGui::Spacing();
+        if (ImGui::BeginTabBar("analysis_tabs")) {
+            if (ImGui::BeginTabItem("IQ / Phase")) {
+                if (ui.preview_count > 1) {
+                    draw_multichannel_plot("I waveform",
+                                           ui.preview_i,
+                                           ui.preview_count,
+                                           -4096.0f,
+                                           4096.0f,
+                                           190.0f);
+                    ImGui::Spacing();
+                    draw_multichannel_plot("Q waveform",
+                                           ui.preview_q,
+                                           ui.preview_count,
+                                           -4096.0f,
+                                           4096.0f,
+                                           190.0f);
+                    ImGui::Spacing();
+                    draw_phase_plot("Relative phase vs CH0", ui.phase_deg, ui.phase_count);
+                } else {
+                    ImGui::TextDisabled("Capture IQ to show I/Q waveforms and phase");
+                }
+                ImGui::EndTabItem();
             }
+#ifdef DFONE_USER_ENABLE_DOA
+            if (ImGui::BeginTabItem("IQ / DOA")) {
+                draw_doa_panel(app, ui);
+                ImGui::EndTabItem();
+            }
+#endif
+            ImGui::EndTabBar();
         }
         ImGui::EndChild();
 

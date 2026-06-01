@@ -14,7 +14,8 @@ public:
 
     bool is_open() const;
     bool read_capture_packet(IqCapture &capture);
-    bool read_record_packets(const RecordRequest &request);
+    bool read_record_packets(const RecordRequest &request,
+                             RecordProgressCallback progress_callback = {});
 
 private:
     bool read_packet(PacketHeader &header, std::vector<std::uint8_t> &payload);

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -63,6 +64,14 @@ struct DfOneRecordConfig {
     std::string output_path = "dfone_record.cs16";
 };
 
+struct DfOneRecordProgress {
+    double fraction = 0.0;
+    std::uint64_t bytes_written = 0;
+    std::uint64_t total_bytes = 0;
+};
+
+using DfOneRecordProgressCallback = std::function<void(const DfOneRecordProgress &)>;
+
 class DfOneSession {
 public:
     DfOneSession();
@@ -109,6 +118,8 @@ public:
     bool capture_iq(std::size_t frames, DfOneIqCapture &out);
     bool capture_uncorrected_iq(std::size_t frames, DfOneIqCapture &out);
     bool record_iq(const DfOneRecordConfig &record);
+    bool record_iq(const DfOneRecordConfig &record,
+                   DfOneRecordProgressCallback progress_callback);
 
     const DfOneCaptureConfig &config() const;
     const std::string &last_error() const;
