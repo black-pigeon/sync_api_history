@@ -36,6 +36,12 @@ build/dfone/emmc/
 build/dfone/firmware/
 ```
 
+下位机程序 `init_ad9361` 的安装位置、开机启动、板端停止/替换以及预编译二进制重新生成流程见：
+
+```text
+board/dfone/init_ad9361_dfone/DEPLOYMENT_DEBUG.md
+```
+
 ## 板卡唯一标识
 
 DFONE rootfs 内置 `dfone-board-id`，用于在板端 Linux 里读取 QSPI Flash UID 和

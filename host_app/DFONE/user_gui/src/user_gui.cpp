@@ -1775,11 +1775,6 @@ void capture_iq(AppState &app, const AppSnapshot &snapshot, bool uncorrected)
             }
         }
 
-        if (!app.session.configure(make_config(snapshot))) {
-            error = app.session.last_error();
-            return false;
-        }
-
         dfone::DfOneIqCapture capture;
         const std::size_t frames = static_cast<std::size_t>(std::max(1, snapshot.frames));
         const bool ok = uncorrected
@@ -2219,6 +2214,9 @@ void draw_doa_panel(AppState &app, const AppUiSnapshot &ui)
         }
     }
 
+    const bool can_start_doa = ui.connected && !ui.busy && !ui.capture_continuous_running &&
+                               !ui.record_running;
+
     if (ui.doa_running) {
         if (ImGui::Button("Stop DOA", ImVec2(180, 0))) {
             std::lock_guard<std::mutex> lock(app.mutex);
@@ -2228,15 +2226,15 @@ void draw_doa_panel(AppState &app, const AppUiSnapshot &ui)
         ImGui::TextDisabled("DOA running, updates=%llu",
                             static_cast<unsigned long long>(ui.doa_iterations));
     } else {
-        if (ImGui::Button("Run DOA Once", ImVec2(180, 0)) &&
-            !ui.busy && ui.connected) {
+        ImGui::BeginDisabled(!can_start_doa);
+        if (ImGui::Button("Run DOA Once", ImVec2(180, 0))) {
             run_doa_once(app, snapshot_app(app));
         }
         ImGui::SameLine();
-        if (ImGui::Button("Start Continuous DOA", ImVec2(190, 0)) &&
-            !ui.busy && ui.connected) {
+        if (ImGui::Button("Start Continuous DOA", ImVec2(190, 0))) {
             start_continuous_doa(app, snapshot_app(app));
         }
+        ImGui::EndDisabled();
     }
     if (!ui.doa_error.empty()) {
         ImGui::TextColored(ImVec4(1.0f, 0.38f, 0.28f, 1.0f),
@@ -2329,6 +2327,12 @@ int main()
 #else
         const bool live_acquisition_running = ui.capture_continuous_running;
 #endif
+        const bool iq_capture_busy = live_acquisition_running || ui.record_running;
+        const bool can_capture_iq = ui.connected && !ui.busy && !iq_capture_busy;
+        const bool can_start_continuous_iq = ui.connected && !ui.busy && !ui.record_running;
+        const bool can_use_record_controls =
+            ui.connected && !ui.busy && !live_acquisition_running;
+        const bool can_start_record = can_use_record_controls && !ui.record_running;
 
         const ImGuiViewport *viewport = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(viewport->WorkPos);
@@ -2435,15 +2439,15 @@ int main()
         ImGui::Separator();
         ImGui::Checkbox("Save app-side CS16", &app.save_to_file);
         ImGui::InputText("Output Path", app.output_path, sizeof(app.output_path));
-        if (ImGui::Button("Capture Calibrated IQ", ImVec2(210, 0)) &&
-            !ui.busy && ui.connected) {
+        ImGui::BeginDisabled(!can_capture_iq);
+        if (ImGui::Button("Capture Calibrated IQ", ImVec2(210, 0))) {
             capture_iq(app, snapshot_app(app), false);
         }
         ImGui::SameLine();
-        if (ImGui::Button("Capture Uncorrected IQ", ImVec2(210, 0)) &&
-            !ui.busy && ui.connected) {
+        if (ImGui::Button("Capture Uncorrected IQ", ImVec2(210, 0))) {
             capture_iq(app, snapshot_app(app), true);
         }
+        ImGui::EndDisabled();
         if (ui.capture_continuous_running) {
             if (ImGui::Button("Stop Continuous IQ", ImVec2(210, 0))) {
                 std::lock_guard<std::mutex> lock(app.mutex);
@@ -2452,30 +2456,41 @@ int main()
             ImGui::TextDisabled("Continuous IQ running, updates=%llu",
                                 static_cast<unsigned long long>(
                                     ui.capture_continuous_iterations));
-        } else if (ImGui::Button("Start Continuous IQ", ImVec2(210, 0)) &&
-                   !ui.busy && ui.connected) {
-            start_continuous_capture(app, snapshot_app(app));
+        } else {
+            ImGui::BeginDisabled(!can_start_continuous_iq);
+            if (ImGui::Button("Start Continuous IQ", ImVec2(210, 0))) {
+                start_continuous_capture(app, snapshot_app(app));
+            }
+            ImGui::EndDisabled();
         }
 
         ImGui::Spacing();
         ImGui::Separator();
         ImGui::Text("IQ Record");
+        ImGui::BeginDisabled(!can_use_record_controls);
         ImGui::Combo("Record Channels", &app.record_channel_index, "1\0 2\0 4\0");
         app.record_channel_index = std::max(0, std::min(2, app.record_channel_index));
+        ImGui::EndDisabled();
         ImGui::Text("FPGA SSD Status: %s", app.record_has_ssd ? "present" : "not present");
         ImGui::SameLine();
-        if (ImGui::Button("Refresh SSD", ImVec2(120, 0)) && !ui.busy && ui.connected) {
+        ImGui::BeginDisabled(!can_use_record_controls);
+        if (ImGui::Button("Refresh SSD", ImVec2(120, 0))) {
             refresh_record_storage_status(app);
         }
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!can_use_record_controls);
         ImGui::InputInt("Record Length MB", &app.record_length_mb);
         const int record_max_mb = app.record_has_ssd ? (1024 * 1024) : 1024;
         app.record_length_mb = std::max(4, std::min(record_max_mb, app.record_length_mb));
         app.record_length_mb = ((app.record_length_mb + 3) / 4) * 4;
         app.record_length_mb = std::min(record_max_mb, app.record_length_mb);
         ImGui::InputText("Record Output", app.record_output_path, sizeof(app.record_output_path));
-        if (ImGui::Button("Start IQ Record", ImVec2(210, 0)) && !ui.busy && ui.connected) {
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!can_start_record);
+        if (ImGui::Button("Start IQ Record", ImVec2(210, 0))) {
             record_iq(app, snapshot_app(app));
         }
+        ImGui::EndDisabled();
         if (ui.record_running || ui.record_progress > 0.0) {
             const float fraction =
                 static_cast<float>(std::max(0.0, std::min(1.0, ui.record_progress)));
