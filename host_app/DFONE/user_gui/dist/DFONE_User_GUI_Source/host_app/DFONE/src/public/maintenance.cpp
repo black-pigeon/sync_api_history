@@ -226,7 +226,12 @@ bool connect_service(const DfOneMaintenanceEndpoint &endpoint,
         if (!net::is_valid(fd)) {
             continue;
         }
-        if (::connect(fd, rp->ai_addr, rp->ai_addrlen) == 0) {
+#ifdef _WIN32
+        const auto addr_len = static_cast<int>(rp->ai_addrlen);
+#else
+        const auto addr_len = rp->ai_addrlen;
+#endif
+        if (::connect(fd, rp->ai_addr, addr_len) == 0) {
             socket.fd = fd;
             net::set_socket_timeouts(socket.fd, kFirmwareServiceTimeoutMs);
             ::freeaddrinfo(result);

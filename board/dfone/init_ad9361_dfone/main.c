@@ -35,8 +35,6 @@
 #include "axi_dma_control.h"
 #include "utils.h"
 #include "epoll_loop.h"
-#include "uhd_discover.h"
-#include "soapy_discover.h"
 #include "dfone_manager.h"
 #include "dfone_cal_table.h"
 #include "dfone_cal_table_service.h"
@@ -939,8 +937,6 @@ static int dfone_apply_rx_lo(state_t *state, uint64_t lo_hz)
 #define DMA_BUFFER_SIZE 65536*4*2
 int main(void)
 {
-	// uhd and sopay 设备发现进程
-	pthread_t discover_thread, uhd_discover_thread;
 	pthread_mutex_t  mutex_e100;
 	struct no_os_spi_desc *adf4002_spi = NULL;
 	state_t state;
@@ -1131,8 +1127,6 @@ int main(void)
 	/* Here we go */
 	printf("Ready :-)\n");
 
-	pthread_create(&discover_thread, NULL, soapy_discover, &keep_running);
-	pthread_create(&uhd_discover_thread, NULL, udp_check_thread, NULL);
 	if (dfone_cal_table_service_start(&keep_running,
 					  DFONE_CAL_TABLE_SERVICE_PORT,
 					  board_calibration_table_updated,

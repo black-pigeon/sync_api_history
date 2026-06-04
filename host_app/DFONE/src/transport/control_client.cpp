@@ -14,6 +14,12 @@ namespace {
 constexpr std::size_t kMaxPacketBytes = 64U * 1024U * 1024U;
 constexpr std::uint8_t kDefaultSid = 0x70;
 
+enum class ReadExactResult {
+    kOk,
+    kPeerClosed,
+    kError,
+};
+
 std::uint32_t read_u32_le(const std::uint8_t *p)
 {
     return static_cast<std::uint32_t>(p[0]) |
@@ -49,7 +55,7 @@ bool write_all(net::SocketHandle socket, const std::uint8_t *data, std::size_t l
     return true;
 }
 
-bool read_exact(net::SocketHandle socket, std::uint8_t *data, std::size_t len)
+ReadExactResult read_exact(net::SocketHandle socket, std::uint8_t *data, std::size_t len)
 {
     std::size_t got = 0;
     while (got < len) {
@@ -58,14 +64,22 @@ bool read_exact(net::SocketHandle socket, std::uint8_t *data, std::size_t len)
             if (net::is_interrupted(net::last_error_code())) {
                 continue;
             }
-            return false;
+            return ReadExactResult::kError;
         }
         if (n == 0) {
-            return false;
+            return ReadExactResult::kPeerClosed;
         }
         got += static_cast<std::size_t>(n);
     }
-    return true;
+    return ReadExactResult::kOk;
+}
+
+std::string read_failure_message(ReadExactResult result)
+{
+    if (result == ReadExactResult::kPeerClosed) {
+        return "peer closed connection";
+    }
+    return net::last_error_message();
 }
 
 std::uint32_t encode_capture_sample_count(std::size_t sample_count)
@@ -339,9 +353,10 @@ bool ControlClient::send_command_frame(CommandAddress addr, std::uint64_t value)
 bool ControlClient::read_packet(PacketHeader &header, std::vector<std::uint8_t> &payload)
 {
     std::uint8_t raw_header[kPacketHeaderBytes] = {};
-    if (!read_exact(socket_fd_, raw_header, sizeof(raw_header))) {
+    const ReadExactResult header_read = read_exact(socket_fd_, raw_header, sizeof(raw_header));
+    if (header_read != ReadExactResult::kOk) {
         log(LogLevel::Error,
-            std::string("read packet header failed: ") + net::last_error_message());
+            std::string("read packet header failed: ") + read_failure_message(header_read));
         disconnect();
         return false;
     }
@@ -368,11 +383,14 @@ bool ControlClient::read_packet(PacketHeader &header, std::vector<std::uint8_t> 
     }
 
     payload.resize(header.packet_len - kPacketHeaderBytes);
-    if (!payload.empty() && !read_exact(socket_fd_, payload.data(), payload.size())) {
-        log(LogLevel::Error,
-            std::string("read packet payload failed: ") + net::last_error_message());
-        disconnect();
-        return false;
+    if (!payload.empty()) {
+        const ReadExactResult payload_read = read_exact(socket_fd_, payload.data(), payload.size());
+        if (payload_read != ReadExactResult::kOk) {
+            log(LogLevel::Error,
+                std::string("read packet payload failed: ") + read_failure_message(payload_read));
+            disconnect();
+            return false;
+        }
     }
 
     return true;

@@ -36,6 +36,10 @@ host_app/DFONE/user_gui/build/dfone_user_cli
 host_app/DFONE/user_gui/build/dfone_user_gui
 ```
 
+For Windows SDK and GUI packaging, see `BUILD_WINDOWS.md`. The Windows package
+can include both the customer SDK library (`dfone_host.lib` or
+`dfone_host.dll`) and the ready-to-run GUI/CLI applications.
+
 ## API Documentation
 
 - `API_USAGE.md`: quick start guide with C++ examples for capture, board ID,

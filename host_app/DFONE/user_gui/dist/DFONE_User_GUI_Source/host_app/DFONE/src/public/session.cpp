@@ -74,7 +74,7 @@ public:
 
     bool connected() const
     {
-        return control_ && stream_;
+        return control_ && control_->is_connected() && stream_ && stream_->is_open();
     }
 
     bool set_work_mode(DfOneWorkMode mode)

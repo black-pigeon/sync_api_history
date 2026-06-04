@@ -7,6 +7,8 @@
 #include <string>
 #include <vector>
 
+#include "dfone/export.hpp"
+
 namespace dfone {
 
 constexpr std::size_t kDfOneApiChannelCount = 8;
@@ -74,55 +76,55 @@ using DfOneRecordProgressCallback = std::function<void(const DfOneRecordProgress
 
 class DfOneSession {
 public:
-    DfOneSession();
-    explicit DfOneSession(const DfOneEndpoint &endpoint);
-    explicit DfOneSession(const std::string &device_ip,
-                          std::uint16_t command_port = 49208,
-                          std::uint16_t data_port = 49209);
-    ~DfOneSession();
+    DFONE_API DfOneSession();
+    DFONE_API explicit DfOneSession(const DfOneEndpoint &endpoint);
+    DFONE_API explicit DfOneSession(const std::string &device_ip,
+                                    std::uint16_t command_port = 49208,
+                                    std::uint16_t data_port = 49209);
+    DFONE_API ~DfOneSession();
 
     DfOneSession(const DfOneSession &) = delete;
     DfOneSession &operator=(const DfOneSession &) = delete;
-    DfOneSession(DfOneSession &&) noexcept;
-    DfOneSession &operator=(DfOneSession &&) noexcept;
+    DFONE_API DfOneSession(DfOneSession &&) noexcept;
+    DFONE_API DfOneSession &operator=(DfOneSession &&) noexcept;
 
     // Convenience API for user applications. These methods are thin aliases
     // over the explicit connect/configure/capture API below.
-    bool open(const std::string &device_ip = "192.168.7.2",
-              std::uint16_t command_port = 49208,
-              std::uint16_t data_port = 49209);
-    void close();
-    bool is_open() const;
+    DFONE_API bool open(const std::string &device_ip = "192.168.7.2",
+                        std::uint16_t command_port = 49208,
+                        std::uint16_t data_port = 49209);
+    DFONE_API void close();
+    DFONE_API bool is_open() const;
 
-    bool set_sample_rate_hz(std::uint32_t sample_rate_hz);
-    bool set_frequency_hz(std::uint64_t rx_lo_hz);
-    bool set_gain_db(std::uint32_t gain_db);
+    DFONE_API bool set_sample_rate_hz(std::uint32_t sample_rate_hz);
+    DFONE_API bool set_frequency_hz(std::uint64_t rx_lo_hz);
+    DFONE_API bool set_gain_db(std::uint32_t gain_db);
 
-    DfOneIqCapture get_iq(std::size_t frames);
-    DfOneIqCapture get_uncorrected_iq(std::size_t frames);
-    std::vector<std::uint8_t> get_iq_payload(std::size_t frames);
-    std::vector<std::uint8_t> get_uncorrected_iq_payload(std::size_t frames);
+    DFONE_API DfOneIqCapture get_iq(std::size_t frames);
+    DFONE_API DfOneIqCapture get_uncorrected_iq(std::size_t frames);
+    DFONE_API std::vector<std::uint8_t> get_iq_payload(std::size_t frames);
+    DFONE_API std::vector<std::uint8_t> get_uncorrected_iq_payload(std::size_t frames);
 
-    bool connect(const DfOneEndpoint &endpoint);
-    void disconnect();
-    bool connected() const;
+    DFONE_API bool connect(const DfOneEndpoint &endpoint);
+    DFONE_API void disconnect();
+    DFONE_API bool connected() const;
 
-    bool set_work_mode(DfOneWorkMode mode);
-    bool configure(const DfOneCaptureConfig &config);
-    bool set_reference_clock(DfOneReferenceClock source);
-    bool set_rx_lo(std::uint64_t rx_lo_hz);
-    bool set_rx_gain(std::uint32_t gain_db);
-    bool set_sample_rate(std::uint32_t sample_rate_hz);
-    bool get_record_storage_has_ssd(bool &has_ssd);
+    DFONE_API bool set_work_mode(DfOneWorkMode mode);
+    DFONE_API bool configure(const DfOneCaptureConfig &config);
+    DFONE_API bool set_reference_clock(DfOneReferenceClock source);
+    DFONE_API bool set_rx_lo(std::uint64_t rx_lo_hz);
+    DFONE_API bool set_rx_gain(std::uint32_t gain_db);
+    DFONE_API bool set_sample_rate(std::uint32_t sample_rate_hz);
+    DFONE_API bool get_record_storage_has_ssd(bool &has_ssd);
 
-    bool capture_iq(std::size_t frames, DfOneIqCapture &out);
-    bool capture_uncorrected_iq(std::size_t frames, DfOneIqCapture &out);
-    bool record_iq(const DfOneRecordConfig &record);
-    bool record_iq(const DfOneRecordConfig &record,
-                   DfOneRecordProgressCallback progress_callback);
+    DFONE_API bool capture_iq(std::size_t frames, DfOneIqCapture &out);
+    DFONE_API bool capture_uncorrected_iq(std::size_t frames, DfOneIqCapture &out);
+    DFONE_API bool record_iq(const DfOneRecordConfig &record);
+    DFONE_API bool record_iq(const DfOneRecordConfig &record,
+                             DfOneRecordProgressCallback progress_callback);
 
-    const DfOneCaptureConfig &config() const;
-    const std::string &last_error() const;
+    DFONE_API const DfOneCaptureConfig &config() const;
+    DFONE_API const std::string &last_error() const;
 
 private:
     class Impl;

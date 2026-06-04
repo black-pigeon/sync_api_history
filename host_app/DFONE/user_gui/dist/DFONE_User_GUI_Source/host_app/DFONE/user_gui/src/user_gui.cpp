@@ -17,6 +17,8 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <complex>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -69,7 +71,7 @@ struct AppState {
     int data_port = 49209;
     int reference_clock = 0;
     int rx_gain_db = 30;
-    double sample_rate_msps = 30.72;
+    double sample_rate_msps = 15.36;
     double rx_lo_mhz = 2400.0;
     int frames = 65536;
     int capture_continuous_interval_ms = 0;
@@ -123,6 +125,20 @@ struct AppState {
     int doa_signal_count = 1;
     bool doa_remove_dc = true;
     bool doa_normalize_channels = true;
+    bool doa_zc1_detection_enabled = false;
+    int doa_zc1_channel = 0;
+    int doa_zc1_fft_size = 1024;
+    int doa_zc1_carriers = 601;
+    int doa_zc1_cp_len = 72;
+    int doa_zc1_root = 1;
+    int doa_zc1_decimation = 1;
+    double doa_zc1_threshold = 0.18;
+    int doa_zc1_search_stride = 4;
+    int doa_zc1_max_search_samples = 0;
+    int doa_zc1_capture_samples = 2048;
+    std::size_t doa_zc1_last_start = 0;
+    double doa_zc1_last_score = 0.0;
+    bool doa_zc1_last_detected = false;
     std::array<bool, kChannelCount> doa_enabled_channels = {
         true, true, true, true, true, true, true, true};
     bool doa_running = false;
@@ -150,7 +166,7 @@ struct AppSnapshot {
     int data_port = 49209;
     int reference_clock = 0;
     int rx_gain_db = 30;
-    double sample_rate_msps = 30.72;
+    double sample_rate_msps = 15.36;
     double rx_lo_mhz = 2400.0;
     int frames = 65536;
     int capture_continuous_interval_ms = 0;
@@ -190,6 +206,9 @@ struct AppUiSnapshot {
     std::uint64_t doa_iterations = 0;
     dfone::DoaResult doa_result;
     std::string doa_error;
+    bool doa_zc1_detected = false;
+    std::size_t doa_zc1_start = 0;
+    double doa_zc1_score = 0.0;
     std::array<std::array<float, kPreviewSamples>, kChannelCount> doa_preview_i{};
     std::size_t doa_preview_count = 0;
 #endif
@@ -314,6 +333,221 @@ void update_preview(AppState &app)
 }
 
 #ifdef DFONE_USER_ENABLE_DOA
+using ComplexSample = std::complex<double>;
+
+struct Zc1DetectorConfig {
+    bool enabled = false;
+    std::size_t channel = 0;
+    int fft_size = 1024;
+    int carriers = 601;
+    int cp_len = 72;
+    int root = 1;
+    std::size_t decimation = 1;
+    double threshold = 0.18;
+    std::size_t search_stride = 4;
+    std::size_t max_search_samples = 0;
+    std::size_t capture_samples = 2048;
+};
+
+struct Zc1DetectionResult {
+    bool detected = false;
+    std::size_t start_sample = 0;
+    std::size_t symbol_samples = 0;
+    double score = 0.0;
+    std::string error;
+};
+
+ComplexSample expj(double phase)
+{
+    return ComplexSample(std::cos(phase), std::sin(phase));
+}
+
+std::vector<ComplexSample> zadoff_chu_sequence(int root, int seq_length)
+{
+    std::vector<ComplexSample> out(static_cast<std::size_t>(seq_length));
+    for (int n = 0; n < seq_length; ++n) {
+        const double phase = -kPi * static_cast<double>(root) *
+                             static_cast<double>(n) *
+                             static_cast<double>(n + 1) /
+                             static_cast<double>(seq_length);
+        out[static_cast<std::size_t>(n)] = expj(phase);
+    }
+    return out;
+}
+
+std::vector<ComplexSample> make_dji_zc1_reference(const Zc1DetectorConfig &config)
+{
+    if (config.fft_size <= 0 || config.carriers <= 0 ||
+        config.carriers >= config.fft_size || config.cp_len < 0 ||
+        config.root <= 0) {
+        return {};
+    }
+
+    std::vector<ComplexSample> freq(static_cast<std::size_t>(config.fft_size));
+    auto zc = zadoff_chu_sequence(config.root, config.carriers);
+    zc[static_cast<std::size_t>(config.carriers / 2)] = {};
+    const int offset = static_cast<int>(
+        std::ceil(static_cast<double>(config.fft_size - config.carriers) / 2.0));
+    for (int i = 0; i < config.carriers; ++i) {
+        freq[static_cast<std::size_t>(offset + i)] = zc[static_cast<std::size_t>(i)];
+    }
+
+    std::vector<ComplexSample> shifted(static_cast<std::size_t>(config.fft_size));
+    const int half = config.fft_size / 2;
+    for (int i = 0; i < config.fft_size; ++i) {
+        const int src = (i + half) % config.fft_size;
+        shifted[static_cast<std::size_t>(i)] = freq[static_cast<std::size_t>(src)];
+    }
+
+    std::vector<ComplexSample> time_domain(static_cast<std::size_t>(config.fft_size));
+    for (int n = 0; n < config.fft_size; ++n) {
+        ComplexSample sum{};
+        for (int k = 0; k < config.fft_size; ++k) {
+            const double phase = 2.0 * kPi * static_cast<double>(k * n) /
+                                 static_cast<double>(config.fft_size);
+            sum += shifted[static_cast<std::size_t>(k)] * expj(phase);
+        }
+        time_domain[static_cast<std::size_t>(n)] =
+            sum / static_cast<double>(config.fft_size);
+    }
+
+    std::vector<ComplexSample> reference;
+    reference.reserve(static_cast<std::size_t>(config.cp_len + config.fft_size));
+    const int cp = std::min(config.cp_len, config.fft_size);
+    for (int i = config.fft_size - cp; i < config.fft_size; ++i) {
+        reference.push_back(time_domain[static_cast<std::size_t>(i)]);
+    }
+    reference.insert(reference.end(), time_domain.begin(), time_domain.end());
+    return reference;
+}
+
+Zc1DetectorConfig make_zc1_detector_config(const AppState &app)
+{
+    Zc1DetectorConfig config;
+    config.enabled = app.doa_zc1_detection_enabled;
+    config.channel =
+        static_cast<std::size_t>(std::max(0, std::min<int>(
+            static_cast<int>(kChannelCount) - 1, app.doa_zc1_channel)));
+    config.fft_size = std::max(16, app.doa_zc1_fft_size);
+    config.carriers = std::max(1, app.doa_zc1_carriers);
+    config.cp_len = std::max(0, app.doa_zc1_cp_len);
+    config.root = std::max(1, app.doa_zc1_root);
+    config.decimation =
+        static_cast<std::size_t>(std::max(1, app.doa_zc1_decimation));
+    config.threshold = std::max(0.0, app.doa_zc1_threshold);
+    config.search_stride =
+        static_cast<std::size_t>(std::max(1, app.doa_zc1_search_stride));
+    config.max_search_samples =
+        static_cast<std::size_t>(std::max(0, app.doa_zc1_max_search_samples));
+    config.capture_samples =
+        static_cast<std::size_t>(std::max(0, app.doa_zc1_capture_samples));
+    return config;
+}
+
+Zc1DetectionResult detect_zc1_in_capture(const dfone::DfOneIqCapture &capture,
+                                         const Zc1DetectorConfig &config)
+{
+    Zc1DetectionResult result;
+    const std::size_t channel_count =
+        std::min<std::size_t>(capture.channel_count, kChannelCount);
+    const std::size_t frame_bytes = capture.bytes_per_frame;
+    const std::size_t frames =
+        std::min(capture.frames, frame_bytes > 0 ? capture.payload.size() / frame_bytes : 0);
+    if (config.channel >= channel_count || frame_bytes < channel_count * 4 ||
+        frames == 0) {
+        result.error = "ZC1 detector input capture is invalid";
+        return result;
+    }
+
+    const auto reference = make_dji_zc1_reference(config);
+    if (reference.empty()) {
+        result.error = "ZC1 detector parameters are invalid";
+        return result;
+    }
+    result.symbol_samples = reference.size() * config.decimation;
+    if (frames < result.symbol_samples) {
+        result.error = "capture is shorter than one ZC1 reference symbol";
+        return result;
+    }
+
+    double reference_power = 0.0;
+    for (const auto &sample : reference) {
+        reference_power += std::norm(sample);
+    }
+    if (reference_power <= 1.0e-18) {
+        result.error = "ZC1 reference has zero power";
+        return result;
+    }
+
+    const std::size_t searchable_frames_raw =
+        config.max_search_samples == 0
+            ? frames
+            : std::min(frames, config.max_search_samples);
+    if (searchable_frames_raw < result.symbol_samples) {
+        result.error = "ZC1 search window is shorter than the reference";
+        return result;
+    }
+    const std::size_t last_start_raw = searchable_frames_raw - result.symbol_samples;
+    const std::size_t stride_raw =
+        std::max<std::size_t>(1, config.search_stride * config.decimation);
+
+    for (std::size_t phase = 0; phase < config.decimation && phase <= last_start_raw; ++phase) {
+        for (std::size_t start = phase; start <= last_start_raw; start += stride_raw) {
+            ComplexSample corr{};
+            double window_power = 0.0;
+            for (std::size_t n = 0; n < reference.size(); ++n) {
+                const std::size_t sample_index = start + n * config.decimation;
+                const std::uint8_t *base =
+                    capture.payload.data() + sample_index * frame_bytes + config.channel * 4;
+                const ComplexSample sample(static_cast<double>(read_i16_le(base)),
+                                           static_cast<double>(read_i16_le(base + 2)));
+                corr += sample * std::conj(reference[n]);
+                window_power += std::norm(sample);
+            }
+            if (window_power <= 1.0e-18) {
+                continue;
+            }
+            const double score = std::abs(corr) /
+                                 std::sqrt(window_power * reference_power);
+            if (score > result.score) {
+                result.score = score;
+                result.start_sample = start;
+            }
+        }
+    }
+
+    result.detected = result.score >= config.threshold;
+    if (!result.detected) {
+        result.error = "ZC1 not detected";
+    }
+    return result;
+}
+
+dfone::DfOneIqCapture slice_capture_for_doa(const dfone::DfOneIqCapture &capture,
+                                           std::size_t start_sample,
+                                           std::size_t sample_count)
+{
+    dfone::DfOneIqCapture out = capture;
+    const std::size_t frame_bytes = capture.bytes_per_frame;
+    const std::size_t frames =
+        std::min(capture.frames, frame_bytes > 0 ? capture.payload.size() / frame_bytes : 0);
+    if (frame_bytes == 0 || start_sample >= frames) {
+        out.frames = 0;
+        out.payload.clear();
+        return out;
+    }
+
+    const std::size_t count =
+        std::min(sample_count == 0 ? frames - start_sample : sample_count,
+                 frames - start_sample);
+    out.frames = count;
+    out.payload.assign(capture.payload.begin() +
+                           static_cast<std::ptrdiff_t>(start_sample * frame_bytes),
+                       capture.payload.begin() +
+                           static_cast<std::ptrdiff_t>((start_sample + count) * frame_bytes));
+    return out;
+}
+
 void update_doa_preview_locked(AppState &app, const dfone::DfOneIqCapture &capture)
 {
     app.doa_preview_count = 0;
@@ -1277,10 +1511,54 @@ dfone::DoaResult estimate_doa_for_capture(const dfone::DfOneIqCapture &capture,
 void draw_doa_spectrum_plot(const char *label, const dfone::DoaResult &result)
 {
     ImGui::PushID(label);
+    static std::unordered_map<std::string, PlotView> views;
+    PlotView &view = views[label];
+
     if (result.angles_deg.size() < 2 ||
         result.angles_deg.size() != result.spectrum_db.size()) {
-        ImGui::TextUnformatted(label);
-        ImGui::TextDisabled("No DOA spectrum");
+        if (!view.initialized) {
+            view.initialized = true;
+            view.sample_count = 361;
+            view.data_min_x = -180.0;
+            view.data_max_x = 180.0;
+            view.data_min_y = -80.0;
+            view.data_max_y = 5.0;
+            view.x_min = -180.0;
+            view.x_max = 180.0;
+            view.y_min = -80.0;
+            view.y_max = 5.0;
+        }
+        if (draw_plot_header(label, view, " dB", 1)) {
+            view.x_min = view.data_min_x;
+            view.x_max = view.data_max_x;
+            view.y_min = view.data_min_y;
+            view.y_max = view.data_max_y;
+        }
+
+        const ImVec2 canvas_size(ImGui::GetContentRegionAvail().x, 210.0f);
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        ImDrawList *draw_list = ImGui::GetWindowDrawList();
+        ImGui::InvisibleButton("doa_spectrum_canvas", canvas_size);
+        update_plot_interaction_range(view,
+                                      view.data_min_x,
+                                      view.data_max_x,
+                                      origin,
+                                      canvas_size,
+                                      view.data_min_y,
+                                      view.data_max_y);
+
+        draw_list->AddRectFilled(origin,
+                                 ImVec2(origin.x + canvas_size.x, origin.y + canvas_size.y),
+                                 IM_COL32(16, 22, 23, 255));
+        draw_plot_grid(draw_list, origin, canvas_size);
+        draw_y_axis_labels(draw_list, origin, canvas_size, view, " dB", 0);
+        const char *message = "No DOA spectrum";
+        const ImVec2 text_size = ImGui::CalcTextSize(message);
+        draw_list->AddText(ImVec2(origin.x + (canvas_size.x - text_size.x) * 0.5f,
+                                  origin.y + (canvas_size.y - text_size.y) * 0.5f),
+                           IM_COL32(145, 156, 160, 255),
+                           message);
+        ImGui::Dummy(ImVec2(0.0f, 10.0f));
         ImGui::PopID();
         return;
     }
@@ -1297,8 +1575,6 @@ void draw_doa_spectrum_plot(const char *label, const dfone::DoaResult &result)
         max_y = min_y + 1.0;
     }
 
-    static std::unordered_map<std::string, PlotView> views;
-    PlotView &view = views[label];
     if (!view.initialized ||
         view.sample_count != result.angles_deg.size() ||
         std::abs(view.data_min_x - result.angles_deg.front()) > 0.01 ||
@@ -1527,6 +1803,9 @@ AppUiSnapshot snapshot_ui(AppState &app)
     snapshot.doa_iterations = app.doa_iterations;
     snapshot.doa_result = app.doa_result;
     snapshot.doa_error = app.doa_error;
+    snapshot.doa_zc1_detected = app.doa_zc1_last_detected;
+    snapshot.doa_zc1_start = app.doa_zc1_last_start;
+    snapshot.doa_zc1_score = app.doa_zc1_last_score;
     snapshot.doa_preview_i = app.doa_preview_i;
     snapshot.doa_preview_count = app.doa_preview_count;
 #endif
@@ -1649,6 +1928,106 @@ bool sleep_with_capture_cancel(AppState &app, int interval_ms)
     return true;
 }
 
+bool open_configured_session(const AppSnapshot &snapshot,
+                             dfone::DfOneSession &session,
+                             bool *record_has_ssd,
+                             std::string &error)
+{
+    dfone::DfOneSession next_session;
+    if (!next_session.connect(make_endpoint(snapshot))) {
+        error = next_session.last_error();
+        return false;
+    }
+    if (!next_session.configure(make_config(snapshot))) {
+        error = next_session.last_error();
+        next_session.disconnect();
+        return false;
+    }
+    bool has_ssd = false;
+    if (!next_session.get_record_storage_has_ssd(has_ssd)) {
+        error = next_session.last_error();
+        next_session.disconnect();
+        return false;
+    }
+
+    session = std::move(next_session);
+    if (record_has_ssd) {
+        *record_has_ssd = has_ssd;
+    }
+    return true;
+}
+
+void mark_disconnected_if_session_closed_locked(AppState &app)
+{
+    if (!app.session.connected()) {
+        app.session.disconnect();
+        app.connected = false;
+        app.pending_control_update = {};
+    }
+}
+
+bool app_session_is_connected(AppState &app)
+{
+    std::lock_guard<std::mutex> lock(app.mutex);
+    return app.connected && app.session.connected();
+}
+
+bool reconnect_app_session(AppState &app,
+                           const AppSnapshot &snapshot,
+                           std::string &error)
+{
+    {
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.session.disconnect();
+        app.connected = false;
+        app.pending_control_update = {};
+    }
+
+    bool record_has_ssd = false;
+    dfone::DfOneSession session;
+    if (!open_configured_session(snapshot, session, &record_has_ssd, error)) {
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.connected = false;
+        app.pending_control_update = {};
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(app.mutex);
+    app.session = std::move(session);
+    app.connected = true;
+    app.record_has_ssd = record_has_ssd;
+    app.pending_control_update = {};
+    return true;
+}
+
+template <typename CancelledFn, typename StatusFn>
+bool reconnect_until_ready(AppState &app,
+                           const AppSnapshot &snapshot,
+                           CancelledFn cancelled,
+                           StatusFn set_status,
+                           std::string &error)
+{
+    std::string reconnect_error;
+    while (true) {
+        if (cancelled()) {
+            error.clear();
+            return false;
+        }
+        set_status(reconnect_error);
+        if (reconnect_app_session(app, snapshot, reconnect_error)) {
+            error.clear();
+            return true;
+        }
+        for (int elapsed_ms = 0; elapsed_ms < 1000; elapsed_ms += 100) {
+            if (cancelled()) {
+                error.clear();
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+}
+
 #ifdef DFONE_USER_ENABLE_DOA
 bool sleep_with_doa_cancel(AppState &app, int interval_ms)
 {
@@ -1670,7 +2049,8 @@ bool sleep_with_doa_cancel(AppState &app, int interval_ms)
 
 bool capture_and_estimate_doa(AppState &app,
                               const AppSnapshot &snapshot,
-                              std::string &error)
+                              std::string &error,
+                              bool stop_on_zc1_miss)
 {
     dfone::DfOneIqCapture capture;
     const std::size_t frames = static_cast<std::size_t>(std::max(1, snapshot.frames));
@@ -1680,6 +2060,7 @@ bool capture_and_estimate_doa(AppState &app,
     }
 
     dfone::DoaConfig config;
+    Zc1DetectorConfig zc1_config;
     {
         std::lock_guard<std::mutex> lock(app.mutex);
         if (app.doa_follow_rx_lo) {
@@ -1688,15 +2069,50 @@ bool capture_and_estimate_doa(AppState &app,
                                           : snapshot.rx_lo_mhz;
         }
         config = make_doa_config(app, capture);
-        app.doa_error.clear();
+        zc1_config = make_zc1_detector_config(app);
     }
 
-    const dfone::DoaResult result = estimate_doa_for_capture(capture, config);
+    dfone::DfOneIqCapture doa_capture = capture;
+    Zc1DetectionResult zc1_result;
+    if (zc1_config.enabled) {
+        zc1_result = detect_zc1_in_capture(capture, zc1_config);
+        if (!zc1_result.detected) {
+            error = zc1_result.error + " (best score=" +
+                    std::to_string(zc1_result.score) + ")";
+            if (!stop_on_zc1_miss) {
+                return true;
+            }
+            std::lock_guard<std::mutex> lock(app.mutex);
+            app.doa_zc1_last_detected = false;
+            app.doa_zc1_last_start = zc1_result.start_sample;
+            app.doa_zc1_last_score = zc1_result.score;
+            app.doa_error = error;
+            return false;
+        }
+
+        const std::size_t requested_count =
+            zc1_config.capture_samples == 0
+                ? zc1_result.symbol_samples
+                : zc1_config.capture_samples;
+        doa_capture = slice_capture_for_doa(capture,
+                                            zc1_result.start_sample,
+                                            requested_count);
+        config.start_sample = 0;
+        if (config.sample_count == 0 ||
+            config.sample_count > doa_capture.frames) {
+            config.sample_count = doa_capture.frames;
+        }
+    }
+
+    const dfone::DoaResult result = estimate_doa_for_capture(doa_capture, config);
 
     {
         std::lock_guard<std::mutex> lock(app.mutex);
-        app.doa_capture = std::move(capture);
+        app.doa_capture = std::move(doa_capture);
         update_doa_preview_locked(app, app.doa_capture);
+        app.doa_zc1_last_detected = zc1_config.enabled ? zc1_result.detected : false;
+        app.doa_zc1_last_start = zc1_result.start_sample;
+        app.doa_zc1_last_score = zc1_result.score;
         app.doa_result = result;
         app.doa_error = result.valid ? std::string{} : result.error;
     }
@@ -1721,20 +2137,9 @@ void store_capture(AppState &app, dfone::DfOneIqCapture capture)
 void connect_device(AppState &app, const AppSnapshot &snapshot)
 {
     start_worker(app, "Connecting", [snapshot, &app](std::string &error) {
-        dfone::DfOneSession session;
-        if (!session.connect(make_endpoint(snapshot))) {
-            error = session.last_error();
-            return false;
-        }
-        if (!session.configure(make_config(snapshot))) {
-            error = session.last_error();
-            session.disconnect();
-            return false;
-        }
         bool record_has_ssd = false;
-        if (!session.get_record_storage_has_ssd(record_has_ssd)) {
-            error = session.last_error();
-            session.disconnect();
+        dfone::DfOneSession session;
+        if (!open_configured_session(snapshot, session, &record_has_ssd, error)) {
             return false;
         }
 
@@ -1782,6 +2187,8 @@ void capture_iq(AppState &app, const AppSnapshot &snapshot, bool uncorrected)
                             : app.session.capture_iq(frames, capture);
         if (!ok) {
             error = app.session.last_error();
+            std::lock_guard<std::mutex> lock(app.mutex);
+            mark_disconnected_if_session_closed_locked(app);
             return false;
         }
 
@@ -1814,14 +2221,18 @@ void run_doa_once(AppState &app, const AppSnapshot &snapshot)
         if (!app.session.configure(make_config(snapshot))) {
             error = app.session.last_error();
             std::lock_guard<std::mutex> lock(app.mutex);
+            mark_disconnected_if_session_closed_locked(app);
             app.doa_running = false;
             app.doa_error = error;
             return false;
         }
 
-        const bool ok = capture_and_estimate_doa(app, snapshot, error);
+        const bool ok = capture_and_estimate_doa(app, snapshot, error, true);
 
         std::lock_guard<std::mutex> lock(app.mutex);
+        if (!ok) {
+            mark_disconnected_if_session_closed_locked(app);
+        }
         app.doa_running = false;
         app.doa_cancel = false;
         if (!ok && app.doa_error.empty()) {
@@ -1848,10 +2259,35 @@ void start_continuous_doa(AppState &app, const AppSnapshot &snapshot)
 
         if (!app.session.configure(make_config(snapshot))) {
             error = app.session.last_error();
-            std::lock_guard<std::mutex> lock(app.mutex);
-            app.doa_running = false;
-            app.doa_error = error;
-            return false;
+            if (!app_session_is_connected(app)) {
+                const bool reconnected = reconnect_until_ready(
+                    app,
+                    snapshot,
+                    [&app]() {
+                        std::lock_guard<std::mutex> lock(app.mutex);
+                        return app.doa_cancel;
+                    },
+                    [&app](const std::string &reconnect_error) {
+                        std::lock_guard<std::mutex> lock(app.mutex);
+                        app.doa_error = reconnect_error.empty()
+                                            ? "connection lost; reconnecting"
+                                            : "connection lost; reconnecting: " + reconnect_error;
+                    },
+                    error);
+                if (!reconnected && error.empty()) {
+                    std::lock_guard<std::mutex> lock(app.mutex);
+                    app.doa_running = false;
+                    app.doa_cancel = false;
+                    return true;
+                }
+            }
+            if (!error.empty()) {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                mark_disconnected_if_session_closed_locked(app);
+                app.doa_running = false;
+                app.doa_error = error;
+                return false;
+            }
         }
 
         bool ok = true;
@@ -1866,11 +2302,55 @@ void start_continuous_doa(AppState &app, const AppSnapshot &snapshot)
             AppState::PendingControlUpdate pending_update{};
             if (take_pending_control_update(app, pending_update) &&
                 !apply_pending_control_update(app.session, pending_update, error)) {
+                if (!app_session_is_connected(app)) {
+                    const bool reconnected = reconnect_until_ready(
+                        app,
+                        snapshot,
+                        [&app]() {
+                            std::lock_guard<std::mutex> lock(app.mutex);
+                            return app.doa_cancel;
+                        },
+                        [&app](const std::string &reconnect_error) {
+                            std::lock_guard<std::mutex> lock(app.mutex);
+                            app.doa_error = reconnect_error.empty()
+                                                ? "connection lost; reconnecting"
+                                                : "connection lost; reconnecting: " + reconnect_error;
+                        },
+                        error);
+                    if (reconnected) {
+                        continue;
+                    }
+                    if (error.empty()) {
+                        break;
+                    }
+                }
                 ok = false;
                 break;
             }
 
-            if (!capture_and_estimate_doa(app, snapshot, error)) {
+            if (!capture_and_estimate_doa(app, snapshot, error, false)) {
+                if (!app_session_is_connected(app)) {
+                    const bool reconnected = reconnect_until_ready(
+                        app,
+                        snapshot,
+                        [&app]() {
+                            std::lock_guard<std::mutex> lock(app.mutex);
+                            return app.doa_cancel;
+                        },
+                        [&app](const std::string &reconnect_error) {
+                            std::lock_guard<std::mutex> lock(app.mutex);
+                            app.doa_error = reconnect_error.empty()
+                                                ? "connection lost; reconnecting"
+                                                : "connection lost; reconnecting: " + reconnect_error;
+                        },
+                        error);
+                    if (reconnected) {
+                        continue;
+                    }
+                    if (error.empty()) {
+                        break;
+                    }
+                }
                 ok = false;
                 break;
             }
@@ -2087,6 +2567,28 @@ void start_continuous_capture(AppState &app, const AppSnapshot &snapshot)
             AppState::PendingControlUpdate pending_update{};
             if (take_pending_control_update(app, pending_update) &&
                 !apply_pending_control_update(app.session, pending_update, error)) {
+                if (!app_session_is_connected(app)) {
+                    const bool reconnected = reconnect_until_ready(
+                        app,
+                        snapshot,
+                        [&app]() {
+                            std::lock_guard<std::mutex> lock(app.mutex);
+                            return app.capture_continuous_cancel;
+                        },
+                        [&app](const std::string &reconnect_error) {
+                            std::lock_guard<std::mutex> lock(app.mutex);
+                            app.error = reconnect_error.empty()
+                                            ? "connection lost; reconnecting"
+                                            : "connection lost; reconnecting: " + reconnect_error;
+                        },
+                        error);
+                    if (reconnected) {
+                        continue;
+                    }
+                    if (error.empty()) {
+                        break;
+                    }
+                }
                 ok = false;
                 break;
             }
@@ -2096,6 +2598,28 @@ void start_continuous_capture(AppState &app, const AppSnapshot &snapshot)
                 static_cast<std::size_t>(std::max(1, snapshot.frames));
             if (!app.session.capture_iq(frames, capture)) {
                 error = app.session.last_error();
+                if (!app_session_is_connected(app)) {
+                    const bool reconnected = reconnect_until_ready(
+                        app,
+                        snapshot,
+                        [&app]() {
+                            std::lock_guard<std::mutex> lock(app.mutex);
+                            return app.capture_continuous_cancel;
+                        },
+                        [&app](const std::string &reconnect_error) {
+                            std::lock_guard<std::mutex> lock(app.mutex);
+                            app.error = reconnect_error.empty()
+                                            ? "connection lost; reconnecting"
+                                            : "connection lost; reconnecting: " + reconnect_error;
+                        },
+                        error);
+                    if (reconnected) {
+                        continue;
+                    }
+                    if (error.empty()) {
+                        break;
+                    }
+                }
                 ok = false;
                 break;
             }
@@ -2113,6 +2637,9 @@ void start_continuous_capture(AppState &app, const AppSnapshot &snapshot)
 
         {
             std::lock_guard<std::mutex> lock(app.mutex);
+            if (!ok) {
+                mark_disconnected_if_session_closed_locked(app);
+            }
             app.capture_continuous_running = false;
             app.capture_continuous_cancel = false;
         }
@@ -2194,6 +2721,40 @@ void draw_doa_panel(AppState &app, const AppUiSnapshot &ui)
     app.doa_start_sample = std::max(0, app.doa_start_sample);
     input_int_commit("DOA Sample Count", &app.doa_sample_count);
     app.doa_sample_count = std::max(0, app.doa_sample_count);
+    ImGui::SeparatorText("DJI ZC1 Gate");
+    ImGui::Checkbox("Detect ZC1 Before DOA", &app.doa_zc1_detection_enabled);
+    ImGui::BeginDisabled(!app.doa_zc1_detection_enabled);
+    input_int_commit("ZC1 Channel", &app.doa_zc1_channel);
+    app.doa_zc1_channel =
+        std::max(0, std::min<int>(static_cast<int>(kChannelCount) - 1,
+                                  app.doa_zc1_channel));
+    input_int_commit("ZC1 FFT Size", &app.doa_zc1_fft_size);
+    app.doa_zc1_fft_size = std::max(16, app.doa_zc1_fft_size);
+    input_int_commit("ZC1 Carriers", &app.doa_zc1_carriers);
+    app.doa_zc1_carriers =
+        std::max(1, std::min(app.doa_zc1_fft_size - 1, app.doa_zc1_carriers));
+    input_int_commit("ZC1 CP Length", &app.doa_zc1_cp_len);
+    app.doa_zc1_cp_len = std::max(0, std::min(app.doa_zc1_fft_size, app.doa_zc1_cp_len));
+    input_int_commit("ZC1 Root", &app.doa_zc1_root);
+    app.doa_zc1_root = std::max(1, app.doa_zc1_root);
+    input_int_commit("ZC1 Decimation", &app.doa_zc1_decimation);
+    app.doa_zc1_decimation = std::max(1, app.doa_zc1_decimation);
+    input_double_commit("ZC1 Threshold", &app.doa_zc1_threshold);
+    app.doa_zc1_threshold = std::max(0.0, app.doa_zc1_threshold);
+    input_int_commit("ZC1 Search Stride", &app.doa_zc1_search_stride);
+    app.doa_zc1_search_stride = std::max(1, app.doa_zc1_search_stride);
+    input_int_commit("ZC1 Max Search Samples", &app.doa_zc1_max_search_samples);
+    app.doa_zc1_max_search_samples = std::max(0, app.doa_zc1_max_search_samples);
+    input_int_commit("ZC1 DOA Samples", &app.doa_zc1_capture_samples);
+    app.doa_zc1_capture_samples = std::max(0, app.doa_zc1_capture_samples);
+    ImGui::TextDisabled("DJI defaults: sample rate 15.36 MSPS, bandwidth 10 MHz");
+    if (ui.doa_zc1_score > 0.0) {
+        ImGui::TextDisabled("last ZC1 %s  start=%zu  score=%.4f",
+                            ui.doa_zc1_detected ? "hit" : "miss",
+                            ui.doa_zc1_start,
+                            ui.doa_zc1_score);
+    }
+    ImGui::EndDisabled();
     input_int_commit("Peak Count", &app.doa_peak_count);
     app.doa_peak_count = std::max(1, std::min(8, app.doa_peak_count));
     input_int_commit("Signal Count", &app.doa_signal_count);
@@ -2269,9 +2830,7 @@ void draw_doa_panel(AppState &app, const AppUiSnapshot &ui)
     } else {
         ImGui::TextDisabled("Run DOA to show the DOA I waveform");
     }
-    if (ui.doa_result.valid) {
-        draw_doa_spectrum_plot("DOA spectrum", ui.doa_result);
-    }
+    draw_doa_spectrum_plot("DOA spectrum", ui.doa_result);
 }
 #endif
 

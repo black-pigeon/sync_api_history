@@ -1,4 +1,4 @@
 format=dfone-prebuilt-init-ad9361-v1
-created_at=2026-06-01T17:37:28+08:00
-git=86aac30d-dirty
-0829e7faaf6cb65b6b01b384082e6699d7a493065239b8cffcfad9578726f65c  /home/wcc/vm_box/xilinx_image_builder/board/dfone/prebuilt/init_ad9361/init_ad9361
+created_at=2026-06-03T11:30:15+08:00
+git=0b1e9936-dirty
+afecdb86ffa0110883ecf13b5e742c579475df205c95eff7d3d8704ebb09cae4  /home/wcc/vm_box/xilinx_image_builder/board/dfone/prebuilt/init_ad9361/init_ad9361

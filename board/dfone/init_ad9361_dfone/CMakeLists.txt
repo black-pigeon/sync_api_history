@@ -28,7 +28,16 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 file(GLOB AD9361_SRC CONFIGURE_DEPENDS lib/ad9361/*.c)
-file(GLOB PLATFORM_SRC CONFIGURE_DEPENDS lib/platform/*.c)
+set(PLATFORM_SRC
+    lib/platform/adf4002.c
+    lib/platform/axi_center_ctrl.c
+    lib/platform/axi_dma_control.c
+    lib/platform/dfone_ad9361_config.c
+    lib/platform/dfone_manager.c
+    lib/platform/epoll_loop.c
+    lib/platform/util.c
+    lib/platform/utils.c
+)
 file(GLOB LINUX_PLATFORM_SRC CONFIGURE_DEPENDS lib/linux_platform/*.c)
 file(GLOB CHDR_SRC CONFIGURE_DEPENDS lib/chdr/*.c)
 file(GLOB IIOD_SRC CONFIGURE_DEPENDS lib/ad9361/iiod/*.c)

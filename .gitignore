@@ -62,6 +62,8 @@ dkms.conf
 .source-stamps/
 **/.vscode/
 scripts/__pycache__/
+*.bak
+*.bkp
 
 # DFONE factory authorization keys are production secrets/materials.
 board/dfone/factory-auth/
@@ -93,10 +95,18 @@ compile_commands.json
 *.ip_user_files/
 *.srcs/utils_1/
 hdl/**/vivado/project/
+hdl/**/scripts/vivado/generated/
 hdl/**/demo.zip
 host_app/DFONE.zip
 hdl/**/lib/library/**/*.xpr
 hdl/**/bd/**/*.bd
+hdl/FNIC/fnic_xdma/fnic_xdma_2019_1*/
+hdl/FNIC/fnic_xdma/.tmp_probe_*/
+hdl/FNIC/host/
+hdl/FNIC/driver
+hdl/FNIC/sch/
+hdl/FNIC/doc/vendor/
+hdl/FNIC/doc/*.pdf
 
 # Vivado IP output products generated from checked-in XCI/COE sources
 hdl/**/lib/ip/**/*.veo
@@ -140,3 +150,13 @@ u-boot-xlnx/
 apps
 *.pb
 *sim*
+!hdl/FNIC/fnic_xdma/sim/
+!hdl/FNIC/fnic_xdma/sim/**
+!hdl/FNIC/fnic_xdma/scripts/sim/
+!hdl/FNIC/fnic_xdma/scripts/sim/**
+hdl/FNIC/fnic_xdma/sim/**/build/
+hdl/FNIC/fnic_xdma/sim/**/xilinx_ddr4_xsim/
+hdl/FNIC/fnic_xdma/sim/**/xsim_work/
+!hdl/t510_fnic/sim/
+!hdl/t510_fnic/sim/**
+hdl/t510_fnic/sim/**/xsim_work/

@@ -42,8 +42,6 @@ init_ad9361_dfone/
     dfone_ad9361_config.h        AD9361 初始化参数声明
     adf4002.h                    ADF4002 SPI 配置接口
     epoll_loop.h                 epoll 事件循环封装
-    soapy_discover.h             SoapySDR 风格 UDP 发现服务
-    uhd_discover.h               UHD 风格 UDP 发现服务
   lib/
     platform/
       dfone_manager.c            TCP command/data socket 管理
@@ -52,8 +50,6 @@ init_ad9361_dfone/
       dfone_ad9361_config.c      AD9361 默认配置、FIR 配置、ADC/DAC core 参数
       adf4002.c                  ADF4002 初始化序列
       epoll_loop.c               epoll_wait 调度
-      soapy_discover.c           UDP 49210 设备发现
-      uhd_discover.c             UHD 发现协议响应
     ad9361/                      ADI no-OS AD9361 驱动及 AXI ADC/DAC core 驱动
     no_os/                       no-OS SPI/GPIO/Delay 基础适配
     linux_platform/              Linux GPIO 平台适配
@@ -70,7 +66,6 @@ flowchart LR
         App["main.c\n业务状态机 / 命令分发"]
         Net["dfone_manager\nTCP command 49208\nTCP data 49209"]
         CalSvc["cal table service\nTCP 49310"]
-        Discover["UDP discovery\nSoapy 49210 / UHD"]
         CalTable["dfone_cal_table\n/etc/dfone/calibration"]
         AD9361Cfg["AD9361 no-OS API\n4 x AD9361"]
         ADF["ADF4002 SPI"]
@@ -99,7 +94,6 @@ flowchart LR
     Host <-->|control packets| Net
     Host <-->|IQ packets| Net
     Host <-->|PUT / GET calibration table| CalSvc
-    Host <-->|UDP discovery| Discover
 
     Net --> App
     App --> AD9361Cfg
@@ -136,8 +130,6 @@ flowchart LR
 | --- | --- | --- |
 | 主线程 | `main()` | 初始化硬件和网络，进入 epoll 主循环，处理上位机控制命令 |
 | command/data TCP 服务 | `dfone_manager_init()` + `handle_control()` | 监听 49208/49209，接收控制命令，发送响应和 IQ 数据 |
-| Soapy 发现线程 | `soapy_discover()` | 监听 UDP 49210，收到 `SDR_DISCOVER` 后返回设备信息 |
-| UHD 发现线程 | `udp_check_thread()` | 响应 MicroPhase/UHD 风格的 UDP 发现包 |
 | 校准表服务线程 | `dfone_cal_table_service_start()` | 监听 TCP 49310，支持校准表上传/下载 |
 
 主线程使用 `epoll` 同时监听 command listen socket 和 data listen socket。当上位机连接后，command client socket 也会加入 epoll；所有控制命令最终进入 `handle_control()`。
@@ -161,9 +153,8 @@ flowchart TD
     K --> L["应用默认采样率和 RF 带宽"]
     L --> M["FPGA baseband sync + DMA reset"]
     M --> N["注册 epoll socket"]
-    N --> O["启动 UDP discovery 线程"]
-    O --> P["启动校准表 TCP 服务"]
-    P --> Q["进入 EPOLL_LOOP_Run 主循环"]
+    N --> O["启动校准表 TCP 服务"]
+    O --> P["进入 EPOLL_LOOP_Run 主循环"]
 ```
 
 几个关键初始化点：
@@ -206,7 +197,6 @@ flowchart TD
 | --- | --- | --- |
 | 49208 | TCP | 控制命令，固定 24 字节 command packet |
 | 49209 | TCP | IQ 数据优先从 data socket 发送；若 data socket 未连接，则回退到 command socket |
-| 49210 | UDP | Soapy 风格设备发现 |
 | 49310 | TCP | 校准表上传/下载服务 |
 
 ### 7.2 DFONE 包头
@@ -639,26 +629,7 @@ ERR <reason>\n
 
 ## 15. 设备发现
 
-### 15.1 Soapy 风格发现
-
-`soapy_discover()` 监听 UDP `49210`。当收到字符串：
-
-```text
-SDR_DISCOVER
-```
-
-程序返回 `unit_t`：
-
-| 字段 | 内容 |
-| --- | --- |
-| `name` | `ANTSDR-E100` |
-| `sn` | `SN-20240701-001` |
-| `ip` | 当前非回环 IPv4 地址 |
-| `port` | `49210`，网络字节序 |
-
-### 15.2 UHD 风格发现
-
-`udp_check_thread()` 监听 `MICROPHASE_E200_UDP_FIND_PORT`，收到长度和 magic 匹配的发现包后，返回 MicroPhase/UHD 风格的 board version、serial、auth/check 信息。
+当前 DFONE 下位机不提供 SoapySDR 或 UHD 风格的 UDP 设备发现服务。上位机通过固定 IP/端口连接 command/data TCP 服务，并通过 TCP 校准表服务进行校准文件上传和下载。
 
 ## 16. 关键设计关系
 

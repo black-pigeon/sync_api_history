@@ -27,6 +27,20 @@
 #include "dfone_manager.h"
 // #include "chdr_header.h"
 
+enum {
+    DFONE_TCP_SEND_POLL_TIMEOUT_MS = 1000,
+    DFONE_TCP_SEND_IDLE_TIMEOUT_MS = 120000
+};
+
+static uint64_t dfone_monotonic_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
+        return 0;
+    }
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)ts.tv_nsec / 1000000ULL;
+}
+
 static int dfone_set_socket_nonblocking(int fd)
 {
     int flags = fcntl(fd, F_GETFL, 0);
@@ -76,27 +90,53 @@ static int dfone_tcp_recv_exact(int fd, uint8_t *buf, size_t *have, size_t want)
 static int dfone_tcp_send_all(int fd, const uint8_t *buf, size_t len)
 {
     size_t sent = 0;
+    uint64_t last_progress_ms = dfone_monotonic_ms();
+
     while (sent < len) {
         ssize_t n = send(fd, buf + sent, len - sent, MSG_NOSIGNAL);
         if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 struct pollfd pfd = {
                     .fd = fd,
                     .events = POLLOUT,
                     .revents = 0
                 };
-                int poll_ret = poll(&pfd, 1, 1000);
-                if (poll_ret <= 0) {
+                int poll_ret = poll(&pfd, 1, DFONE_TCP_SEND_POLL_TIMEOUT_MS);
+                if (poll_ret < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
                     return -1;
+                }
+                if (poll_ret == 0) {
+                    const uint64_t now_ms = dfone_monotonic_ms();
+                    if (last_progress_ms != 0 && now_ms != 0 &&
+                        now_ms - last_progress_ms >= DFONE_TCP_SEND_IDLE_TIMEOUT_MS) {
+                        errno = ETIMEDOUT;
+                        return -1;
+                    }
+                    continue;
+                }
+                if ((pfd.revents & (POLLERR | POLLHUP | POLLNVAL)) != 0) {
+                    errno = ECONNRESET;
+                    return -1;
+                }
+                if ((pfd.revents & POLLOUT) == 0) {
+                    continue;
                 }
                 continue;
             }
             return -1;
         }
         if (n == 0) {
+            errno = ECONNRESET;
             return -1;
         }
         sent += (size_t)n;
+        last_progress_ms = dfone_monotonic_ms();
     }
     return 0;
 }
@@ -141,6 +181,23 @@ static void dfone_close_client_connections(dfone_manager *manager)
     }
     manager->cmd_rx_len = 0;
     manager->data_rx_len = 0;
+}
+
+static int dfone_register_cmd_client_with_epoll(dfone_manager *manager)
+{
+    if (manager->epoll_fd < 0 || manager->cmd_epoll_handler == NULL) {
+        return 0;
+    }
+
+    struct epoll_event ev;
+    ev.events = EPOLLIN;
+    ev.data.ptr = manager->cmd_epoll_handler;
+    if (epoll_ctl(manager->epoll_fd, EPOLL_CTL_ADD, manager->sockfd_cmd, &ev) < 0) {
+        perror("Failed to register cmd client socket with epoll");
+        return -1;
+    }
+
+    return 0;
 }
 
 void serialize_hdr(uint32_t * buf, dfone_header_t *  hdr){
@@ -330,9 +387,9 @@ int dfone_cmd_accept_pending(dfone_manager *manager)
             break;
         }
 
-        if (manager->sockfd_cmd >= 0) {
-            close(fd);
-            continue;
+        if (manager->sockfd_cmd >= 0 || manager->sockfd_data >= 0) {
+            printf("DFONE: replacing stale client connection\r\n");
+            dfone_close_client_connections(manager);
         }
 
         manager->sockfd_cmd = fd;
@@ -341,17 +398,9 @@ int dfone_cmd_accept_pending(dfone_manager *manager)
         accepted_fd = fd;
         dfone_tune_tcp_socket(fd, 1 << 20, 1 << 20);
 
-        if (manager->epoll_fd >= 0 && manager->cmd_epoll_handler != NULL) {
-            struct epoll_event ev;
-            ev.events = EPOLLIN;
-            ev.data.ptr = manager->cmd_epoll_handler;
-            if (epoll_ctl(manager->epoll_fd, EPOLL_CTL_ADD, manager->sockfd_cmd, &ev) < 0) {
-                perror("Failed to register cmd client socket with epoll");
-                close(manager->sockfd_cmd);
-                manager->sockfd_cmd = -1;
-                manager->sockfd_data = -1;
-                accepted_fd = -1;
-            }
+        if (dfone_register_cmd_client_with_epoll(manager) < 0) {
+            dfone_close_client_connections(manager);
+            accepted_fd = -1;
         }
     }
     return accepted_fd;
@@ -372,8 +421,9 @@ int dfone_data_accept_pending(dfone_manager *manager)
         }
 
         if (manager->sockfd_data >= 0) {
-            close(fd);
-            continue;
+            printf("DFONE: replacing stale data connection\r\n");
+            dfone_close_client_socket(manager, &manager->sockfd_data);
+            manager->data_rx_len = 0;
         }
 
         manager->sockfd_data = fd;

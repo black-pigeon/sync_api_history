@@ -1,0 +1,395 @@
+`timescale 1ns / 1ps
+
+module fnic_ctrl_regs(
+    input  wire         clk,
+    input  wire         rst,
+
+    input  wire         cmd_valid,
+    output wire         cmd_ready,
+    input  wire [15:0]  cmd_status,
+    input  wire [15:0]  cmd_seq,
+    input  wire [7:0]   cmd_sid,
+    input  wire [63:0]  cmd_timestamp,
+    input  wire [15:0]  cmd_id,
+    input  wire [7:0]   cmd_flags,
+    input  wire [7:0]   cmd_target,
+    input  wire [31:0]  cmd_arg0,
+    input  wire [31:0]  cmd_arg1,
+    input  wire [31:0]  cmd_arg2,
+
+    output reg          resp_valid,
+    input  wire         resp_ready,
+    output reg  [15:0]  resp_seq,
+    output reg  [7:0]   resp_sid,
+    output reg  [63:0]  resp_timestamp,
+    output reg  [15:0]  resp_cmd_id,
+    output reg  [15:0]  resp_status,
+    output reg  [31:0]  resp_value0,
+    output reg  [31:0]  resp_value1,
+    output reg  [31:0]  resp_value2,
+
+    output reg          rx_enable,
+    output reg          rx_restart,
+    output reg  [23:0]  rx_packet_bytes,
+    output reg  [7:0]   rx_sid,
+    output reg  [63:0]  timestamp_counter,
+
+    input  wire [31:0]  aurora_status,
+    input  wire [31:0]  xdma_status,
+    input  wire [15:0]  rx_fifo_wr_level,
+    input  wire [15:0]  rx_fifo_rd_level,
+    input  wire [31:0]  aurora_rx_frames,
+    input  wire [31:0]  aurora_rx_drops,
+    input  wire [31:0]  aurora_rx_overflows,
+    input  wire [31:0]  aurora_rx_seq_jumps,
+    input  wire [31:0]  xdma_rx_frames,
+    input  wire [31:0]  xdma_rx_backpressure
+    );
+
+    localparam STATUS_OK      = 16'h0000;
+    localparam STATUS_BAD_CMD = 16'h0003;
+    localparam STATUS_BAD_SID = 16'h0004;
+
+    localparam CMD_NOP            = 16'h0000;
+    localparam CMD_GET_VERSION    = 16'h0001;
+    localparam CMD_WRITE_REG      = 16'h0002;
+    localparam CMD_READ_REG       = 16'h0003;
+    localparam CMD_GET_STATUS     = 16'h0010;
+    localparam CMD_CLEAR_COUNTERS = 16'h0040;
+    localparam CMD_GET_COUNTER    = 16'h0041;
+
+    localparam TARGET_FNIC_GLOBAL = 8'h00;
+    localparam TARGET_FNIC_RX     = 8'h01;
+    localparam TARGET_FNIC_TX     = 8'h02;
+    localparam TARGET_FNIC_AURORA = 8'h03;
+
+    localparam REG_VERSION         = 32'h0001_0000;
+    localparam REG_BUILD_ID        = 32'h0001_0008;
+    localparam REG_TIMESTAMP       = 32'h0001_0010;
+    localparam REG_RX_PACKET_BYTES = 32'h0001_0018;
+    localparam REG_TX_PACKET_BYTES = 32'h0001_0020;
+    localparam REG_STREAM_ENABLE   = 32'h0001_0028;
+    localparam REG_AURORA_STATUS   = 32'h0002_0000;
+    localparam REG_AURORA_RX_FRAMES = 32'h0002_0010;
+    localparam REG_AURORA_RX_DROPS  = 32'h0002_0018;
+    localparam REG_AURORA_RX_OVERFLOWS = 32'h0002_0020;
+    localparam REG_AURORA_RX_SEQ_JUMPS = 32'h0002_0028;
+    localparam REG_RX_FIFO_LEVELS   = 32'h0002_0030;
+    localparam REG_XDMA_STATUS     = 32'h0003_0000;
+    localparam REG_XDMA_RX_FRAMES  = 32'h0003_0010;
+    localparam REG_XDMA_RX_BACKPRESSURE = 32'h0003_0018;
+
+    localparam VERSION_VALUE = 32'h0001_0000;
+    localparam BUILD_ID_VALUE = 32'h2026_0519;
+    localparam DEFAULT_RX_PACKET_BYTES = 24'd17024;
+
+    reg [23:0] tx_packet_bytes;
+    reg [63:0] command_count;
+    reg [63:0] error_count;
+    reg [63:0] bad_target_count;
+    reg [15:0] rx_restart_countdown;
+
+    localparam [15:0] RX_RESTART_CYCLES = 16'd4096;
+
+    wire cmd_fire;
+    wire target_ok;
+    wire [63:0] write_value64;
+
+    assign cmd_ready = ~resp_valid | resp_ready;
+    assign cmd_fire = cmd_valid & cmd_ready;
+    assign write_value64 = {cmd_arg2, cmd_arg1};
+    assign target_ok = (cmd_target == TARGET_FNIC_GLOBAL) ||
+                       (cmd_target == TARGET_FNIC_RX) ||
+                       (cmd_target == TARGET_FNIC_TX) ||
+                       (cmd_target == TARGET_FNIC_AURORA);
+
+    function [63:0] read_reg64;
+        input [31:0] addr;
+        begin
+            case (addr)
+            REG_VERSION:         read_reg64 = {32'd0, VERSION_VALUE};
+            REG_BUILD_ID:        read_reg64 = {32'd0, BUILD_ID_VALUE};
+            REG_TIMESTAMP:       read_reg64 = timestamp_counter;
+            REG_RX_PACKET_BYTES: read_reg64 = {40'd0, rx_packet_bytes};
+            REG_TX_PACKET_BYTES: read_reg64 = {40'd0, tx_packet_bytes};
+            REG_STREAM_ENABLE:   read_reg64 = {62'd0, 1'b0, rx_enable};
+            REG_AURORA_STATUS:   read_reg64 = {32'd0, aurora_status};
+            REG_AURORA_RX_FRAMES: read_reg64 = {32'd0, aurora_rx_frames};
+            REG_AURORA_RX_DROPS: read_reg64 = {32'd0, aurora_rx_drops};
+            REG_AURORA_RX_OVERFLOWS: read_reg64 = {32'd0, aurora_rx_overflows};
+            REG_AURORA_RX_SEQ_JUMPS: read_reg64 = {32'd0, aurora_rx_seq_jumps};
+            REG_RX_FIFO_LEVELS:   read_reg64 = {32'd0, rx_fifo_wr_level, rx_fifo_rd_level};
+            REG_XDMA_STATUS:     read_reg64 = {32'd0, xdma_status};
+            REG_XDMA_RX_FRAMES:  read_reg64 = {32'd0, xdma_rx_frames};
+            REG_XDMA_RX_BACKPRESSURE: read_reg64 = {32'd0, xdma_rx_backpressure};
+            default:             read_reg64 = 64'd0;
+            endcase
+        end
+    endfunction
+
+    function [31:0] read_reg_low32;
+        input [31:0] addr;
+        begin
+            case (addr)
+            REG_VERSION:         read_reg_low32 = VERSION_VALUE;
+            REG_BUILD_ID:        read_reg_low32 = BUILD_ID_VALUE;
+            REG_TIMESTAMP:       read_reg_low32 = timestamp_counter[31:0];
+            REG_RX_PACKET_BYTES: read_reg_low32 = {8'd0, rx_packet_bytes};
+            REG_TX_PACKET_BYTES: read_reg_low32 = {8'd0, tx_packet_bytes};
+            REG_STREAM_ENABLE:   read_reg_low32 = {30'd0, 1'b0, rx_enable};
+            REG_AURORA_STATUS:   read_reg_low32 = aurora_status;
+            REG_AURORA_RX_FRAMES: read_reg_low32 = aurora_rx_frames;
+            REG_AURORA_RX_DROPS: read_reg_low32 = aurora_rx_drops;
+            REG_AURORA_RX_OVERFLOWS: read_reg_low32 = aurora_rx_overflows;
+            REG_AURORA_RX_SEQ_JUMPS: read_reg_low32 = aurora_rx_seq_jumps;
+            REG_RX_FIFO_LEVELS:   read_reg_low32 = {rx_fifo_wr_level, rx_fifo_rd_level};
+            REG_XDMA_STATUS:     read_reg_low32 = xdma_status;
+            REG_XDMA_RX_FRAMES:  read_reg_low32 = xdma_rx_frames;
+            REG_XDMA_RX_BACKPRESSURE: read_reg_low32 = xdma_rx_backpressure;
+            default:             read_reg_low32 = 32'd0;
+            endcase
+        end
+    endfunction
+
+    function [31:0] read_reg_high32;
+        input [31:0] addr;
+        begin
+            case (addr)
+            REG_TIMESTAMP: read_reg_high32 = timestamp_counter[63:32];
+            default:       read_reg_high32 = 32'd0;
+            endcase
+        end
+    endfunction
+
+    task write_reg64;
+        input [31:0] addr;
+        input [63:0] value;
+        begin
+            case (addr)
+            REG_TIMESTAMP: begin
+                timestamp_counter <= value;
+            end
+            REG_RX_PACKET_BYTES: begin
+                if (value[23:0] >= 24'd16) begin
+                    rx_packet_bytes <= value[23:0];
+                    rx_restart_countdown <= RX_RESTART_CYCLES;
+                end
+            end
+            REG_TX_PACKET_BYTES: begin
+                if (value[23:0] >= 24'd16)
+                    tx_packet_bytes <= value[23:0];
+            end
+            REG_STREAM_ENABLE: begin
+                rx_enable <= value[0];
+                rx_restart_countdown <= RX_RESTART_CYCLES;
+            end
+            default: begin
+            end
+            endcase
+        end
+    endtask
+
+    always @(posedge clk) begin
+        if (rst) begin
+            resp_valid <= 1'b0;
+            resp_seq <= 16'd0;
+            resp_sid <= 8'd0;
+            resp_timestamp <= 64'd0;
+            resp_cmd_id <= 16'd0;
+            resp_status <= STATUS_OK;
+            resp_value0 <= 32'd0;
+            resp_value1 <= 32'd0;
+            resp_value2 <= 32'd0;
+            rx_enable <= 1'b0;
+            rx_restart <= 1'b0;
+            rx_restart_countdown <= 16'd0;
+            rx_packet_bytes <= DEFAULT_RX_PACKET_BYTES;
+            rx_sid <= 8'd0;
+            timestamp_counter <= 64'd0;
+            tx_packet_bytes <= DEFAULT_RX_PACKET_BYTES;
+            command_count <= 64'd0;
+            error_count <= 64'd0;
+            bad_target_count <= 64'd0;
+        end else begin
+            timestamp_counter <= timestamp_counter + 1'b1;
+            if (rx_restart_countdown != 16'd0)
+                rx_restart_countdown <= rx_restart_countdown - 1'b1;
+            rx_restart <= (rx_restart_countdown != 16'd0);
+
+            if (cmd_fire) begin
+                resp_valid <= 1'b1;
+                resp_seq <= cmd_seq;
+                resp_sid <= cmd_sid;
+                resp_timestamp <= timestamp_counter;
+                resp_cmd_id <= cmd_id;
+                resp_status <= cmd_status;
+                resp_value0 <= 32'd0;
+                resp_value1 <= 32'd0;
+                resp_value2 <= 32'd0;
+                command_count <= command_count + 1'b1;
+
+                if (cmd_status != STATUS_OK) begin
+                    error_count <= error_count + 1'b1;
+                end else if (!target_ok) begin
+                    resp_status <= STATUS_BAD_SID;
+                    error_count <= error_count + 1'b1;
+                    bad_target_count <= bad_target_count + 1'b1;
+                end else begin
+                    case (cmd_id)
+                    CMD_NOP: begin
+                        resp_status <= STATUS_OK;
+                    end
+
+                    CMD_GET_VERSION: begin
+                        resp_value0 <= VERSION_VALUE;
+                        resp_value1 <= BUILD_ID_VALUE;
+                    end
+
+                    CMD_WRITE_REG: begin
+                        write_reg64(cmd_arg0, write_value64);
+                    end
+
+                    CMD_READ_REG: begin
+                        case (cmd_arg0)
+                        REG_VERSION: begin
+                            resp_value0 <= VERSION_VALUE;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_BUILD_ID: begin
+                            resp_value0 <= BUILD_ID_VALUE;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_TIMESTAMP: begin
+                            resp_value0 <= timestamp_counter[31:0];
+                            resp_value1 <= timestamp_counter[63:32];
+                        end
+                        REG_RX_PACKET_BYTES: begin
+                            resp_value0 <= {8'd0, rx_packet_bytes};
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_TX_PACKET_BYTES: begin
+                            resp_value0 <= {8'd0, tx_packet_bytes};
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_STREAM_ENABLE: begin
+                            resp_value0 <= {30'd0, 1'b0, rx_enable};
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_AURORA_STATUS: begin
+                            resp_value0 <= aurora_status;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_AURORA_RX_FRAMES: begin
+                            resp_value0 <= aurora_rx_frames;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_AURORA_RX_DROPS: begin
+                            resp_value0 <= aurora_rx_drops;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_AURORA_RX_OVERFLOWS: begin
+                            resp_value0 <= aurora_rx_overflows;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_AURORA_RX_SEQ_JUMPS: begin
+                            resp_value0 <= aurora_rx_seq_jumps;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_RX_FIFO_LEVELS: begin
+                            resp_value0 <= {rx_fifo_wr_level, rx_fifo_rd_level};
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_XDMA_STATUS: begin
+                            resp_value0 <= xdma_status;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_XDMA_RX_FRAMES: begin
+                            resp_value0 <= xdma_rx_frames;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_XDMA_RX_BACKPRESSURE: begin
+                            resp_value0 <= xdma_rx_backpressure;
+                            resp_value1 <= 32'd0;
+                        end
+                        default: begin
+                            resp_value0 <= 32'd0;
+                            resp_value1 <= 32'd0;
+                        end
+                        endcase
+                    end
+
+                    CMD_GET_STATUS: begin
+                        resp_value0 <= {23'd0, rx_sid, rx_enable};
+                        resp_value1 <= {8'd0, rx_packet_bytes};
+                        resp_value2 <= cmd_timestamp[63:32] ^ cmd_timestamp[31:0] ^
+                                       {16'd0, cmd_flags, cmd_target};
+                    end
+
+                    CMD_CLEAR_COUNTERS: begin
+                        command_count <= 64'd0;
+                        error_count <= 64'd0;
+                        bad_target_count <= 64'd0;
+                    end
+
+                    CMD_GET_COUNTER: begin
+                        case (cmd_arg0)
+                        32'd0: begin
+                            resp_value0 <= command_count[31:0];
+                            resp_value1 <= command_count[63:32];
+                        end
+                        32'd1: begin
+                            resp_value0 <= error_count[31:0];
+                            resp_value1 <= error_count[63:32];
+                        end
+                        32'd2: begin
+                            resp_value0 <= bad_target_count[31:0];
+                            resp_value1 <= bad_target_count[63:32];
+                        end
+                        32'd16: begin
+                            resp_value0 <= aurora_rx_frames;
+                            resp_value1 <= 32'd0;
+                        end
+                        32'd17: begin
+                            resp_value0 <= aurora_rx_drops;
+                            resp_value1 <= 32'd0;
+                        end
+                        32'd18: begin
+                            resp_value0 <= aurora_rx_overflows;
+                            resp_value1 <= 32'd0;
+                        end
+                        32'd19: begin
+                            resp_value0 <= aurora_rx_seq_jumps;
+                            resp_value1 <= 32'd0;
+                        end
+                        32'd20: begin
+                            resp_value0 <= {rx_fifo_wr_level, rx_fifo_rd_level};
+                            resp_value1 <= 32'd0;
+                        end
+                        32'd32: begin
+                            resp_value0 <= xdma_rx_frames;
+                            resp_value1 <= 32'd0;
+                        end
+                        32'd33: begin
+                            resp_value0 <= xdma_rx_backpressure;
+                            resp_value1 <= 32'd0;
+                        end
+                        default: begin
+                            resp_status <= STATUS_BAD_CMD;
+                            error_count <= error_count + 1'b1;
+                        end
+                        endcase
+                    end
+
+                    default: begin
+                        resp_status <= STATUS_BAD_CMD;
+                        error_count <= error_count + 1'b1;
+                    end
+                    endcase
+                end
+            end else if (resp_valid && resp_ready) begin
+                resp_valid <= 1'b0;
+            end
+        end
+    end
+
+endmodule

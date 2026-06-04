@@ -12,6 +12,12 @@ if (-not $VcpkgRoot) {
         $VcpkgRoot = $DefaultVcpkg
     }
 }
+if (-not $VcpkgRoot) {
+    $DefaultVcpkg = "D:\Program Files\Microsoft Visual Studio\18\Community\VC\vcpkg"
+    if (Test-Path $DefaultVcpkg) {
+        $VcpkgRoot = $DefaultVcpkg
+    }
+}
 
 if (-not $VcpkgRoot) {
     throw "Set VCPKG_ROOT to your vcpkg path, for example: `$env:VCPKG_ROOT='C:\vcpkg'"
@@ -22,10 +28,8 @@ if (-not (Test-Path $Toolchain)) {
     throw "vcpkg toolchain file was not found: $Toolchain"
 }
 
-& (Join-Path $VcpkgRoot "vcpkg.exe") install glfw3:x64-windows-static glew:x64-windows-static
-
 cmake -S $ProjectDir -B $BuildDir `
-    -G "Visual Studio 17 2022" -A x64 `
+    -G "Visual Studio 18 2026" -A x64 `
     -DCMAKE_TOOLCHAIN_FILE="$Toolchain" `
     -DVCPKG_TARGET_TRIPLET=x64-windows-static `
     -DDFONE_USER_BUILD_GUI=ON `

@@ -15,7 +15,7 @@ from typing import Optional
 import numpy as np
 
 
-DAC_FULL_SCALE = 2**14
+DAC_FULL_SCALE = 2**16
 
 
 @dataclass
@@ -282,7 +282,7 @@ def make_droneid(args: argparse.Namespace) -> WaveformInfo:
     symbol_6 = droneid_payload_symbol(short_cfg, payloads[4], used_carriers)
     symbol_7 = droneid_payload_symbol(short_cfg, payloads[5], used_carriers)
     symbol_8 = droneid_payload_symbol(long_cfg, payloads[6], used_carriers)
-    zc_600 = droneid_zc_symbol(short_cfg, args.droneid_zc_root_a, used_carriers)
+    zc_1 = droneid_zc_symbol(short_cfg, args.droneid_zc_root_a, used_carriers)
     zc_147 = droneid_zc_symbol(short_cfg, args.droneid_zc_root_b, used_carriers)
 
     if args.droneid_full_frame:
@@ -290,7 +290,7 @@ def make_droneid(args: argparse.Namespace) -> WaveformInfo:
             symbol_0,
             symbol_1,
             symbol_2,
-            zc_600,
+            zc_1,
             symbol_4,
             zc_147,
             symbol_6,
@@ -302,7 +302,7 @@ def make_droneid(args: argparse.Namespace) -> WaveformInfo:
             symbol_2,
             symbol_2,
             symbol_2,
-            zc_600,
+            zc_1,
             symbol_4,
             zc_147,
             symbol_6,
@@ -318,6 +318,20 @@ def make_droneid(args: argparse.Namespace) -> WaveformInfo:
     tail_zeros = np.zeros(len(symbol_4), dtype=np.complex128)
     frame = np.concatenate((dummy, dummy, active_frame, tail_zeros, tail_zeros))
 
+    gap_samples = 0
+    if args.droneid_frame_period_s > 0.0:
+        period_samples = int(round(args.droneid_frame_period_s * sample_rate_hz))
+        if period_samples < frame.size:
+            print(
+                "warning: --droneid-frame-period-s is shorter than the generated frame; "
+                "no extra gap was inserted",
+                file=sys.stderr,
+            )
+        else:
+            gap_samples = period_samples - frame.size
+            if gap_samples:
+                frame = np.concatenate((frame, np.zeros(gap_samples, dtype=np.complex128)))
+
     if args.droneid_repeats > 1:
         frame = np.tile(frame, args.droneid_repeats)
     if args.buffer_samples:
@@ -330,7 +344,8 @@ def make_droneid(args: argparse.Namespace) -> WaveformInfo:
         f"fft={fft_size}, carriers={used_carriers}, scs=15 kHz, "
         f"occupied_bw~{occupied_hz:.3f} Hz, cp_long={long_cp_len}, "
         f"cp_short={short_cp_len}, zc_roots={args.droneid_zc_root_a}/"
-        f"{args.droneid_zc_root_b}, cfo={args.droneid_cfo_hz:.3f} Hz"
+        f"{args.droneid_zc_root_b}, cfo={args.droneid_cfo_hz:.3f} Hz, "
+        f"period={args.droneid_frame_period_s:.3f} s, gap_samples={gap_samples}"
     )
     return WaveformInfo("droneid", iq, desc)
 
@@ -485,7 +500,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=1)
 
     parser.add_argument("--droneid-carriers", type=positive_int, default=601)
-    parser.add_argument("--droneid-zc-root-a", type=positive_int, default=600)
+    parser.add_argument("--droneid-zc-root-a", type=positive_int, default=1)
     parser.add_argument("--droneid-zc-root-b", type=positive_int, default=147)
     parser.add_argument(
         "--droneid-cfo-hz",
@@ -496,6 +511,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--droneid-dummy-samples", type=int, default=8192)
     parser.add_argument("--droneid-dummy-variance", type=non_negative_float, default=1.0e-6)
     parser.add_argument("--droneid-repeats", type=positive_int, default=1)
+    parser.add_argument(
+        "--droneid-frame-period-s",
+        type=non_negative_float,
+        default=0.2,
+        help="Cyclic DroneID/DJI-like frame period; 0 disables inserted idle gap",
+    )
     parser.add_argument(
         "--droneid-full-frame",
         action="store_true",
