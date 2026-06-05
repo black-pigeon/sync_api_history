@@ -283,10 +283,16 @@ if {[file exists $sources_tcl]} {
 } else {
   foreach rel_path {
     top/t510_fnic/rtl/t510_fnic_aurora_reset_ctrl.v
+    top/t510_fnic/rtl/axi_peek_poke_v1_0_S00_AXI.v
+    top/t510_fnic/rtl/t510_fnic_aurora_ctrl_parser_256.v
+    top/t510_fnic/rtl/t510_fnic_aurora_resp_builder_256.v
     top/t510_fnic/rtl/t510_fnic_aurora_flow_ctrl_rx_256.v
+    top/t510_fnic/rtl/t510_fnic_aurora_flow_ctrl_tx_256.v
     top/t510_fnic/rtl/t510_fnic_aurora_tx_sink_checker_256.v
-    top/t510_fnic/rtl/t510_fnic_aurora_rx_test_source_256.v
+    top/t510_fnic/rtl/t510_fnic_aurora_tx_mux_256.v
+    top/t510_fnic/rtl/t510_fnic_aurora_tx_iq_player_256.v
     top/t510_fnic/rtl/t510_fnic_axis_async_fifo_256.v
+    top/t510_fnic/rtl/t510_fnic_axis_fifo_256.v
     top/t510_fnic/rtl/t510_fnic_rfdc_iq_packetizer_256.v
     top/t510_fnic/rtl/t510_fnic_aurora_bringup_top.v
   } {

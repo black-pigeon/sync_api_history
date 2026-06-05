@@ -6,6 +6,9 @@ module tb_fnic_aurora_tx_arbiter_256;
     reg rst = 1'b1;
     reg enable = 1'b0;
 
+    reg [255:0] ctrl_tdata = 256'd0;
+    reg         ctrl_tvalid = 1'b0;
+    wire        ctrl_tready;
     reg [255:0] flow_tdata = 256'd0;
     reg         flow_tvalid = 1'b0;
     wire        flow_tready;
@@ -15,6 +18,7 @@ module tb_fnic_aurora_tx_arbiter_256;
     wire [255:0] m_axis_tdata;
     wire         m_axis_tvalid;
     reg          m_axis_tready = 1'b1;
+    wire [31:0] ctrl_grant_count;
     wire [31:0] flow_grant_count;
     wire [31:0] data_grant_count;
 
@@ -26,6 +30,9 @@ module tb_fnic_aurora_tx_arbiter_256;
         .clk              (clk),
         .rst              (rst),
         .enable           (enable),
+        .ctrl_tdata       (ctrl_tdata),
+        .ctrl_tvalid      (ctrl_tvalid),
+        .ctrl_tready      (ctrl_tready),
         .flow_tdata       (flow_tdata),
         .flow_tvalid      (flow_tvalid),
         .flow_tready      (flow_tready),
@@ -35,6 +42,7 @@ module tb_fnic_aurora_tx_arbiter_256;
         .m_axis_tdata     (m_axis_tdata),
         .m_axis_tvalid    (m_axis_tvalid),
         .m_axis_tready    (m_axis_tready),
+        .ctrl_grant_count (ctrl_grant_count),
         .flow_grant_count (flow_grant_count),
         .data_grant_count (data_grant_count)
     );
@@ -52,6 +60,14 @@ module tb_fnic_aurora_tx_arbiter_256;
             flow_tdata = 256'd0;
             flow_tdata[63:0] = {16'h5605, 16'd0, 8'd0, 24'd32};
             flow_tvalid = 1'b1;
+        end
+    endtask
+
+    task set_ctrl;
+        begin
+            ctrl_tdata = 256'd0;
+            ctrl_tdata[63:0] = {16'h5601, 16'd0, 8'd0, 24'd32};
+            ctrl_tvalid = 1'b1;
         end
     endtask
 
@@ -88,6 +104,20 @@ module tb_fnic_aurora_tx_arbiter_256;
         rst <= 1'b0;
         enable <= 1'b1;
         @(posedge clk);
+
+        @(negedge clk);
+        set_ctrl();
+        set_flow();
+        set_data(16'd6, 0);
+        check_magic(16'h5601, "ctrl should win while idle");
+        if (!ctrl_tready || flow_tready || data_tready)
+            fail("ready signals wrong for idle ctrl priority");
+        @(posedge clk);
+
+        @(negedge clk);
+        ctrl_tvalid = 1'b0;
+        flow_tvalid = 1'b0;
+        data_tvalid = 1'b0;
 
         @(negedge clk);
         set_flow();
@@ -138,10 +168,12 @@ module tb_fnic_aurora_tx_arbiter_256;
             fail("flow grant count mismatch");
         if (data_grant_count != 32'd3)
             fail("data grant count mismatch");
+        if (ctrl_grant_count != 32'd1)
+            fail("ctrl grant count mismatch");
 
         if (errors == 0)
-            $display("PASS: arbiter flow_grants=%0d data_grants=%0d",
-                     flow_grant_count, data_grant_count);
+            $display("PASS: arbiter ctrl_grants=%0d flow_grants=%0d data_grants=%0d",
+                     ctrl_grant_count, flow_grant_count, data_grant_count);
         else begin
             $display("FAIL: errors=%0d", errors);
             $finish;

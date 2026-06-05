@@ -1,6 +1,6 @@
 # 01 FNIC-SDR 基础数据传输开发计划
 
-版本：v0.5 draft
+版本：v0.6 draft
 
 本文档描述 FNIC 前传卡开发中的第一段数据面实现：在 FNIC_XDMA 工程中打通 XDMA 和 Aurora 之间的基础高速数据传输。
 
@@ -9,7 +9,8 @@
 1. `FNIC_XDMA` 工程已经具备 XDMA 和 Aurora IP。
 2. `T510_FNIC` 工程已经具备对端 Aurora 逻辑。
 3. FNIC 和 T510 已经通过 Aurora 链路成功 link up。
-4. 本阶段先实现数据面，不先实现 SDR 控制命令透传。
+4. 数据面已经从早期测试源切到 T510 RFDC ADC I/Q packetizer。
+5. 控制面已经具备 HOST -> FNIC -> Aurora -> T510 PS mailbox 的基础透传路径。
 
 目标数据路径：
 
@@ -29,15 +30,15 @@ HOST /dev/xdma0_h2c_1
 
 ## 0. 当前进展快照
 
-更新时间：2026-05-25
+更新时间：2026-06-05
 
-当前主线已恢复为片上 BRAM FIFO RX path，不再通过 DDR FIFO。C2H RX FIFO 已加深到 8192 beats，FNIC RX path 根据 BRAM FIFO 写侧水位生成 Aurora flow-control 帧，通知 T510_FNIC 在帧边界 pause/resume RXIQ/test source 数据流。DDR FIFO 方案已经从 `system_top.v`、`fnic_ctrl_regs`、`fnic_protocol_core_256`、Vivado source list 和 `fnic_xdma_smoke` 状态打印中移除；DDR4 IP/物理端口暂时仍保留在 block design 中，作为后续可选工程清理项。
+当前主线已恢复为片上 BRAM FIFO RX path，不再通过 DDR FIFO。C2H RX FIFO 已加深到 8192 beats，FNIC RX path 根据 BRAM FIFO 写侧水位生成 Aurora flow-control 帧，通知 T510_FNIC 在帧边界 pause/resume RFDC ADC RX IQ 数据流。DDR FIFO 方案已经从 `system_top.v`、`fnic_ctrl_regs`、`fnic_protocol_core_256`、Vivado source list 和 `fnic_xdma_smoke` 状态打印中移除；DDR4 IP/物理端口暂时仍保留在 block design 中，作为后续可选工程清理项。
 
 已验证状态：
 
 - [x] `system_top.v` 固定走 `fnic_aurora_rx_to_xdma_bridge_256` 的 BRAM FIFO RX path。
 - [x] `fnic_aurora_flow_ctrl_tx_256` 已接入 Aurora TX，基于 `bram_rx_fifo_wr_occupancy` 和 `rx_packet_bytes` 产生 `0x5605` flow-control 帧。
-- [x] T510_FNIC 侧已接收 `0x5605` flow-control 帧，并在 test source 帧边界 pause/resume。
+- [x] T510_FNIC 侧已接收 `0x5605` flow-control 帧，并在 RFDC ADC RX IQ packetizer 帧边界 pause/resume。
 - [x] `fnic_ctrl_regs` 只保留当前有效的 global/Aurora/XDMA/FIFO 状态寄存器，DDR FIFO `0x0004_0000..` 状态区已移除。
 - [x] `fnic_xdma_smoke` 输出已清理为 Aurora/XDMA/FIFO 状态，不再打印 DDR debug/counter。
 - [x] `fnic_xdma_smoke` 已支持 C2H bulk read，`PACKET_BYTES=65536` 时单次 XDMA char read 实际聚合 15 包。
@@ -48,7 +49,9 @@ HOST /dev/xdma0_h2c_1
 - [x] H2C_1 上位机同步 write 已能发送，当前实测吞吐约 `9.8..12.4 Gbit/s`，瓶颈主要在 host 同步写和测试工具填包开销。
 - [x] `fnic_h2c_tx_smoke` 已加入 `--bulk-packets` 和 `--start-seq`，payload 改为预填一次、循环只更新 header/timestamp。
 - [x] `fnic_xdma_tx_deframer_256` 已放宽对 XDMA `tlast` 的依赖，可按协议 `length` 切分 bulk write 中的多个 `0x5504` 包。
-- [x] T510_FNIC 已回到独立全双工测试模式：Aurora TX 发送 `0x5603` RX test source，Aurora RX 接收 `0x5604` 并由 TX sink checker 校验。
+- [x] T510_FNIC Aurora TX 已切到真实 RFDC ADC RX IQ packetizer，发送 `0x5603` RX IQ 数据帧；早期 `rx_test_source` 不再加入默认 T510 工程。
+- [x] T510_FNIC Aurora RX 继续接收 `0x5604` 并由 TX sink checker 校验 HOST H2C 数据。
+- [x] HOST -> FNIC control -> Aurora `0x5601` -> T510 PS mailbox -> Aurora `0x5602` RESP 基础链路已接入，用于后续 RFDC/LO/NCO 控制。
 - [x] HOST `fnic_loopback_smoke` 已新增 `--duplex` 模式，支持 H2C_1 发送和 C2H_1 接收双线程同时运行，但不要求 TX/RX 数据互相回环。
 - [x] 全双工压力测试已定位 RX 丢包根因：HOST `lost_packets` 与 FNIC `aurora_drops/aurora_overflows/aurora_seq_jumps` 完全一致，丢包发生在 FNIC Aurora RX FIFO 入口。
 - [ ] 当前上板 bitstream 的 RX FIFO 水位仍贴近 `4091`，表现为 4096-depth FIFO；需要确认/重新生成 `fnic_axis_async_fifo_256_ip` 为 8192-depth 后复测。
@@ -74,6 +77,72 @@ rx_bridge_delta: aurora_drops=0 aurora_overflows=0 aurora_seq_jumps=0
 bulk_rx: short_reads=0 partial_reads=0
 ```
 
+## 0.1 当前整体架构
+
+可编辑 draw.io 原图：[`fnic_current_architecture.drawio`](fnic_current_architecture.drawio)
+
+SVG 预览：[`fnic_current_architecture.svg`](fnic_current_architecture.svg)
+
+![FNIC current architecture](fnic_current_architecture.svg)
+
+```mermaid
+flowchart LR
+  subgraph host[HOST]
+    h2c0[/dev/xdma0_h2c_0<br/>CTRL 0x5501]
+    c2h0[/dev/xdma0_c2h_0<br/>RESP 0x5502]
+    c2h1[/dev/xdma0_c2h_1<br/>RX IQ 0x5503]
+    h2c1[/dev/xdma0_h2c_1<br/>TX DATA 0x5504]
+  end
+
+  subgraph fnic[FNIC_XDMA FPGA]
+    xh2c0[XDMA H2C0<br/>ctrl_* AXIS]
+    xc2h0[XDMA C2H0<br/>resp_* AXIS]
+    xc2h1[XDMA C2H1<br/>rx_* AXIS]
+    xh2c1[XDMA H2C1<br/>tx_* AXIS]
+    rxbridge[fnic_aurora_rx_to_xdma_bridge_256<br/>0x5603 -> 0x5503<br/>8192-beat BRAM async FIFO]
+    txbridge[fnic_xdma_tx_to_aurora_bridge_256<br/>0x5504 -> 0x5604<br/>H2C deframer + async FIFO]
+    proto[fnic_protocol_core_256<br/>ctrl parser / regs / resp<br/>sdr_ctrl_bridge_256]
+    flowtx[fnic_aurora_flow_ctrl_tx_256<br/>0x5605 pause/resume]
+    arb[fnic_aurora_tx_arbiter_256<br/>CTRL / FLOW / DATA]
+    aurora_f[Aurora 64B/66B x4<br/>256-bit streaming]
+  end
+
+  subgraph t510[T510_FNIC FPGA / Zynq MPSoC]
+    aurora_t[Aurora 64B/66B x4<br/>256-bit streaming]
+    rfdc[RFDC ADC I/Q ch0<br/>rfdc_user_clk]
+    pkt[t510_fnic_rfdc_iq_packetizer_256<br/>0x5603 RX IQ<br/>PACKET_BYTES=8192]
+    mux[t510_fnic_aurora_tx_mux_256<br/>RESP priority<br/>else RX IQ]
+    flowrx[t510_fnic_aurora_flow_ctrl_rx_256<br/>0x5605 frame-boundary pause]
+    sink[t510_fnic_aurora_tx_sink_checker_256<br/>checks 0x5604]
+    tctrl[ctrl_parser / resp_builder<br/>async FIFO CDC]
+    ps[PS mailbox app_rfdc<br/>RFDC control]
+  end
+
+  h2c0 --> xh2c0 --> proto
+  proto --> xc2h0 --> c2h0
+  rxbridge --> xc2h1 --> c2h1
+  h2c1 --> xh2c1 --> txbridge
+  txbridge -- 0x5604 DATA --> arb
+  flowtx -- 0x5605 FLOW --> arb
+  proto -- 0x5601 CTRL --> arb
+  arb --> aurora_f
+  aurora_f <-- QSFP Aurora lanes --> aurora_t
+  aurora_t -- 0x5603 --> rxbridge
+  rfdc --> pkt --> mux --> aurora_t
+  aurora_t -- 0x5605 --> flowrx --> pkt
+  aurora_t -- 0x5604 --> sink
+  aurora_t -- 0x5601/0x5602 --> tctrl --> ps --> rfdc
+```
+
+架构要点：
+
+1. XDMA 通道固定拆分为：H2C0 控制、C2H0 响应、C2H1 RX IQ、H2C1 HOST TX 数据。
+2. T510 到 HOST 的正式 RX 路径是 RFDC ADC I/Q -> `t510_fnic_rfdc_iq_packetizer_256` -> Aurora `0x5603` -> FNIC `fnic_aurora_rx_to_xdma_bridge_256` -> XDMA C2H1 `0x5503`。
+3. HOST 到 T510 的 TX 验证路径是 XDMA H2C1 `0x5504` -> `fnic_xdma_tx_to_aurora_bridge_256` -> Aurora `0x5604` -> T510 `tx_sink_checker`。
+4. 控制面由 HOST XDMA H2C0 进入 `fnic_protocol_core_256`，本地命令由 `fnic_ctrl_regs` 处理，SDR/T510 目标命令经 `fnic_sdr_ctrl_bridge_256` 打包成 Aurora `0x5601`，T510 PS mailbox 执行后返回 `0x5602`，再经 XDMA C2H0 返回 HOST。
+5. FNIC 根据 RX FIFO 水位产生 Aurora `0x5605` flow-control，T510 在 packetizer 帧边界暂停或恢复发送，避免 Aurora RX 无 `tready` 时持续灌入。
+6. T510 的 Aurora TX mux 当前只有 RESP 与 RX IQ 两类输入，RESP 优先；早期 RX test source 已从默认数据面移除。
+
 ## 1. 阶段目标
 
 本阶段完成以下能力：
@@ -85,13 +154,18 @@ bulk_rx: short_reads=0 partial_reads=0
 5. 两个方向都提供基础 counter，方便判断 frame、error、overflow、backpressure。
 6. RX 和 TX 可以先分别跑通，再做全双工同时运行。
 
-本阶段不做：
+本阶段当前不做：
 
-1. 不实现 HOST CTRL 到 T510 SDR 寄存器的透传。
-2. 不实现复杂 credit-based flow control。当前只实现基于 FNIC RX FIFO 水位的 Aurora pause/resume 流控帧。
-3. 不实现 timed TX 播放。
-4. 不做多 SDR、多 link 调度。
-5. 不做 Aurora CTRL/RESP 仲裁，只保留后续扩展位置。
+1. 不实现复杂 credit-based flow control。当前只实现基于 FNIC RX FIFO 水位的 Aurora pause/resume 流控帧。
+2. 不实现 timed TX 播放。
+3. 不做多 SDR、多 link 调度。
+4. 不做 DAC 播放数据面闭环；HOST H2C 方向当前由 T510 sink checker 验证。
+
+已经接入的控制能力：
+
+1. HOST CTRL 到 T510 PS mailbox 的基础透传路径已经接入。
+2. T510 PS 程序可基于 mailbox 执行 RFDC/LO/NCO 等控制命令。
+3. 控制响应通过 Aurora `0x5602` 返回 FNIC，再进入 XDMA CTRL RESP。
 
 ## 2. 当前 FNIC_XDMA 状态
 
@@ -120,12 +194,12 @@ bulk_rx: short_reads=0 partial_reads=0
 | `0x5503` | `XDMA_RX_DATA` | FNIC -> HOST |
 | `0x5504` | `XDMA_TX_DATA` | HOST -> FNIC |
 
-RX/TX DATA 使用 16-byte data prefix。前 8 bytes 是公共 header，后 8 bytes 是 timestamp，`0x10` 开始就是 IQ/test payload：
+RX/TX DATA 使用 16-byte data prefix。前 8 bytes 是公共 header，后 8 bytes 是 timestamp，`0x10` 开始就是 IQ payload 或测试 payload：
 
 ```text
 0x00  magic_type[15:0], seq[15:0], sid[7:0], length[23:0]
 0x08  timestamp[63:0]
-0x10  IQ/test payload byte 0
+0x10  IQ payload or test payload byte 0
 ...
 ```
 
@@ -209,7 +283,7 @@ BRAM RX FIFO write level
   -> fnic_aurora_flow_ctrl_tx_256
   -> Aurora TX FLOW CTRL 0x5605
   -> T510_FNIC flow_ctrl_rx
-  -> T510 RXIQ/test source frame-boundary pause/resume
+  -> T510 RFDC RX IQ packetizer frame-boundary pause/resume
 ```
 
 策略：
@@ -668,19 +742,24 @@ HOST 工具建议：
 本阶段 T510 侧至少需要：
 
 1. Aurora link 状态稳定。
-2. 能发送 `0x5603` 测试数据帧。
-3. 能接收 `0x5604` 测试数据帧。
+2. 能把 RFDC ADC I/Q 打包成 `0x5603` RX IQ 数据帧并发送到 FNIC。
+3. 能接收 `0x5604` HOST TX 数据帧。
 4. 能检查 magic、length、seq、payload。
-5. 能把错误计数接到 ILA 或 T510 本地状态寄存器。
+5. 能接收 `0x5605` flow-control，并在 packetizer 帧边界 pause/resume。
+6. 能通过 Aurora `0x5601/0x5602` 接入 PS mailbox，服务后续 RFDC 控制。
+7. 能把错误计数接到 ILA 或 T510 本地状态寄存器。
 
-T510 侧推荐先做两个独立模式：
+T510 侧当前默认模块：
 
-| 模式 | 说明 |
+| 模块 | 说明 |
 | --- | --- |
-| RX test source | T510 周期性发送 `0x5603` 递增测试帧 |
-| TX sink checker | T510 接收 `0x5604` 并检查 payload |
+| `t510_fnic_rfdc_iq_packetizer_256` | 接收 RFDC ADC I/Q，生成 `0x5603` RX IQ 数据帧 |
+| `t510_fnic_aurora_tx_mux_256` | RESP 优先，否则转发 RX IQ 到 Aurora TX |
+| `t510_fnic_aurora_flow_ctrl_rx_256` | 接收 `0x5605`，控制 packetizer 帧边界 pause/resume |
+| `t510_fnic_aurora_tx_sink_checker_256` | 接收 `0x5604` 并检查 HOST H2C payload |
+| `t510_fnic_aurora_ctrl_parser_256` / `resp_builder` | 处理 Aurora CTRL/RESP 与 PS mailbox 的桥接 |
 
-后续再把 test source/sink 替换成真实 ADC/DAC 数据路径。
+早期 `t510_fnic_aurora_rx_test_source_256` 仍可供仿真和历史 bring-up 复用，但不再加入默认 T510 Aurora 工程数据面。
 
 ## 10. 仿真计划
 
@@ -788,7 +867,7 @@ HOST：
 
 T510：
 
-- [x] `0x5603` test source
+- [x] `0x5603` RFDC ADC RX IQ packetizer
 - [x] `0x5604` sink checker
 - [x] T510 侧 error counter 已接入 ILA probe
 
@@ -876,7 +955,7 @@ packet_bytes=655360 packets=10240  bandwidth=12.42 Gbit/s
 当前主线不再使用协议层 loopback。SDR 正常工作时 RX 和 TX 是两条独立数据流，验证目标改为：
 
 ```text
-T510 RX test source 0x5603
+T510 RFDC ADC RX IQ packetizer 0x5603
   -> FNIC Aurora RX
   -> XDMA C2H 0x5503
   -> HOST /dev/xdma0_c2h_1
@@ -889,9 +968,11 @@ HOST /dev/xdma0_h2c_1
 
 T510 侧当前默认状态：
 
-- `t510_fnic_aurora_bringup_top` 已移除默认 loopback 参数和 TX mux，Aurora TX 直接连接 RX test source。
-- `t510_fnic_aurora_flow_ctrl_rx_256` 保留，用于响应 FNIC `0x5605` pause/resume 流控。
+- `t510_fnic_aurora_bringup_top` 已移除默认 RX test source，Aurora TX 由 `t510_fnic_aurora_tx_mux_256` 在 RESP 和 RFDC RX IQ 之间选择，RESP 优先。
+- `t510_fnic_rfdc_iq_packetizer_256` 当前负责发送 `0x5603` RX IQ，`PACKET_BYTES=8192`。
+- `t510_fnic_aurora_flow_ctrl_rx_256` 保留，用于响应 FNIC `0x5605` pause/resume 流控，并控制 packetizer 帧边界暂停/恢复。
 - `t510_fnic_aurora_tx_sink_checker_256` 保留，用于校验 HOST 发来的 `0x5604`。
+- `t510_fnic_aurora_ctrl_parser_256`、`axi_peek_poke_v1_0_S00_AXI` 和 `t510_fnic_aurora_resp_builder_256` 已接入 T510 PS mailbox，用于 SDR 控制闭环。
 - loopback RTL 文件可作为历史实验保留，但不再加入默认 T510 Vivado 工程 source list。
 
 HOST 侧新增：
@@ -955,7 +1036,7 @@ bad_packets=0
 注意：
 
 1. `--tx-bulk-packets > 1` 依赖 FNIC H2C deframer 按协议 `length` 切包的新 bitstream。
-2. `--duplex` 默认关闭 payload check，因为 RX test source payload 和 HOST TX payload 不是同一条流。
+2. `--duplex` 默认关闭 payload check，因为 RFDC RX IQ payload 和 HOST TX payload 不是同一条流。
 3. T510 ILA 中应观察 `tx_sink_frame_count` 递增，且 `bad_magic/bad_length/seq_jump/payload_error` 保持 0。
 4. 真实 IQ 发送时可以复用该双线程结构，把测试 payload 生成替换成用户层直接填充 packet payload buffer。
 
@@ -972,7 +1053,7 @@ bad_packets=0
 
 1. 主 RX path 从 DDR FIFO 回退到 BRAM FIFO，并在高负载测试中加深到 8192 beats。
 2. FNIC 通过 `fnic_aurora_flow_ctrl_tx_256` 产生 `0x5605` flow-control 帧。
-3. T510_FNIC 根据 `0x5605` 在帧边界 pause/resume RXIQ/test source。
+3. T510_FNIC 根据 `0x5605` 在帧边界 pause/resume 当时的 RXIQ/test source 发送端。
 4. 清理 DDR FIFO 主路径 RTL、DDR 状态寄存器和 HOST smoke DDR 状态输出。
 5. 完成仿真和 RTL 展开检查：
    ```text
@@ -1005,6 +1086,13 @@ bad_packets=0
    PASS: protocol_loopback packets=8 tx_beats=32 rx_beats=32
    fnic_loopback_smoke built successfully
    ```
+
+2026-06-05 已经完成：
+
+1. T510 默认 Aurora TX 数据源从 `rx_test_source` 切换到 `t510_fnic_rfdc_iq_packetizer_256`，当前发送真实 RFDC ADC RX IQ `0x5603` 数据帧。
+2. T510 Aurora TX mux 简化为 RESP 优先，否则发送 RX IQ；早期 test source 不再加入 T510 默认 Vivado sources。
+3. T510 PS mailbox 已接入 Aurora CTRL/RESP，形成 HOST -> FNIC -> T510 PS -> FNIC -> HOST 的控制闭环基础。
+4. FNIC 当前架构图已补充 draw.io 原图和 Markdown 预览。
 
 下一步优先做：
 

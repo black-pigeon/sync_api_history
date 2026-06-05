@@ -37,6 +37,7 @@ set_property XPM_LIBRARIES {XPM_FIFO} [current_project]
 add_files -norecurse [list \
     [file join $repo_dir fnic_xdma/hdl/fnic_aurora_reset_ctrl.v] \
     [file join $repo_dir fnic_xdma/hdl/fnic_aurora_rx_deframer_256.v] \
+    [file join $repo_dir fnic_xdma/hdl/fnic_aurora_flow_ctrl_rx_256.v] \
     [file join $repo_dir fnic_xdma/hdl/fnic_aurora_flow_ctrl_tx_256.v] \
     [file join $repo_dir fnic_xdma/hdl/fnic_aurora_tx_arbiter_256.v] \
     [file join $repo_dir fnic_xdma/hdl/fnic_aurora_tx_framer_256.v] \

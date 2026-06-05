@@ -16,11 +16,10 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
 set(APP_RFDC_SOURCES
+    app_mailbox.c
     app_gpio.c
     main.c
     rfdc_platform.c
-    sdr_ctrl.c
-    remote_ctrl.c
     lmk04828/lmk04828.c
     xrfdc/xrfdc.c
     xrfdc/xrfdc_ap.c

@@ -11,6 +11,7 @@ T510_FNIC_RFDC_LICENSE = Proprietary
 T510_FNIC_RFDC_DEPENDENCIES = libmetal
 
 define T510_FNIC_RFDC_BUILD_CMDS
+	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) clean APP_RFDC_BIN=t510-fnic-rfdc
 	$(TARGET_MAKE_ENV) $(MAKE) -C $(@D) \
 		CC="$(TARGET_CC)" \
 		CPPFLAGS="-I$(@D) -I$(@D)/lmk04828 -I$(@D)/xrfdc -I$(STAGING_DIR)/usr/include" \

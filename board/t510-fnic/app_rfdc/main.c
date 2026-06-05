@@ -1,6 +1,5 @@
 #include <errno.h>
 #include <getopt.h>
-#include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -9,12 +8,11 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "app_mailbox.h"
 #include "app_gpio.h"
 #include "lmk04828.h"
-#include "remote_ctrl.h"
 #include "remote_regs.h"
 #include "rfdc_platform.h"
-#include "sdr_ctrl.h"
 #include "xrfdc.h"
 
 #define RFDC_DEVICE_ID 0U
@@ -27,10 +25,27 @@
 #define REMOTE_RX_BLOCK 0U
 #define REMOTE_TX_TILE 0U
 #define REMOTE_TX_BLOCK 0U
+#define APP_FNIC_PROTOCOL_VERSION 0x00010000U
+#define APP_FNIC_BUILD_ID 0x20260604U
+#define APP_FNIC_STATUS_OK 0x0000U
+#define APP_FNIC_STATUS_BAD_CMD 0x0003U
+#define APP_FNIC_STATUS_DENIED 0x0006U
+#define APP_FNIC_CMD_NOP 0x0000U
+#define APP_FNIC_CMD_GET_VERSION 0x0001U
+#define APP_FNIC_CMD_WRITE_REG 0x0002U
+#define APP_FNIC_CMD_READ_REG 0x0003U
+#define APP_FNIC_CMD_PING 0x00010001U
+#define APP_FNIC_CMD_SET_RX_FREQ 0x00010100U
+#define APP_FNIC_CMD_GET_RX_FREQ 0x00010101U
+#define APP_FNIC_CMD_SET_TX_FREQ 0x00010102U
+#define APP_FNIC_CMD_GET_TX_FREQ 0x00010103U
+#define APP_FNIC_REG_SET_RX_LO_HZ 0x0031U
+#define APP_FNIC_REG_SET_TX_LO_HZ 0x0032U
+
 struct app_args {
 	bool set_freq;
 	bool skip_lmk_init;
-	bool server_mode;
+	bool mailbox_server_mode;
 	bool no_dump;
 	u32 type;
 	u32 tile;
@@ -38,7 +53,7 @@ struct app_args {
 	u32 lmk_chip_id;
 	u32 lmk_reset_gpio;
 	u32 lmk_sync_gpio;
-	uint16_t ctrl_port;
+	u32 mailbox_base;
 	double freq_mhz;
 	const char *dt_root;
 	const char *lmk_spi_path;
@@ -51,10 +66,8 @@ struct remote_state {
 	u32 tx_gain;
 	u64 rx_lo_hz;
 	u64 tx_lo_hz;
-	u32 pending_vita_timestamp_low;
 	u32 pending_rx_lo_low;
 	u32 pending_tx_lo_low;
-	bool pending_vita_timestamp_valid;
 	bool pending_rx_lo_valid;
 	bool pending_tx_lo_valid;
 };
@@ -67,7 +80,7 @@ static void usage(const char *prog)
 		"Usage:\n"
 		"  %s\n"
 		"  %s --type <adc|dac> --tile <id> --block <id> --freq <MHz>\n"
-		"  %s --server [--ctrl-port <port>]\n"
+		"  %s --mailbox-server [--mailbox-base <addr>]\n"
 		"  %s [--dt-root <path>] [--lmk-spi <path>] [--lmk-chip-id <id>]\n"
 		"     [--lmk-reset-gpio <n>] [--lmk-sync-gpio <n>] [--skip-lmk-init]\n",
 		prog, prog, prog, prog);
@@ -123,17 +136,6 @@ static int parse_u32_arg(const char *arg, u32 *value)
 	return 0;
 }
 
-static int parse_u16_arg(const char *arg, uint16_t *value)
-{
-	u32 parsed = 0;
-
-	if (parse_u32_arg(arg, &parsed) != 0 || parsed > 0xffffU)
-		return -EINVAL;
-
-	*value = (uint16_t)parsed;
-	return 0;
-}
-
 static int parse_double_arg(const char *arg, double *value)
 {
 	char *end = NULL;
@@ -158,8 +160,8 @@ static void normalize_single_dash_long_options(int argc, char **argv)
 		"lmk-chip-id",
 		"lmk-reset-gpio",
 		"lmk-sync-gpio",
-		"ctrl-port",
-		"server",
+		"mailbox-server",
+		"mailbox-base",
 		"skip-lmk-init",
 		"no-dump",
 		"help",
@@ -201,8 +203,8 @@ static int parse_args(int argc, char **argv, struct app_args *args)
 		{ "lmk-chip-id",   required_argument, NULL, 'c' },
 		{ "lmk-reset-gpio", required_argument, NULL, 'R' },
 		{ "lmk-sync-gpio", required_argument, NULL, 'Y' },
-		{ "ctrl-port",     required_argument, NULL, 'p' },
-		{ "server",        no_argument,       NULL, 'L' },
+		{ "mailbox-server", no_argument,      NULL, 'M' },
+		{ "mailbox-base",  required_argument, NULL, 'm' },
 		{ "skip-lmk-init", no_argument,       NULL, 'S' },
 		{ "no-dump",       no_argument,       NULL, 'D' },
 		{ "help",          no_argument,       NULL, 'h' },
@@ -219,11 +221,11 @@ static int parse_args(int argc, char **argv, struct app_args *args)
 	args->lmk_sync_gpio = APP_RFDC_DEFAULT_LMK_SYNC_GPIO;
 	args->dt_root = APP_RFDC_DEFAULT_DT_ROOT;
 	args->lmk_spi_path = LMK04828_SPI_NAME;
-	args->ctrl_port = APP_RFDC_DEFAULT_CTRL_PORT;
+	args->mailbox_base = APP_MAILBOX_DEFAULT_BASE_ADDR;
 
 	normalize_single_dash_long_options(argc, argv);
 
-	while ((opt = getopt_long(argc, argv, "t:T:b:f:r:s:c:R:Y:p:LSDh", options, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "t:T:b:f:r:s:c:R:Y:m:MSDh", options, NULL)) != -1) {
 		switch (opt) {
 		case 't':
 			if (parse_type(optarg, &args->type) != 0)
@@ -261,12 +263,12 @@ static int parse_args(int argc, char **argv, struct app_args *args)
 			if (parse_u32_arg(optarg, &args->lmk_sync_gpio) != 0)
 				return -EINVAL;
 			break;
-		case 'p':
-			if (parse_u16_arg(optarg, &args->ctrl_port) != 0)
+		case 'm':
+			if (parse_u32_arg(optarg, &args->mailbox_base) != 0)
 				return -EINVAL;
 			break;
-		case 'L':
-			args->server_mode = true;
+		case 'M':
+			args->mailbox_server_mode = true;
 			break;
 		case 'S':
 			args->skip_lmk_init = true;
@@ -497,20 +499,7 @@ static void init_remote_state(struct remote_state *state, struct app_rfdc_device
 	state->tx_lo_hz = get_block_mixer_hz(&dev->rfdc, XRFDC_DAC_TILE, REMOTE_TX_TILE, REMOTE_TX_BLOCK);
 }
 
-static u32 sanitize_remote_packet_bytes(u32 requested_bytes)
-{
-	u32 aligned_bytes = requested_bytes & ~0x7U;
-
-	if (aligned_bytes < APP_RFDC_CAPTURE_PACKET_BYTES_MIN)
-		return APP_RFDC_CAPTURE_PACKET_BYTES_MIN;
-	if (aligned_bytes > APP_RFDC_CAPTURE_PACKET_BYTES_MAX)
-		return APP_RFDC_CAPTURE_PACKET_BYTES_MAX;
-
-	return aligned_bytes;
-}
-
-static u64 handle_readback(
-	struct app_rfdc_device *dev, struct app_sdr_ctrl *ctrl, const struct remote_state *state, u32 selector)
+static u64 handle_readback(struct app_rfdc_device *dev, const struct remote_state *state, u32 selector)
 {
 	(void)dev;
 
@@ -532,16 +521,14 @@ static u64 handle_readback(
 	case APP_RFDC_RB_GET_TX_CH1_LO_FREQ_HIGH_ADDR:
 		return (u32)(state->tx_lo_hz >> 32);
 	case APP_RFDC_RB_GET_VITA_TIME_ADDR:
-		return app_sdr_ctrl_get_vita_time(ctrl);
 	case APP_RFDC_RB_GET_VITA_TIME_LAST_PPS_ADDR:
-		return app_sdr_ctrl_get_vita_time_last_pps(ctrl);
+		return UINT64_MAX;
 	default:
-		return 0;
+		return UINT64_MAX;
 	}
 }
 
-static u64 handle_set_command(
-	struct app_rfdc_device *dev, struct app_sdr_ctrl *ctrl, struct remote_state *state, u32 addr, u32 data)
+static u64 handle_set_command(struct app_rfdc_device *dev, struct remote_state *state, u32 addr, u32 data)
 {
 	u64 freq_hz = 0;
 
@@ -553,8 +540,6 @@ static u64 handle_set_command(
 	case APP_RFDC_SET_ACTIVE_CHANNEL_ADDR:
 		state->channel_enable = data;
 		printf("[ctrl] channel_enable <= 0x%08x\n", data);
-		if (app_sdr_ctrl_set_channel_enable(ctrl, data) != 0)
-			return UINT64_MAX;
 		return 0;
 	case APP_RFDC_SET_SAMPLE_CLOCK_RATE_ADDR:
 	case APP_RFDC_SET_SAMPLE_RATE_DY_ADDR:
@@ -568,56 +553,17 @@ static u64 handle_set_command(
 		state->tx_gain = data;
 		return 0;
 	case APP_RFDC_SET_TIME_MODE_ADDR:
-		printf("[ctrl] time_mode <= %u\n", data);
-		if (app_sdr_ctrl_set_time_mode(ctrl, data) != 0)
-			return UINT64_MAX;
-		return 0;
 	case APP_RFDC_SET_VITA_TIMESTAMP_LOW_ADDR:
-		state->pending_vita_timestamp_low = data;
-		state->pending_vita_timestamp_valid = true;
-		return 0;
 	case APP_RFDC_SET_VITA_TIMESTAMP_HIGH_ADDR:
-		if (!state->pending_vita_timestamp_valid)
-			return UINT64_MAX;
-		if (app_sdr_ctrl_set_vita_timestamp(
-			    ctrl,
-			    ((uint64_t)data << 32) | state->pending_vita_timestamp_low) != 0)
-			return UINT64_MAX;
-		state->pending_vita_timestamp_valid = false;
-		return 0;
 	case APP_RFDC_SET_RX_SAMPLE_NUMS_ADDR:
-		printf("[ctrl] rx_sample_bytes <= %u\n", data);
-		if (app_sdr_ctrl_set_rx_sample_nums(ctrl, data) != 0)
-			return UINT64_MAX;
-		return 0;
 	case APP_RFDC_SET_CAPTURE_START_ADDR:
-		printf("[ctrl] capture_one_block <= %u\n", data);
-		if (app_sdr_ctrl_set_packet_capture_start(ctrl, data) != 0)
-			return UINT64_MAX;
-		return 0;
 	case APP_RFDC_SET_RX_MODE_ADDR:
-		printf("[ctrl] rx_mode <= %u\n", data);
-		if (app_sdr_ctrl_set_rx_mode(ctrl, data) != 0)
-			return UINT64_MAX;
-		return 0;
 	case APP_RFDC_SET_RX_MODE_EXIT_ADDR:
 	case APP_RFDC_SET_STOP_RX_ADDR:
-		printf("[ctrl] rx_mode_exit\n");
-		if (app_sdr_ctrl_set_rx_mode_exit(ctrl) != 0)
-			return UINT64_MAX;
-		return 0;
 	case APP_RFDC_SET_RX_STREAM_START_ADDR:
 	case APP_RFDC_SET_START_RX_ADDR:
-		printf("[ctrl] rx_stream_start\n");
-		if (app_sdr_ctrl_set_rx_stream_start(ctrl) != 0)
-			return UINT64_MAX;
-		return 0;
 	case APP_RFDC_SET_RX_MAX_PACKET_BYTES_ADDR:
-		data = sanitize_remote_packet_bytes(data);
-		printf("[ctrl] rx_max_packet_bytes <= %u\n", data);
-		if (app_sdr_ctrl_set_rx_max_packet_bytes(ctrl, data) != 0)
-			return UINT64_MAX;
-		return data;
+		return UINT64_MAX;
 	case APP_RFDC_SET_RX_CH1_LO_FREQ_LOW_ADDR:
 		state->pending_rx_lo_low = data;
 		state->pending_rx_lo_valid = true;
@@ -655,115 +601,224 @@ static u64 handle_set_command(
 		state->pending_tx_lo_valid = false;
 		return 0;
 	default:
-		return 0;
+		return UINT64_MAX;
 	}
 }
 
-static int run_remote_server(
-	struct app_rfdc_device *dev, struct app_sdr_ctrl *ctrl, const struct app_args *args)
+static u64 handle_set_command64(struct app_rfdc_device *dev, struct remote_state *state, u32 addr, u64 value)
 {
-	struct app_rfdc_remote_endpoint ctrl_ep = {0};
+	switch (addr) {
+	case APP_FNIC_REG_SET_RX_LO_HZ:
+		if (set_if_frequency(dev,
+				     XRFDC_ADC_TILE,
+				     REMOTE_RX_TILE,
+				     REMOTE_RX_BLOCK,
+				     hz_to_mhz(value))
+		    != 0)
+			return UINT64_MAX;
+		state->rx_lo_hz = value;
+		state->pending_rx_lo_valid = false;
+		return 0;
+	case APP_FNIC_REG_SET_TX_LO_HZ:
+		if (set_if_frequency(dev,
+				     XRFDC_DAC_TILE,
+				     REMOTE_TX_TILE,
+				     REMOTE_TX_BLOCK,
+				     hz_to_mhz(value))
+		    != 0)
+			return UINT64_MAX;
+		state->tx_lo_hz = value;
+		state->pending_tx_lo_valid = false;
+		return 0;
+	default:
+		return handle_set_command(dev, state, addr, (u32)(value & 0xffffffffU));
+	}
+}
+
+static u64 handle_readback64(struct app_rfdc_device *dev, const struct remote_state *state, u32 selector)
+{
+	switch (selector) {
+	case APP_RFDC_RB_GET_RX_CH1_LO_FREQ_LOW_ADDR:
+	case APP_RFDC_RB_GET_RX_CH1_LO_FREQ_HIGH_ADDR:
+	case APP_FNIC_REG_SET_RX_LO_HZ:
+		return state->rx_lo_hz;
+	case APP_RFDC_RB_GET_TX_CH1_LO_FREQ_LOW_ADDR:
+	case APP_RFDC_RB_GET_TX_CH1_LO_FREQ_HIGH_ADDR:
+	case APP_FNIC_REG_SET_TX_LO_HZ:
+		return state->tx_lo_hz;
+	default:
+		return handle_readback(dev, state, selector);
+	}
+}
+
+static void mailbox_set_value64(struct app_mailbox_resp *resp, u64 value)
+{
+	resp->data0 = (u32)(value & 0xffffffffU);
+	resp->data1 = (u32)(value >> 32);
+	resp->data2 = 0;
+}
+
+static void handle_mailbox_cmd(
+	struct app_rfdc_device *dev,
+	struct remote_state *state,
+	const struct app_mailbox_cmd *cmd,
+	struct app_mailbox_resp *resp)
+{
+	u64 value = ((u64)cmd->arg2 << 32) | cmd->arg1;
+	u64 result = 0;
+
+	memset(resp, 0, sizeof(*resp));
+	resp->seq = cmd->seq;
+	resp->status = APP_FNIC_STATUS_OK;
+	resp->data3 = (cmd->arg3 >> 16) != 0U ? (cmd->arg3 >> 16) : (cmd->op & 0xffffU);
+
+	switch (cmd->op) {
+	case APP_FNIC_CMD_NOP:
+		break;
+	case APP_FNIC_CMD_PING:
+		resp->data0 = cmd->arg0;
+		resp->data1 = 0x504f4e47U;
+		break;
+	case APP_FNIC_CMD_GET_VERSION:
+		resp->data0 = APP_FNIC_PROTOCOL_VERSION;
+		resp->data1 = APP_FNIC_BUILD_ID;
+		break;
+	case APP_FNIC_CMD_WRITE_REG:
+		result = handle_set_command64(dev, state, cmd->arg0, value);
+		if (result == UINT64_MAX) {
+			resp->status = APP_FNIC_STATUS_DENIED;
+		} else {
+			mailbox_set_value64(resp, result);
+		}
+		break;
+	case APP_FNIC_CMD_READ_REG:
+		result = handle_readback64(dev, state, cmd->arg0);
+		if (result == UINT64_MAX) {
+			resp->status = APP_FNIC_STATUS_DENIED;
+		} else {
+			mailbox_set_value64(resp, result);
+		}
+		break;
+	case APP_FNIC_CMD_SET_RX_FREQ:
+		result = handle_set_command64(dev, state, APP_FNIC_REG_SET_RX_LO_HZ, value);
+		if (result == UINT64_MAX)
+			resp->status = APP_FNIC_STATUS_DENIED;
+		else
+			mailbox_set_value64(resp, state->rx_lo_hz);
+		break;
+	case APP_FNIC_CMD_GET_RX_FREQ:
+		mailbox_set_value64(resp, state->rx_lo_hz);
+		break;
+	case APP_FNIC_CMD_SET_TX_FREQ:
+		result = handle_set_command64(dev, state, APP_FNIC_REG_SET_TX_LO_HZ, value);
+		if (result == UINT64_MAX)
+			resp->status = APP_FNIC_STATUS_DENIED;
+		else
+			mailbox_set_value64(resp, state->tx_lo_hz);
+		break;
+	case APP_FNIC_CMD_GET_TX_FREQ:
+		mailbox_set_value64(resp, state->tx_lo_hz);
+		break;
+	default:
+		resp->status = APP_FNIC_STATUS_BAD_CMD;
+		break;
+	}
+}
+
+static int run_mailbox_server(struct app_rfdc_device *dev, const struct app_args *args)
+{
+	struct app_mailbox mailbox = {0};
 	struct remote_state state;
-	struct pollfd poll_fds[1];
-	int nfds = 0;
+	uint32_t mailbox_id = 0;
 	int ret = 0;
 
 	init_remote_state(&state, dev);
 
-	if (app_sdr_ctrl_set_channel_enable(ctrl, state.channel_enable) != 0) {
-		fprintf(stderr, "failed to apply default channel_enable=0x%x\n", state.channel_enable);
+	if (app_mailbox_init(&mailbox, args->mailbox_base, APP_MAILBOX_REGION_SIZE) != 0)
+		return -1;
+
+	if (app_mailbox_peek(&mailbox, APP_MAILBOX_REG_MAILBOX_ID, &mailbox_id) != 0
+	    || mailbox_id != APP_MAILBOX_ID) {
+		fprintf(stderr,
+			"mailbox id mismatch at 0x%08x: read 0x%08x expected 0x%08x\n",
+			args->mailbox_base,
+			mailbox_id,
+			APP_MAILBOX_ID);
+		app_mailbox_close(&mailbox);
 		return -1;
 	}
 
-	ret = app_rfdc_remote_open(&ctrl_ep, args->ctrl_port);
-	if (ret != 0) {
-		fprintf(stderr, "failed to open control port %u: %s\n", args->ctrl_port, strerror(-ret));
-		return -1;
-	}
+	(void)app_mailbox_poke(&mailbox,
+			       APP_MAILBOX_REG_CONTROL,
+			       APP_MAILBOX_CTRL_CLEAR_OVERFLOW | APP_MAILBOX_CTRL_RESP_ACK_SW);
 
-	poll_fds[nfds].fd = ctrl_ep.fd;
-	poll_fds[nfds].events = POLLIN;
-	++nfds;
-
-	printf("RFDC remote control server listening on ctrl=%u\n", args->ctrl_port);
-	printf("Default channel_enable applied: 0x%x\n", state.channel_enable);
-	printf("RX packet bytes clamp: %u .. %u, default %u\n",
-	       APP_RFDC_CAPTURE_PACKET_BYTES_MIN,
-	       APP_RFDC_CAPTURE_PACKET_BYTES_MAX,
-	       APP_RFDC_CAPTURE_PACKET_BYTES_DEFAULT);
+	printf("RFDC mailbox server polling base=0x%08x id=0x%08x\n",
+	       args->mailbox_base,
+	       mailbox_id);
+	printf("Initial RX LO=%llu Hz TX LO=%llu Hz sample_rate=%u Hz\n",
+	       (unsigned long long)state.rx_lo_hz,
+	       (unsigned long long)state.tx_lo_hz,
+	       state.sample_rate_hz);
 
 	while (!g_stop) {
-		int i;
-		int poll_ret = poll(poll_fds, (nfds_t)nfds, -1);
+		struct app_mailbox_cmd cmd = {0};
+		struct app_mailbox_resp resp = {0};
+		uint32_t status = 0;
 
-		if (poll_ret < 0) {
-			if (errno == EINTR)
-				continue;
-			fprintf(stderr, "poll failed: %s\n", strerror(errno));
+		if (app_mailbox_peek(&mailbox, APP_MAILBOX_REG_STATUS, &status) != 0) {
+			fprintf(stderr, "failed to read mailbox status\n");
 			ret = -1;
 			break;
 		}
 
-		for (i = 0; i < nfds; ++i) {
-			struct app_rfdc_remote_packet packet = {0};
-			struct app_rfdc_remote_endpoint *endpoint = NULL;
-			u64 response = 0;
-
-			if ((poll_fds[i].revents & POLLIN) == 0)
-				continue;
-
-			endpoint = &ctrl_ep;
-
-			ret = app_rfdc_remote_recv(endpoint, &packet);
-			if (ret == -EMSGSIZE || ret == -EPROTO)
-				continue;
-			if (ret != 0) {
-				fprintf(stderr,
-					"remote recv failed on port %u: %s\n",
-					endpoint->port,
-					strerror(-ret));
-				continue;
-			}
-
-			printf("[ctrl-rx] port=%u seq=%u sid=0x%02x addr=0x%04x data=0x%08x\n",
-			       endpoint->port,
-			       packet.seq,
-			       packet.sid,
-			       packet.addr,
-			       packet.data);
-
-			if (packet.addr == APP_RFDC_SET_READBACK_ADDR)
-				response = handle_readback(dev, ctrl, &state, packet.data);
-			else
-				response = handle_set_command(dev, ctrl, &state, packet.addr, packet.data);
-
-			ret = app_rfdc_remote_send_response(endpoint, &packet, response);
-			if (ret != 0) {
-				fprintf(stderr,
-					"remote send failed on port %u: %s\n",
-					endpoint->port,
-					strerror(-ret));
-			} else {
-				printf("[ctrl-tx] port=%u seq=%u sid=0x%02x value=0x%016llx\n",
-				       endpoint->port,
-				       packet.seq,
-				       packet.sid,
-				       (unsigned long long)response);
-			}
-
-			if (response == UINT64_MAX) {
-				fprintf(stderr,
-					"[ctrl-err] port=%u seq=%u sid=0x%02x addr=0x%04x data=0x%08x\n",
-					endpoint->port,
-					packet.seq,
-					packet.sid,
-					packet.addr,
-					packet.data);
-			}
+		if ((status & APP_MAILBOX_STATUS_CMD_OVERFLOW) != 0U) {
+			fprintf(stderr, "mailbox command overflow latched, clearing\n");
+			(void)app_mailbox_poke(&mailbox,
+					       APP_MAILBOX_REG_CONTROL,
+					       APP_MAILBOX_CTRL_CLEAR_OVERFLOW);
 		}
+
+		if ((status & APP_MAILBOX_STATUS_CMD_VALID) == 0U) {
+			usleep(1000);
+			continue;
+		}
+
+		if (app_mailbox_read_cmd(&mailbox, &cmd) != 0) {
+			fprintf(stderr, "failed to read mailbox command\n");
+			ret = -1;
+			break;
+		}
+
+		if (app_mailbox_poke(&mailbox, APP_MAILBOX_REG_CONTROL, APP_MAILBOX_CTRL_CMD_ACK) != 0) {
+			fprintf(stderr, "failed to ack mailbox command\n");
+			ret = -1;
+			break;
+		}
+
+		printf("[mbox-rx] seq=%u op=0x%08x arg0=0x%08x arg1=0x%08x arg2=0x%08x arg3=0x%08x\n",
+		       cmd.seq,
+		       cmd.op,
+		       cmd.arg0,
+		       cmd.arg1,
+		       cmd.arg2,
+		       cmd.arg3);
+
+		handle_mailbox_cmd(dev, &state, &cmd, &resp);
+
+		if (app_mailbox_write_resp(&mailbox, &resp) != 0) {
+			fprintf(stderr, "failed to write mailbox response\n");
+			ret = -1;
+			break;
+		}
+
+		printf("[mbox-tx] seq=%u status=0x%08x data0=0x%08x data1=0x%08x\n",
+		       resp.seq,
+		       resp.status,
+		       resp.data0,
+		       resp.data1);
 	}
 
-	app_rfdc_remote_close(&ctrl_ep);
+	app_mailbox_close(&mailbox);
 	return ret == 0 ? 0 : -1;
 }
 
@@ -771,8 +826,6 @@ int main(int argc, char **argv)
 {
 	struct app_args args;
 	struct app_rfdc_device dev;
-	struct app_sdr_ctrl ctrl;
-	bool ctrl_open = false;
 	XRFdc_Config config;
 	int rc = 0;
 
@@ -810,20 +863,12 @@ int main(int argc, char **argv)
 		dump_block(&dev.rfdc, args.type, args.tile, args.block);
 	}
 
-	if (args.server_mode) {
-		if (app_sdr_ctrl_init(&ctrl, APP_RFDC_DEFAULT_CTRL_BASE_ADDR, APP_RFDC_CTRL_REGION_SIZE) != 0) {
-			app_rfdc_close(&dev);
-			return 1;
-		}
-		ctrl_open = true;
-
+	if (args.mailbox_server_mode) {
 		signal(SIGINT, signal_handler);
 		signal(SIGTERM, signal_handler);
-		rc = run_remote_server(&dev, &ctrl, &args);
+		rc = run_mailbox_server(&dev, &args);
 	}
 
-	if (ctrl_open)
-		app_sdr_ctrl_close(&ctrl);
 	app_rfdc_close(&dev);
 	return rc == 0 ? 0 : 1;
 }

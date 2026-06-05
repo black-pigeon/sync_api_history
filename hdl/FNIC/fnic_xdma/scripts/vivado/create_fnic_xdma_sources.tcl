@@ -20,6 +20,7 @@ proc fnic_xdma_add_rel_files {fileset root_dir relpaths args} {
 
 set fnic_xdma_source_rel_files [list \
   "hdl/axis_gen.v" \
+  "hdl/fnic_aurora_flow_ctrl_rx_256.v" \
   "hdl/fnic_aurora_flow_ctrl_tx_256.v" \
   "hdl/fnic_aurora_reset_ctrl.v" \
   "hdl/fnic_aurora_rx_deframer_256.v" \
@@ -38,6 +39,7 @@ set fnic_xdma_source_rel_files [list \
   "hdl/fnic_resp_builder_256.v" \
   "hdl/fnic_rx_ddr_deep_fifo_bridge_256.v" \
   "hdl/fnic_rx_framer_256.v" \
+  "hdl/fnic_sdr_ctrl_bridge_256.v" \
   "hdl/fnic_xdma_rx_framer_256.v" \
   "hdl/fnic_xdma_tx_deframer_256.v" \
   "hdl/fnic_xdma_tx_to_aurora_bridge_256.v" \

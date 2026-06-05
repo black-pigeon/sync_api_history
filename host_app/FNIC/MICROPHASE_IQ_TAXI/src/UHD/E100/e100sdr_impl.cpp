@@ -1,0 +1,902 @@
+#include "e100sdr_impl.hpp"
+#include "uhd/transport/if_addrs.hpp"
+#include "uhd/transport/udp_simple.hpp"
+#include "uhd/utils/byteswap.hpp"
+#include <boost/asio/ip/address_v4.hpp>
+#include <boost/foreach.hpp>
+
+using namespace uhd;
+using namespace uhd::usrp;
+using namespace uhd::transport;
+
+std::string check_e100_option_valid(const std::string& name,
+    const std::vector<std::string>& valid_options,
+    const std::string& option)
+{
+    if (std::find(valid_options.begin(), valid_options.end(), option)
+        == valid_options.end()) {
+        throw uhd::runtime_error(
+            str(boost::format("Invalid option chosen for: %s") % name));
+    }
+
+    return option;
+}
+
+uint64_t str_to_uint64(const char* str) {
+    uint64_t result = 0;
+    size_t len = strlen(str);
+
+    for (size_t i = 0; i < len && i < 8; ++i) {
+        result |= (static_cast<uint64_t>(str[i]) << (8 * i));
+    }
+
+    return result;
+}
+
+//这里的hint是应用传下来的“设备查找条件”，类似于uhd_find_device --args "type=ant"
+static device_addrs_t e100_find(const device_addr_t& hint)
+{
+    device_addrs_t hints = separate_device_addr(hint);
+
+    if(hints.size() > 1){
+        device_addrs_t found_devices;
+        std::string error_msg;
+        for(const device_addr_t& hint_i : hints){
+            device_addrs_t found_device_i = e100_find(hint_i);
+            //给的多个设备条件里都必须找到一个设备
+            if(found_device_i.size() != 1)
+                error_msg +=
+                        str(boost::format(
+                                "Could not resolve device hint \"%s\" to a single device.")
+                            % hint_i.to_string());
+            else
+                found_devices.push_back(found_device_i[0]);
+        }
+        if(found_devices.empty())
+            return device_addrs_t();
+        if(not error_msg.empty())
+            throw uhd::value_error(error_msg);
+        return device_addrs_t(1, combine_device_addrs(found_devices));
+    }
+
+    // initialize the hint for a single device case
+    UHD_ASSERT_THROW(hints.size() <= 1);
+    hints.resize(1);
+    device_addr_t hint_ = hints[0];
+    device_addrs_t e100_addrs;
+
+    if (hint_.has_key("type") and hint["type"] != "ant")
+        return e100_addrs;
+
+    if(not hint_.has_key("addr")){
+        for(const if_addrs_t& if_addrs : get_if_addrs()){
+            if(if_addrs.inet == boost::asio::ip::address_v4::loopback().to_string())
+                continue;
+
+            device_addr_t new_hint = hint;
+            new_hint["addr"] = if_addrs.bcast;
+
+            device_addrs_t new_e100_addrs = e100_find(new_hint);
+            e100_addrs.insert(
+                    e100_addrs.begin(),new_e100_addrs.begin(),new_e100_addrs.end());
+        }
+        return e100_addrs;
+    }
+    /* connect the device from ethernet "addr=" */
+    udp_simple::sptr udp_transport;
+    try {
+        udp_transport = udp_simple::make_broadcast(
+                hint_["addr"], BOOST_STRINGIZE(MICROPHASE_e100_UDP_FIND_PORT));
+    } catch (const std::exception &e) {
+        UHD_LOGGER_ERROR("Microphase")
+                << "Cannot open UDP transport on " << hint_["addr"] << ":" << e.what();
+        return e100_addrs;
+    }
+
+    microphase_e100_ctrl_data_t ctrl_data_out = microphase_e100_ctrl_data_t();
+    strncpy(ctrl_data_out.check,MICROPHASE_CHECK,sizeof(ctrl_data_out.check));
+    strncpy(ctrl_data_out.name,MICROPHASE_NAME_BR0,sizeof(ctrl_data_out.name));
+    try {
+        udp_transport->send(boost::asio::buffer(&ctrl_data_out, sizeof(ctrl_data_out)));
+    } catch (const std::exception &ex) {
+        UHD_LOGGER_ERROR("Microphase ANT") << "ANT Network discovery error" << ex.what();
+    } catch (...) {
+        UHD_LOGGER_ERROR("Microphase ANT") << "ANT Network discovery unkonwn error";
+    }
+    //loop and recieve until the timeout
+    uint8_t microphase_e100_ctrl_data_in_mem[udp_simple::mtu];
+
+    const microphase_e100_ctrl_data_t *ctrl_data_in =
+            reinterpret_cast<const microphase_e100_ctrl_data_t *>(microphase_e100_ctrl_data_in_mem);
+
+    while (true) {
+        size_t len = udp_transport->recv(boost::asio::buffer(microphase_e100_ctrl_data_in_mem));
+
+        if (len >= sizeof(ctrl_data_out)
+            and strcmp(ctrl_data_in->check,MICROPHASE_CHECK) == 0
+            and strcmp(ctrl_data_in->name,MICROPHASE_NAME_DUDE) == 0) {
+            // make a boost asio ipv4 with the raw addr in host byte order1
+
+            device_addr_t mp_addr;
+            mp_addr["type"] = "ant";
+            mp_addr["addr"] = udp_transport->get_recv_addr();
+
+            udp_simple::sptr ctrl_xport = udp_simple::make_connected(
+                    mp_addr["addr"], BOOST_STRINGIZE(MICROPHASE_e100_UDP_FIND_PORT)
+            );
+            udp_transport->send(boost::asio::buffer(&ctrl_data_out, sizeof(ctrl_data_out)));
+            size_t len = udp_transport->recv(boost::asio::buffer(microphase_e100_ctrl_data_in_mem));
+            if (len >= sizeof(ctrl_data_out)
+                and strcmp(ctrl_data_in->check,MICROPHASE_CHECK) == 0
+                and strcmp(ctrl_data_in->name,MICROPHASE_NAME_DUDE) == 0) {
+                std::string serial_str = "";
+                for(int i=0;i<32;i++)
+                    serial_str += std::to_string((int)ctrl_data_in->serial_number[i]);
+                std::string board_str = "";
+                for(int i=0;i<8;i++)
+                    board_str += std::to_string((int)ctrl_data_in->board_version[i]);
+                if(board_str.at(0) != 'E')
+                    mp_addr["product"] = "E100";
+                else
+                    mp_addr["product"] = board_str;
+                mp_addr["serial"] = serial_str.substr(0,8);
+                mp_addr["name"] = "ANTSDR-E100";
+                std::cout << mp_addr["serial"] << std::endl;
+                // found the device,open up for communication!
+                e100_addrs.push_back(mp_addr);
+            } else {
+                continue;
+            }
+        }
+        if (len == 0)
+            break;
+    }
+    return e100_addrs;
+}
+
+static device::sptr e100_make(const device_addr_t& device_addr){
+    try{
+        return device::sptr(new e100_impl(device_addr));
+    }catch(const uhd::assertion_error&) {
+        UHD_LOGGER_INFO("ANT") << "Detetcted ANT net state; resetting device";
+    }
+
+    return device::sptr(new e100_impl(device_addr));
+}
+
+UHD_STATIC_BLOCK(register_e100_device){
+    device::register_device(&e100_find,&e100_make,device::USRP);
+}
+
+e100_impl::e100_impl(const uhd::device_addr_t &device_addr){
+    _tree = property_tree::make();
+    _type = device::USRP;
+
+    _time_source = UNKNOWN;
+    const fs_path mb_path = "/mboards/0";
+
+    if (device_addr.has_key("type") && device_addr["type"] == "ant") {
+        const std::string addr = device_addr["addr"];
+        UHD_LOGGER_INFO("ANT") << "Detected Device: ANTSDR";
+
+        mboard_eeprom_t mb_eeprom;
+        mb_eeprom["magic"] = "45568";
+        mb_eeprom["eeprom_revision"] = "v0.1";
+        mb_eeprom["eeprom_compat"] = "1";
+        mb_eeprom["product"] = "MicroPhase";
+        mb_eeprom["name"] = "ANT";
+        mb_eeprom["serial"] = device_addr["serial"];
+        _tree->create<mboard_eeprom_t>(mb_path / "eeprom")
+                .set(mb_eeprom)
+                .add_coerced_subscriber(
+                        std::bind(&e100_impl::set_mb_eeprom, this)
+                );
+        std::cout << "e100_impl init" << std::endl;
+
+        zero_copy_xport_params default_buff_args;
+        default_buff_args.send_frame_size = transport::udp_simple::mtu;
+        default_buff_args.recv_frame_size = transport::udp_simple::mtu;
+        default_buff_args.num_send_frames = 16;
+        default_buff_args.num_recv_frames = 16;
+        if(not device_addr.has_key("recv_buff_size")){
+            default_buff_args.recv_buff_size = 1e6;
+        }
+        if(not device_addr.has_key("send_buff_size")){
+            default_buff_args.send_buff_size = 1e6;
+        }
+        
+        /* make the transprt object with the hintS
+        * create the transport port (_ctrl_transport)
+        * */
+        device_addr_t filtered_hints = device_addr;
+
+        e100_device = std::make_shared<E100Impl>(addr);
+        //uoe
+        e100_device->set_dma_mode(0);
+        
+        _local_bus = e100_device->get_local_bus();
+        _rx_stream_bus = e100_device->get_rx_stream_bus();
+        _tx_stream_bus = e100_device->get_tx_stream_bus();
+        ////////////////////////////////////////////////////////////////////
+        // Initialize the properties tree
+        ////////////////////////////////////////////////////////////////////
+        std::string product_name = "E100";
+        _tree->create<std::string>("/name").set("AntSDR-E-Series Device");
+        _tree->create<std::string>(mb_path / "name").set(product_name);
+        _tree->create<std::string>(mb_path / "codename").set( "HuangPu River");
+
+
+        // ////////////////////////////////////////////////////////////////////
+        // // create codec control objects
+        // ////////////////////////////////////////////////////////////////////
+        {
+            const fs_path codec_path = mb_path / ("rx_codecs") / "A";
+            _tree->create<std::string>(codec_path / "name").set("E100 RX ADC");
+            _tree->create<int>(codec_path / "gains"); //empty cuz gains are in frontend
+        }
+        {
+            const fs_path codec_path = mb_path / ("tx_codecs") / "A";
+            _tree->create<std::string>(codec_path / "name").set("E100 TX DAC");
+            _tree->create<int>(codec_path / "gains"); //empty cuz gains are in frontend
+        }
+
+        ////////////////////////////////////////////////////////////////////
+        // create clock control objects
+        ////////////////////////////////////////////////////////////////////
+        _tree->create<double>(mb_path / "tick_rate")
+                .set_coercer(std::bind(&e100_impl::set_tick_rate, this, std::placeholders::_1))
+                .set_publisher(std::bind(&e100_impl::get_tick_rate, this))
+                .add_coerced_subscriber(
+                        std::bind(&e100_impl::update_tick_rate, this, std::placeholders::_1));
+        _tree->create<meta_range_t>(mb_path / "tick_rate/range").set_publisher([this]() {
+            return get_sample_range();
+        });
+        _tree->create<uhd::time_spec_t>(mb_path / "time" / "cmd");
+        _tree->create<bool>(mb_path / "auto_tick_rate").set(false);
+
+
+        // ////////////////////////////////////////////////////////////////////
+        // // and do the misc mboard sensors
+        // ////////////////////////////////////////////////////////////////////
+        _tree->create<sensor_value_t>(mb_path / "sensors" / "ref_locked")
+                .set_publisher(std::bind(&e100_impl::get_ref_locked, this));
+
+        UHD_LOGGER_INFO("ANT") << "after  do the misc mboard sensors";
+
+        // ////////////////////////////////////////////////////////////////////
+        // // create frontend mapping
+        // ////////////////////////////////////////////////////////////////////
+        // std::vector<size_t> default_map(2, 0);
+        // default_map[1] = 1; // Set this to A->0 B->1 even if there's only A
+        // _tree->create<std::vector<size_t>>(mb_path / "rx_chan_dsp_mapping").set(default_map);
+        // _tree->create<std::vector<size_t>>(mb_path / "tx_chan_dsp_mapping").set(default_map);
+        // UHD_LOGGER_INFO("ANT") << "after ================== tx_chan_dsp_mapping ...";
+        // _tree->create<subdev_spec_t>(mb_path / "rx_subdev_spec")
+        //         .set_coercer(
+        //                 std::bind(&e100_impl::coerce_subdev_spec, this, std::placeholders::_1))
+        //         .set(subdev_spec_t())
+        //         .add_coerced_subscriber(
+        //                 std::bind(&e100_impl::update_subdev_spec, this, "rx", std::placeholders::_1));
+        // _tree->create<subdev_spec_t>(mb_path / "tx_subdev_spec")
+        //         .set_coercer(
+        //                 std::bind(&e100_impl::coerce_subdev_spec, this, std::placeholders::_1))
+        //         .set(subdev_spec_t())
+        //         .add_coerced_subscriber(
+        //                 std::bind(&e100_impl::update_subdev_spec, this, "tx", std::placeholders::_1));
+        
+        
+        std::vector<size_t> default_map(2, 0); default_map[1] = 1;
+        _tree->create<std::vector<size_t> >(mb_path / "rx_chan_dsp_mapping").set(default_map);
+
+        _tree->create<std::vector<size_t> >(mb_path / "tx_chan_dsp_mapping").set(default_map);
+
+        _rx_frontend_map.resize(2, 0);
+        
+        _tree->create<uhd::usrp::subdev_spec_t>(mb_path / "rx_subdev_spec")
+            .set_publisher(std::bind(&e100_impl::get_frontend_mapping, this, RX_DIRECTION))
+            .set(subdev_spec_t())
+            .add_coerced_subscriber(std::bind(&e100_impl::set_frontend_mapping, this, RX_DIRECTION, std::placeholders::_1));
+
+        _tx_frontend_map.resize(2, 0);
+        _tree->create<uhd::usrp::subdev_spec_t>(mb_path / "tx_subdev_spec")
+            .set_publisher(std::bind(&e100_impl::get_frontend_mapping, this, TX_DIRECTION))
+            .set(subdev_spec_t())
+            .add_coerced_subscriber(std::bind(&e100_impl::set_frontend_mapping, this, TX_DIRECTION, std::placeholders::_1));
+
+            
+        ////////////////////////////////////////////////////////////////////
+        // setup radio control
+        ////////////////////////////////////////////////////////////////////
+        UHD_LOGGER_INFO("ANT") << "Initialize Radio control...";
+        // confirm how many chanels e100 have, e100 only support 1r1t mode concurrently.
+        // const size_t num_radio_chains = ((_local_ctrl->peek32(RB32_CORE_STATUS) >> 8) & 0xff);
+        const size_t num_radio_chains = 1;
+        UHD_ASSERT_THROW(num_radio_chains > 0);
+        UHD_ASSERT_THROW(num_radio_chains <= 2);
+        _radio_perifs.resize(num_radio_chains);
+
+        for (size_t i = 0; i < _radio_perifs.size(); i++)
+            this->setup_radio(i);
+
+        // register time now and pps onto available radio cores
+        _tree->create<uhd::time_spec_t>(mb_path / "time" / "now")
+                .set_publisher(std::bind(&e100_impl::get_time_now, this))
+                .add_coerced_subscriber(
+                        std::bind(&e100_impl::set_time, this, std::placeholders::_1))
+                .set(0.0);
+        // re-sync the times when the tick rate changes
+        _tree->access<double>(mb_path / "tick_rate")
+                .add_coerced_subscriber(std::bind(&e100_impl::sync_times, this));
+        _tree->create<uhd::time_spec_t>(mb_path / "time" / "pps")
+                .set_publisher(
+                        std::bind(&e100_impl::get_time_last_pps, this));
+        for (radio_perifs_t &perif: _radio_perifs) {
+            _tree->access<uhd::time_spec_t>(mb_path / "time" / "pps")
+                    .add_coerced_subscriber(std::bind(
+                            &e100_impl::set_time_next_pps, this, std::placeholders::_1));
+        }
+        UHD_LOGGER_INFO("CM200G") << "register time now and pps onto available radio cores...";
+        // setup time source props
+        const std::vector<std::string> time_sources = std::vector<std::string>{"none", "internal", "external"};
+
+        _tree->create<std::vector<std::string>>(mb_path / "time_source" / "options")
+                .set(time_sources);
+        _tree->create<std::string>(mb_path / "time_source" / "value")
+                .set_coercer(std::bind(
+                        &check_e100_option_valid, "time source", time_sources, std::placeholders::_1))
+                .add_coerced_subscriber(
+                        std::bind(&e100_impl::update_time_source, this, std::placeholders::_1));
+        // setup reference source props
+        const std::vector<std::string> clock_sources = std::vector<std::string>{"internal", "external"};
+        _tree->create<std::vector<std::string>>(mb_path / "clock_source" / "options")
+                .set(clock_sources);
+        _tree->create<std::string>(mb_path / "clock_source" / "value")
+                .set_coercer(std::bind(
+                        &check_e100_option_valid, "clock source", clock_sources, std::placeholders::_1))
+                .add_coerced_subscriber(
+                        std::bind(&e100_impl::update_clock_source, this, std::placeholders::_1));
+
+        UHD_LOGGER_INFO("CM200G") << "setup time source props...";
+        ////////////////////////////////////////////////////////////////////
+        // front panel gpio
+        ////////////////////////////////////////////////////////////////////
+
+
+        ////////////////////////////////////////////////////////////////////
+        // dboard eeproms but not really
+        ////////////////////////////////////////////////////////////////////
+        dboard_eeprom_t db_eeprom;
+        _tree->create<dboard_eeprom_t>(mb_path / "dboards" / "A" / "rx_eeprom")
+                .set(db_eeprom);
+        _tree->create<dboard_eeprom_t>(mb_path / "dboards" / "A" / "tx_eeprom")
+                .set(db_eeprom);
+        _tree->create<dboard_eeprom_t>(mb_path / "dboards" / "A" / "gdb_eeprom")
+                .set(db_eeprom);
+
+        ////////////////////////////////////////////////////////////////////
+        // do some post-init tasks
+        ////////////////////////////////////////////////////////////////////
+        // Init the clock rate and the auto mcr appropriately
+        // if (not device_addr.has_key("master_clock_rate")) {
+        //     UHD_LOGGER_INFO("ANT") << "Setting master clock rate selection to 'automatic'.";
+        // }
+        // // We can automatically choose a master clock rate, but not if the user specifies one
+        // const double default_tick_rate = 15.36e6;
+        // _tree->access<double>(mb_path / "tick_rate").set(default_tick_rate);
+        // _tree->access<bool>(mb_path / "auto_tick_rate")
+        //         .set(not device_addr.has_key("master_clock_rate"));
+
+
+        subdev_spec_t spec;
+        spec.push_back(subdev_spec_pair_t("A", "A"));
+        spec.push_back(subdev_spec_pair_t("A", "A"));
+        _tree->access<subdev_spec_t>(mb_path / "rx_subdev_spec").set(spec);
+        _tree->access<subdev_spec_t>(mb_path / "tx_subdev_spec").set(spec);
+
+
+        //init to internal clock and time source
+        _tree->access<std::string>(mb_path / "clock_source/value").set("internal");
+        _tree->access<std::string>(mb_path / "time_source/value").set("internal");
+       
+        UHD_LOGGER_INFO("ANT") << "E100_Impl constructor ....'.";
+    }
+}
+
+e100_impl::~e100_impl(void)
+{
+    // UHD_SAFE_CALL(_async_task.reset();)
+}
+
+void e100_impl::setup_radio(const size_t dspno) {
+	radio_perifs_t& perif = _radio_perifs[dspno];
+    const fs_path mb_path = "/mboards/0";
+
+    // perif.ctrl = _local_ctrl;
+    // perif.ctrl->hold_task(_async_task);
+    // _async_task_data->ctrl = perif.ctrl; // weak
+
+
+    _tree->access<uhd::time_spec_t>(mb_path / "time" / "cmd")
+        .add_coerced_subscriber(std::bind(
+            &e100_impl::set_time, this, std::placeholders::_1));
+
+    
+    ////////////////////////////////////////////////////////////////////
+    // Set up transport
+    ////////////////////////////////////////////////////////////////////
+    const uint32_t sid =  e100_CTRL0_MSG_SID ;
+    const fs_path rx_dsp_path = mb_path / "rx_dsps" / dspno;
+
+    _tree->create<uhd::meta_range_t>(rx_dsp_path / "rate" / "range")
+		.set_publisher(std::bind(&e100_impl::get_sample_range, this));
+	_tree->create<double>(rx_dsp_path / "rate" / "value")
+		.set_publisher(std::bind(&e100_impl::getSampleRate, this, RX_DIRECTION, dspno))
+		.add_coerced_subscriber(std::bind(&e100_impl::setSampleRate, this, RX_DIRECTION, dspno, std::placeholders::_1));
+	//dsp freq
+	_tree->create<double>(rx_dsp_path / "freq" / "value")
+		.set_publisher(std::bind(&e100_impl::getFrequency, this, RX_DIRECTION, dspno, "BB"))
+		.add_coerced_subscriber(std::bind(&e100_impl::set_frequency, this, RX_DIRECTION, "BB", std::placeholders::_1));
+	_tree->create<uhd::meta_range_t>(rx_dsp_path / "freq" / "range")
+		.set_publisher(std::bind(&e100_impl::getFrequencyRange, this, RX_DIRECTION, dspno, "BB"));
+	_tree->create<uhd::stream_cmd_t>(rx_dsp_path / "stream_cmd")
+		.add_coerced_subscriber(std::bind(&e100_impl::old_issue_stream_cmd, this, dspno, std::placeholders::_1));
+    // _tree->create<stream_cmd_t>(rx_dsp_path / "stream_cmd")
+    //     .add_coerced_subscriber(std::bind(&e100_rx_streamer::issue_stream_cmd,
+    //         ,
+    //         std::placeholders::_1));
+
+    ////////////////////////////////////////////////////////////////////
+	// create tx dsp control objects
+	////////////////////////////////////////////////////////////////////
+	const fs_path tx_dsp_path = mb_path / "tx_dsps" / dspno;
+
+	_tree->create<uhd::meta_range_t>(tx_dsp_path / "rate" / "range")
+		.set_publisher(std::bind(&e100_impl::get_sample_range, this));
+	_tree->create<double>(tx_dsp_path / "rate" / "value")
+		.set_publisher(std::bind(&e100_impl::getSampleRate, this, TX_DIRECTION, dspno))
+		.add_coerced_subscriber(std::bind(&e100_impl::setSampleRate, this, TX_DIRECTION, dspno, std::placeholders::_1));
+	//dsp freq
+	_tree->create<double>(tx_dsp_path / "freq" / "value")
+		.set_publisher(std::bind(&e100_impl::getFrequency, this, TX_DIRECTION, dspno, "BB"))
+		.add_coerced_subscriber(std::bind(&e100_impl::set_frequency, this, TX_DIRECTION, "BB", std::placeholders::_1));
+	_tree->create<uhd::meta_range_t>(tx_dsp_path / "freq" / "range")
+		.set_publisher(std::bind(&e100_impl::getFrequencyRange, this, TX_DIRECTION, dspno, "BB"));
+
+    ////////////////////////////////////////////////////////////////////
+	// create RF frontend interfacing
+	////////////////////////////////////////////////////////////////////
+	static const std::vector<direction_t> dirs = boost::assign::list_of(RX_DIRECTION)(TX_DIRECTION);
+	BOOST_FOREACH(direction_t dir, dirs) {
+
+		const std::string x = (dir == RX_DIRECTION) ? "rx" : "tx";
+		const std::string key = std::string(((dir == RX_DIRECTION) ? "RX" : "TX")) + std::string(((dspno == 0) ? "1" : "2"));
+		const fs_path rf_fe_path = mb_path / "dboards" / "A" / (x + "_frontends") / (dspno ? "B" : "A");
+
+		_tree->create<std::string>(rf_fe_path / "name").set("FE-" + key);
+		// _tree->create<uhd::sensor_value_t>(rf_fe_path / "sensors/temp").set_publisher(std::bind(&e100_impl::get_temp, this));
+		// _tree->create<uhd::sensor_value_t>(rf_fe_path / "sensors/lo_locked").set_publisher(std::bind(&e100_impl::get_lo_locked, this, dir, dspno));
+
+
+
+		// if (dir == RX_DIRECTION) {
+		// 	_tree->create<uhd::sensor_value_t>(rf_fe_path / "sensors/rssi").set_publisher(std::bind(&e100_impl::get_rssi, this));
+		// }
+
+		_tree->create<meta_range_t>(rf_fe_path / "gains" / "PGA" / "range").set_publisher(std::bind(&e100_impl::getGainRange, this, dir, dspno, "Normal"));
+		_tree->create<double>(rf_fe_path / "gains" / "PGA" / "value")
+			.set_publisher(std::bind(&e100_impl::getGain, this, dir, dspno))
+			.add_coerced_subscriber(std::bind(&e100_impl::setGain, this, dir, dspno, std::placeholders::_1));
+
+
+		_tree->create<std::string>(rf_fe_path / "connection").set("IQ");
+		_tree->create<bool>(rf_fe_path / "enabled").set(true);
+		_tree->create<bool>(rf_fe_path / "use_lo_offset").set(false);
+
+
+		_tree->create<double>(rf_fe_path / "bandwidth" / "value")
+			.set_publisher(std::bind(&e100_impl::getBandwidth, this, dir, dspno))
+			.add_coerced_subscriber(std::bind(&e100_impl::setBandwidth, this, dir, dspno, std::placeholders::_1));
+		_tree->create<uhd::meta_range_t>(rf_fe_path / "bandwidth" / "range")
+			.set_publisher(std::bind(&e100_impl::getBandwidthRange, this, dir, dspno));
+
+		_tree->create<double>(rf_fe_path / "freq" / "value")
+			.set_publisher(std::bind(&e100_impl::getFrequency, this, dir, dspno, "RF"))
+			.add_coerced_subscriber(std::bind(&e100_impl::set_frequency, this, dir, "RF", std::placeholders::_1));
+		_tree->create<uhd::meta_range_t>(rf_fe_path / "freq" / "range")
+			.set_publisher(std::bind(&e100_impl::getFrequencyRange, this, dir, dspno, "RF"));
+
+
+		if (dir == RX_DIRECTION) {
+
+			_tree->create<bool>(rf_fe_path / "dc_offset/enable")
+				.set_publisher(std::bind(&e100_impl::getDCOffsetMode, this, dir, dspno))
+				.add_coerced_subscriber(std::bind(&e100_impl::setDCOffsetMode, this, dir, dspno, std::placeholders::_1));
+
+			_tree->create<bool>(rf_fe_path / "iq_balance/enable").set(true);
+
+			const std::list<std::string> mode_strings = boost::assign::list_of("slow")("fast");
+			_tree->create<bool>(rf_fe_path / "gain/agc/enable").set(false);
+
+			_tree->create<std::string>(rf_fe_path / "gain/agc/mode/value").set(mode_strings.front());
+			_tree->create< std::list<std::string> >(rf_fe_path / "gain/agc/mode/options").set(mode_strings);
+		}
+
+		//TODO LimeSDR have 3 RX ant and 2 TX ant 
+		if (dir == RX_DIRECTION)
+		{
+			static const std::vector<std::string> ants = boost::assign::list_of("TX/RX")("RX2");
+			_tree->create<std::vector<std::string> >(rf_fe_path / "antenna" / "options").set(ants);
+			_tree->create<std::string>(rf_fe_path / "antenna" / "value")
+				.add_coerced_subscriber(std::bind(&e100_impl::setAntenna, this, dir, dspno, std::placeholders::_1))
+				.set("RX2");
+
+		}
+		else if (dir == TX_DIRECTION)
+		{
+			static const std::vector<std::string> ants(1, "TX/RX");
+			_tree->create<std::vector<std::string> >(rf_fe_path / "antenna" / "options").set(ants);
+			_tree->create<std::string>(rf_fe_path / "antenna" / "value")
+				.add_coerced_subscriber(std::bind(&e100_impl::setAntenna, this, dir, dspno, std::placeholders::_1))
+				.set("TX/RX");
+		}
+	}
+}
+
+/* mirophasse
+ * This function is just send 8 bytes to
+ * let the fpga know the which port
+ * it should send
+ * */
+void e100_impl::
+_program_dispatcher(zero_copy_if &xport)
+{
+    sdr::core::managed_send_buffer::sptr buff = xport.get_send_buff();
+    buff->cast<uint32_t *>()[0] = 0;
+    buff->cast<uint32_t *>()[1] = uhd::htonx<uint32_t>(str_to_uint64(MICROPHASE_RX_WAZZUP_BR0));
+    buff->commit(8);
+    buff.reset();
+}
+
+
+void e100_impl::set_mb_eeprom()
+{
+    /* we need do no things */
+
+}
+
+
+
+uhd::usrp::subdev_spec_t  e100_impl::get_frontend_mapping(const uhd::direction_t dir) {
+
+	uhd::usrp::subdev_spec_t spec;
+
+	spec.push_back(subdev_spec_pair_t("A", "A"));
+	// spec.push_back(subdev_spec_pair_t("A", "B"));
+
+	return spec;
+}
+
+
+void e100_impl::set_frontend_mapping(const uhd::direction_t dir, const uhd::usrp::subdev_spec_t &spec) {
+
+	if (spec.size() > 2) {
+		std::cout << "E100 only 2 channels";
+		std::runtime_error("E100 only 2 channels");
+	}
+
+	if (dir == RX_DIRECTION) {
+		for (size_t i = 0; i < spec.size(); i++) {
+			_rx_frontend_map[i] = (spec[i].sd_name == "A") ? 0 : 1;
+			// for (size_t i = 0; i < _rx_frontend_map.size(); i++) {
+			// 	LMS7002M::PathRFE path = (_rx_frontend_map[i] == 0) ? LMS7002M::PATH_RFE_LNAL : LMS7002M::PATH_RFE_LNAH;
+			// 	auto rfic = getRFIC(i);
+			// 	rfic->SetPathRFE(path);
+			// }
+		}
+	}
+
+	if (dir == TX_DIRECTION) {
+
+		for (size_t i = 0; i < spec.size(); i++) {
+			_tx_frontend_map[i] = (spec[i].sd_name == "A") ? 0 : 1;
+		}
+
+		// for (size_t i = 0; i < _tx_frontend_map.size(); i++) {
+		// 	for (size_t i = 0; i < _tx_frontend_map.size(); i++) {
+		// 		LMS7002M::PathRFE path = (_tx_frontend_map[i] == 0) ? LMS7002M::PATH_RFE_LB1 : LMS7002M::PATH_RFE_LB2;
+		// 		auto rfic = getRFIC(i);
+		// 		rfic->SetBandTRF(path);
+		// 	}
+		// }
+	}
+}
+
+
+uhd::meta_range_t e100_impl::get_sample_range(){
+    return uhd::meta_range_t(1.92e6, 122.88e6);
+}
+
+double e100_impl::getSampleRate(const uhd::direction_t dir, const size_t channel){
+
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+
+    return (double)e100_device->getSampleRate();
+}
+
+void e100_impl::setSampleRate(const uhd::direction_t dir, const size_t channel, const double rate){
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+
+    e100_device->setSampleRate(uint32_t(rate));
+    _tick_rate = rate;
+}
+
+double e100_impl::getGain(const uhd::direction_t dir, const size_t channel){
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+    if (dir== TX_DIRECTION){
+		return (double)e100_device->get_tx_gain(channel);
+	} else
+	{
+		return (double)e100_device->get_rx_gain(channel);
+	}
+}
+
+void e100_impl::setGain(const uhd::direction_t dir, const size_t channel, const double gain){
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+    uint32_t gain_value = 0;
+    gain_value = uint32_t(gain);
+    if (dir== TX_DIRECTION){
+		e100_device->set_tx_gain((uint32_t)gain,channel);
+	} else
+	{
+		e100_device->set_rx_gain((uint32_t)gain,channel);
+	}
+}
+uhd::meta_range_t e100_impl::getGainRange(const uhd::direction_t dir, const size_t chan, const std::string &name){
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+    if (dir == RX_DIRECTION) {
+        return uhd::meta_range_t(0.0, 41, 1.0);
+    } else {
+        return uhd::meta_range_t(0.0, 50, 1.0);
+    }
+}
+
+double e100_impl::getFrequency(const uhd::direction_t dir, const size_t channel, const std::string &name){
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+    if (name == "RF")
+        {
+        if (dir == RX_DIRECTION) {
+            return (double) e100_device->get_rx_freq(channel);
+        } else {
+            return (double) e100_device->get_tx_freq(channel);
+        }
+    } else {
+        return 0.0;
+    }
+}
+void e100_impl::set_frequency(const uhd::direction_t dir, const std::string &name, const double frequency){
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+
+    uint64_t freq;
+    freq = (uint64_t) frequency;
+    if (name == "RF")
+	{
+        if (dir == RX_DIRECTION) {
+            e100_device->set_rx_freq((uint64_t)frequency,0);
+        } else {
+            e100_device->set_tx_freq((uint64_t)frequency,0);
+        }
+    }
+}
+
+
+uhd::meta_range_t e100_impl::getFrequencyRange(const uhd::direction_t dir, const size_t chan, const std::string &name){
+    if (name == "RF")
+	{
+        if (dir == RX_DIRECTION) {
+            return uhd::meta_range_t(30e6, 6e9);
+        } else {
+            return uhd::meta_range_t(30e6, 6e9);
+        }
+    } else {
+        if (dir == RX_DIRECTION) {
+            return uhd::meta_range_t(-_tick_rate/2, _tick_rate/2);
+        } else {
+            return uhd::meta_range_t(-_tick_rate/2, _tick_rate/2);
+        }
+    }
+
+}
+
+void e100_impl::old_issue_stream_cmd(const size_t chan, const uhd::stream_cmd_t &cmd){
+    uhd::rx_streamer::sptr stream = _rx_streamer.lock();
+	if (stream){
+        std::cout << "issue stream command" << std::endl;
+        stream->issue_stream_cmd(cmd);
+    }
+        
+}
+
+void e100_impl::setAntenna(const uhd::direction_t, const size_t channel, const std::string &name){
+
+}
+
+double e100_impl::getBandwidth(const uhd::direction_t dir, const size_t channel){
+    return 10e6;
+}
+void e100_impl::setBandwidth(const uhd::direction_t dir, const size_t channel, const double bw){
+
+}
+uhd::meta_range_t e100_impl::getBandwidthRange(const uhd::direction_t dir, const size_t channel){
+    return uhd::meta_range_t(200e3, 100e6, 100e3);
+}
+
+void e100_impl::setDCOffsetMode(const uhd::direction_t direction, const size_t channel, const bool automatic){
+
+}
+
+void e100_impl::setDCOffset(const uhd::direction_t direction, const size_t channel, const std::complex<double> &offset){
+
+}
+
+void e100_impl::setIQBalance(const uhd::direction_t direction, const size_t channel, const std::complex<double> &balance){
+
+}
+
+bool e100_impl::getDCOffsetMode(const uhd::direction_t direction, const size_t channel){
+
+}
+
+void e100_impl::setAutoTickRate(const bool enable){
+
+}
+
+sensor_value_t e100_impl::get_ref_locked(void)
+{
+    const bool lock = (_local_bus->peek32(CUSTOM_RB32_CORE_MISC) & 0x1) == 0x1;
+    return sensor_value_t("Ref", lock, "locked", "unlocked");
+}
+
+void e100_impl::set_time(const uhd::time_spec_t& t)
+{
+    set_time_sync(t);
+    _local_bus->poke32(CUSTOM_SET_TIME_SYNC, 1 << 2 | uint32_t(_time_source));
+    _local_bus->poke32(CUSTOM_SET_TIME_SYNC, _time_source);
+}
+
+void e100_impl::sync_times()
+{
+    set_time(get_time_now());
+}
+
+
+
+uhd::time_spec_t e100_impl::get_time_now(void)
+{
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+
+    const uint64_t ticks = e100_device->getTimeTicks();
+    return uhd::time_spec_t::from_ticks(ticks, _tick_rate);
+}
+
+uhd::time_spec_t e100_impl::get_time_last_pps(void)
+{
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+
+    const uint64_t ticks = _local_bus->peek64(CUSTOM_RB_GET_VITA_TIME_LAST_PPS_ADDR);
+    return uhd::time_spec_t::from_ticks(ticks, _tick_rate);
+}
+
+void e100_impl::set_time_now(const uhd::time_spec_t& time)
+{
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+
+    const uint64_t ticks = time.to_ticks(_tick_rate);
+    e100_device->setTimestamp(ticks,E100_CTRL_LATCH_TIME_NOW);
+}
+
+void e100_impl::set_time_sync(const uhd::time_spec_t& time)
+{
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+
+    const uint64_t ticks = time.to_ticks(_tick_rate);
+    e100_device->setTimestamp(ticks,E100_CTRL_LATCH_TIME_SYNC);
+}
+
+void e100_impl::set_time_next_pps(const uhd::time_spec_t& time)
+{
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+    
+    const uint64_t ticks = time.to_ticks(_tick_rate);
+    e100_device->setTimestamp(ticks, E100_CTRL_LATCH_TIME_PPS);
+}
+
+void e100_impl::update_time_source(const std::string& source)
+{
+    // if ((_product == B200MINI or _product == B205MINI) and source == "external"
+    //     and _gpio_state.ref_sel == 1) {
+    //     throw uhd::value_error(
+    //         "external reference cannot be both a time source and a clock source");
+    // }
+
+    // // We assume source is valid for this device (if it's gone through
+    // // the prop three, then it definitely is thanks to our coercer)
+    time_source_t value;
+    if (source == "none")
+        value = NONE;
+    else if (source == "internal")
+        value = INTERNAL;
+    else if (source == "external")
+        value = EXTERNAL;
+    else
+        throw uhd::key_error("update_time_source: unknown source: " + source);
+    if (_time_source != value) {
+        _local_bus->poke32(CUSTOM_SET_TIME_SYNC, value);
+        _time_source = value;
+    }
+}
+
+
+void e100_impl::update_clock_source(const std::string& source){
+
+}
+
+double e100_impl::set_tick_rate(const double new_tick_rate)
+{
+    UHD_LOGGER_INFO("ANT") << (boost::format("Asking for clock rate %.6f MHz... ")
+                                % (new_tick_rate / 1e6))
+                            << std::flush;
+    // check_tick_rate_with_current_streamers(new_tick_rate); // Defined in b200_io_impl.cpp
+
+    // Make sure the clock rate is actually changed before doing
+    // the full Monty of setting regs and loopback tests etc.
+    // if (std::abs(new_tick_rate - _tick_rate) < 1.0) {
+    //     UHD_LOGGER_INFO("ANT") << "OK";
+    //     return _tick_rate;
+    // }
+    _tick_rate = new_tick_rate;
+
+    e100_device->setSampleRate((uint32_t)_tick_rate);
+    _tick_rate = e100_device->getSampleRate();
+    UHD_LOGGER_INFO("ANT") << (boost::format("Actually got clock rate %.6f MHz.")
+                                % (_tick_rate / 1e6));
+
+    return _tick_rate;
+}
+     
+/***********************************************************************
+ * frontend selection
+ **********************************************************************/
+uhd::usrp::subdev_spec_t e100_impl::coerce_subdev_spec(
+    const uhd::usrp::subdev_spec_t& spec_)
+{
+    uhd::usrp::subdev_spec_t spec = spec_;
+    // Because of the confusing nature of the subdevs on ANT
+    // with different revs, we provide a convenience override,
+    // where both A:A and A:B are mapped to A:A.
+    //
+    // Any other spec is probably illegal and will be caught by
+    // validate_subdev_spec().
+    // if (!spec.empty()
+    //     and (_product == B200 or _product == B200MINI or _product == B205MINI)
+    //     and spec[0].sd_name == "B") {
+    //     spec[0].sd_name = "A";
+    // }
+
+    if (!spec.empty() and spec[0].sd_name == "B") {
+        spec[0].sd_name = "A";
+    }
+    // spec[0].sd_name = "A";
+    return spec;
+}
+
+void e100_impl::update_tick_rate(const double new_tick_rate)
+{
+    std::cout << "update tick rate" << std::endl;
+    set_tick_rate(new_tick_rate);
+}
+
+void e100_impl::update_bandsel(const std::string& which, double freq)
+{
+
+}
+

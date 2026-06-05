@@ -21,6 +21,7 @@ module tb_fnic_xdma_tx_to_aurora_bridge_256;
     wire [255:0] aurora_tdata;
     wire         aurora_tvalid;
     reg          aurora_tready = 1'b1;
+    reg          remote_pause = 1'b0;
 
     wire [15:0] fifo_wr_occupancy;
     wire [15:0] fifo_rd_occupancy;
@@ -53,6 +54,8 @@ module tb_fnic_xdma_tx_to_aurora_bridge_256;
 
     integer errors = 0;
     integer i;
+    integer pause_start_beat = 0;
+    reg [7:0] pause_hold_cycles = 8'd0;
 
     always #4 xdma_clk = ~xdma_clk;
     always #5 aurora_clk = ~aurora_clk;
@@ -72,6 +75,7 @@ module tb_fnic_xdma_tx_to_aurora_bridge_256;
         .aurora_rst                   (rst),
         .aurora_enable                (enable),
         .aurora_channel_up            (1'b1),
+        .remote_pause                 (remote_pause),
         .m_axis_tdata                 (aurora_tdata),
         .m_axis_tvalid                (aurora_tvalid),
         .m_axis_tready                (aurora_tready),
@@ -185,13 +189,47 @@ module tb_fnic_xdma_tx_to_aurora_bridge_256;
         end
     end
 
+    always @(posedge aurora_clk) begin
+        if (rst || !enable) begin
+            remote_pause <= 1'b0;
+            pause_hold_cycles <= 8'd0;
+        end else if (aurora_tx_frame_count == 32'd1 &&
+                     aurora_tx_beat_count == 32'd1) begin
+            remote_pause <= 1'b1;
+            pause_hold_cycles <= 8'd0;
+        end else if (remote_pause && aurora_tx_beat_count == PACKET_BEATS) begin
+            if (pause_hold_cycles >= 8'd20) begin
+                remote_pause <= 1'b0;
+            end else begin
+                pause_hold_cycles <= pause_hold_cycles + 1'b1;
+            end
+        end
+    end
+
     initial begin
         repeat (12) @(posedge xdma_clk);
         rst <= 1'b0;
         enable <= 1'b1;
 
-        for (i = 0; i < PACKETS; i = i + 1)
-            send_packet(i[15:0]);
+        fork
+            begin
+                for (i = 0; i < PACKETS; i = i + 1)
+                    send_packet(i[15:0]);
+            end
+            begin
+                wait (remote_pause);
+                pause_start_beat = aurora_tx_beat_count;
+                wait (aurora_tx_beat_count == PACKET_BEATS);
+                if (aurora_tx_frame_count != 32'd1)
+                    fail("remote_pause allowed a second packet to start");
+                repeat (12) @(posedge aurora_clk);
+                if (aurora_tx_beat_count != PACKET_BEATS)
+                    fail("remote_pause did not hold at packet boundary");
+                wait (!remote_pause);
+                if (aurora_tx_beat_count < pause_start_beat + 1)
+                    fail("remote_pause stopped an active Aurora packet");
+            end
+        join
 
         wait (sink_frame_count == PACKETS);
         repeat (20) @(posedge aurora_clk);

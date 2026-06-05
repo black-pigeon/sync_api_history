@@ -49,6 +49,9 @@ module tb_fnic_protocol_256;
     wire         rx_tlast;
     wire         rx_tvalid;
     reg          rx_tready = 1'b0;
+    wire [255:0] aurora_ctrl_tdata;
+    wire         aurora_ctrl_tvalid;
+    reg          aurora_ctrl_tready = 1'b1;
 
     integer errors = 0;
     integer rx_beats = 0;
@@ -89,7 +92,15 @@ module tb_fnic_protocol_256;
         .aurora_rx_overflows(32'd0),
         .aurora_rx_seq_jumps(32'd0),
         .xdma_rx_frames(32'd0),
-        .xdma_rx_backpressure(32'd0)
+        .xdma_rx_backpressure(32'd0),
+        .aurora_clk(clk),
+        .aurora_rst(rst),
+        .aurora_channel_up(1'b0),
+        .aurora_ctrl_tdata(aurora_ctrl_tdata),
+        .aurora_ctrl_tvalid(aurora_ctrl_tvalid),
+        .aurora_ctrl_tready(aurora_ctrl_tready),
+        .aurora_resp_tdata(256'd0),
+        .aurora_resp_tvalid(1'b0)
     );
 
     fnic_rx_framer_256 u_rx_framer (

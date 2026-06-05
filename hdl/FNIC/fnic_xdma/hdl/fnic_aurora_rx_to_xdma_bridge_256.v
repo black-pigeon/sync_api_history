@@ -86,6 +86,9 @@ module fnic_aurora_rx_to_xdma_bridge_256 #(
                                 aurora_frame_fits_fifo &&
                                 raw_fifo_s_tready;
 
+    // This bridge is the RX IQ consumer on FNIC.  It ignores all non-0x5603
+    // Aurora traffic so control responses and flow/TX frames can share the
+    // same physical link without entering the C2H1 data path.
     assign aurora_rx_drop_frame_count =
         deframer_drop_frame_count + aurora_align_drop_frame_count;
     assign aurora_rx_overflow_count =
@@ -127,6 +130,9 @@ module fnic_aurora_rx_to_xdma_bridge_256 #(
     //     aurora_rx_tdata[227:0]         // [227:0]
     // };
 
+    // The align FSM only commits a complete 0x5603 packet when the FIFO has
+    // enough room.  If space disappears mid-packet, the rest of that packet
+    // is dropped so the next header search starts on a clean boundary.
     always @(posedge aurora_clk) begin
         if (aurora_rst || !bridge_aurora_enable) begin
             aurora_align_state <= AURORA_ALIGN_SEARCH;
@@ -198,6 +204,8 @@ module fnic_aurora_rx_to_xdma_bridge_256 #(
         end
     end
 
+    // Raw 0x5603 Aurora frames cross into the XDMA bus clock before the
+    // header is stripped and the host C2H framing is rebuilt.
     fnic_axis_async_fifo_256 #(
         .ADDR_WIDTH(FIFO_ADDR_WIDTH),
         .DATA_WIDTH(256)

@@ -65,6 +65,8 @@ module fnic_aurora_flow_ctrl_tx_256 #(
     wire send_due = enable && link_up && (pause_changed || period_due);
     wire axis_fire = valid_r && m_axis_tready;
 
+    // The pause threshold adapts to the configured RX packet size, leaving
+    // enough room for one in-flight packet plus guard/margin beats.
     assign flow_pause = pause_r;
     assign m_axis_tdata = tdata_r;
     assign m_axis_tvalid = valid_r;

@@ -1,0 +1,64 @@
+#ifndef SOAPY_M300_XDMA_CTRL_HPP
+#define SOAPY_M300_XDMA_CTRL_HPP
+
+#include <cstdint>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include "m300_xdma_protocol.hpp"
+#include "include/sdr/core/xdma_zero_copy.hpp"
+
+namespace sdr { namespace driver {
+
+struct m300_ctrl_response
+{
+    m300_resp_packet pkt;
+};
+
+class m300_xdma_ctrl
+{
+public:
+    typedef std::shared_ptr<m300_xdma_ctrl> sptr;
+
+    m300_xdma_ctrl(const sdr::core::xdma_zero_copy::sptr& ctrl_xport,
+                   const sdr::core::xdma_zero_copy::sptr& resp_xport);
+
+    m300_ctrl_response send_command(uint16_t cmd_id,
+                                    uint8_t flags,
+                                    uint8_t target,
+                                    uint32_t arg0,
+                                    uint32_t arg1,
+                                    uint32_t arg2,
+                                    uint64_t timestamp,
+                                    uint8_t sid,
+                                    double timeout_sec);
+
+    m300_ctrl_response nop(double timeout_sec = 1.0);
+    m300_ctrl_response get_version(double timeout_sec = 1.0);
+    m300_ctrl_response write_reg(uint32_t addr, uint32_t value, double timeout_sec = 1.0);
+    m300_ctrl_response write_reg64(uint32_t addr, uint64_t value, double timeout_sec = 1.0);
+    uint32_t read_reg(uint32_t addr, double timeout_sec = 1.0);
+    uint64_t read_reg64(uint32_t addr, double timeout_sec = 1.0);
+    m300_ctrl_response set_rx_packet_bytes(uint32_t packet_bytes, double timeout_sec = 1.0);
+    m300_ctrl_response start_rx(double timeout_sec = 1.0);
+    m300_ctrl_response stop_rx(double timeout_sec = 1.0);
+    m300_ctrl_response set_rx_sid(uint32_t sid, double timeout_sec = 1.0);
+    m300_ctrl_response set_timestamp(uint64_t ts, double timeout_sec = 1.0);
+    uint64_t get_timestamp(double timeout_sec = 1.0);
+    m300_ctrl_response clear_counters(uint32_t mask = 0xffffffffu, double timeout_sec = 1.0);
+    uint64_t get_counter(uint32_t counter_id, double timeout_sec = 1.0);
+
+private:
+    m300_ctrl_response wait_for_response(uint16_t expected_seq,
+                                         uint8_t expected_sid,
+                                         double timeout_sec);
+
+private:
+    sdr::core::xdma_zero_copy::sptr _ctrl_xport;
+    sdr::core::xdma_zero_copy::sptr _resp_xport;
+    uint16_t _seq = 0;
+};
+
+}} // namespace sdr::driver
+
+#endif // SOAPY_M300_XDMA_CTRL_HPP

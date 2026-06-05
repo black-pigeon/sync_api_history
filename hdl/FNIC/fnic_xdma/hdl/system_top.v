@@ -218,6 +218,9 @@ module system_top (
     wire            aurora_flow_tready;
     wire            aurora_flow_pause;
     wire [31:0]     aurora_flow_frame_count;
+    wire [255:0]    aurora_ctrl_tdata;
+    wire            aurora_ctrl_tvalid;
+    wire            aurora_ctrl_tready;
     wire [255:0]    aurora_data_tdata;
     wire            aurora_data_tvalid;
     wire            aurora_data_tready;
@@ -236,9 +239,22 @@ module system_top (
     wire [31:0]     h2c_aurora_tx_bad_magic_count;
     wire [31:0]     h2c_aurora_tx_bad_length_count;
     wire [31:0]     h2c_aurora_tx_backpressure_count;
+    wire            h2c_tx_remote_pause;
+    wire [15:0]     h2c_tx_remote_fifo_level;
+    wire [15:0]     h2c_tx_remote_pause_high;
+    wire [15:0]     h2c_tx_remote_resume_low;
+    wire [31:0]     h2c_tx_flow_frame_count;
+    wire [31:0]     h2c_tx_bad_flow_count;
+    wire            h2c_tx_flow_seen;
+    wire [31:0]     aurora_tx_arb_ctrl_grant_count;
     wire [31:0]     aurora_tx_arb_flow_grant_count;
     wire [31:0]     aurora_tx_arb_data_grant_count;
 
+    // XDMA stream map used by the FNIC host software:
+    //   H2C0 -> ctrl_* : host control commands into fnic_protocol_core_256
+    //   C2H0 -> resp_* : local/T510 control responses back to host
+    //   C2H1 -> rx_*   : RX IQ payload captured from T510 RFDC over Aurora
+    //   H2C1 -> tx_*   : optional host TX payload forwarded to T510
     assign pcie_wake = 1'b1;
     assign aurora_init_clk = sys_clk;
     assign aurora_rx_tdata_native   = aurora_rx_tdata;
@@ -297,10 +313,12 @@ module system_top (
     assign qsfp0_resetl  = ~aurora_reset_pb;
     assign qsfp0_lpmode  = 1'b0;
 
+    // Probe order mirrors the bring-up checklist: link/reset state first,
+    // then control/response, RX IQ to XDMA, flow-control, and H2C TX path.
     assign probe0 = {
         ddr_ui_clk_sync_rst,
         ddr_init_calib_complete,
-        20'd0,
+        18'd0,
         aurora_reset_done,
         aurora_pma_init,
         aurora_reset_pb,
@@ -321,6 +339,8 @@ module system_top (
         rx_enable_aurora,
         rx_restart,
         aurora_flow_pause,
+        aurora_ctrl_tvalid,
+        aurora_ctrl_tready,
         aurora_flow_tvalid,
         ctrl_tvalid,
         ctrl_tready,
@@ -353,10 +373,10 @@ module system_top (
         h2c_tx_tvalid,
         h2c_tx_tready,
         h2c_tx_tlast,
-        h2c_xdma_tx_drop_frame_count[0],
-        h2c_xdma_tx_overflow_count[0],
-        h2c_xdma_tx_bad_magic_count[0],
-        h2c_xdma_tx_bad_length_count[0]
+        h2c_tx_remote_pause,
+        h2c_tx_flow_seen,
+        h2c_tx_bad_flow_count[0],
+        h2c_tx_remote_fifo_level[0]
     };
 
     always @(posedge aurora_user_clk) begin
@@ -379,6 +399,9 @@ module system_top (
         end
     end
 
+    // FNIC measures the C2H1 RX FIFO level and sends 0x5605 frames back to
+    // T510.  T510 pauses its RFDC packetizer when the remote side reports
+    // insufficient headroom.
     fnic_aurora_flow_ctrl_tx_256 #(
         .PAUSE_HIGH_WATERMARK (16'd3072),
         .RESUME_LOW_WATERMARK (16'd1024),
@@ -401,6 +424,8 @@ module system_top (
         .flow_frame_count ( aurora_flow_frame_count               )
     );
 
+    // H2C1 path: host TX stream is deframed in the XDMA clock domain,
+    // crosses to Aurora user clock, then is rebuilt as 0x5604 frames.
     fnic_xdma_tx_to_aurora_bridge_256 #(
         .FIFO_ADDR_WIDTH(13)
     ) u_fnic_xdma_tx_to_aurora_bridge (
@@ -417,6 +442,7 @@ module system_top (
                                           !aurora_core_status_channel_up       ),
         .aurora_enable                  ( aurora_core_status_channel_up        ),
         .aurora_channel_up              ( aurora_core_status_channel_up        ),
+        .remote_pause                   ( h2c_tx_remote_pause                  ),
         .m_axis_tdata                   ( aurora_data_tdata                   ),
         .m_axis_tvalid                  ( aurora_data_tvalid                  ),
         .m_axis_tready                  ( aurora_data_tready                  ),
@@ -437,11 +463,39 @@ module system_top (
         .aurora_tx_backpressure_count   ( h2c_aurora_tx_backpressure_count    )
     );
 
+    // T510 sends 0x5605 flow-control frames for the host-to-DAC TX path.
+    // When asserted, FNIC stops draining H2C1 packets into Aurora until the
+    // remote DAC playback FIFO has recovered below its resume watermark.
+    fnic_aurora_flow_ctrl_rx_256 #(
+        .TIMEOUT_CYCLES(32'd1000000)
+    ) u_fnic_h2c_tx_flow_ctrl_rx (
+        .clk              ( aurora_user_clk                     ),
+        .rst              ( aurora_sys_reset ||
+                            !aurora_core_status_channel_up      ),
+        .enable           ( aurora_core_status_channel_up        ),
+        .s_axis_tdata     ( aurora_rx_tdata_native              ),
+        .s_axis_tvalid    ( aurora_rx_tvalid                    ),
+        .remote_pause     ( h2c_tx_remote_pause                 ),
+        .remote_fifo_level( h2c_tx_remote_fifo_level            ),
+        .remote_pause_high( h2c_tx_remote_pause_high            ),
+        .remote_resume_low( h2c_tx_remote_resume_low            ),
+        .flow_frame_count ( h2c_tx_flow_frame_count             ),
+        .bad_flow_count   ( h2c_tx_bad_flow_count               ),
+        .flow_seen        ( h2c_tx_flow_seen                    )
+    );
+
+    // Aurora TX priority on FNIC:
+    //   1. SDR control frames (0x5601) must not wait behind long data bursts
+    //   2. flow-control frames (0x5605) protect the C2H1 RX FIFO
+    //   3. H2C1 data frames (0x5604), held until each packet is complete
     fnic_aurora_tx_arbiter_256 u_fnic_aurora_tx_arbiter (
         .clk                ( aurora_user_clk                     ),
         .rst                ( aurora_sys_reset ||
                               !aurora_core_status_channel_up      ),
         .enable             ( aurora_core_status_channel_up        ),
+        .ctrl_tdata         ( aurora_ctrl_tdata                   ),
+        .ctrl_tvalid        ( aurora_ctrl_tvalid                  ),
+        .ctrl_tready        ( aurora_ctrl_tready                  ),
         .flow_tdata         ( aurora_flow_tdata                   ),
         .flow_tvalid        ( aurora_flow_tvalid                  ),
         .flow_tready        ( aurora_flow_tready                  ),
@@ -451,6 +505,7 @@ module system_top (
         .m_axis_tdata       ( aurora_tx_tdata                     ),
         .m_axis_tvalid      ( aurora_tx_tvalid                    ),
         .m_axis_tready      ( aurora_tx_tready                    ),
+        .ctrl_grant_count   ( aurora_tx_arb_ctrl_grant_count      ),
         .flow_grant_count   ( aurora_tx_arb_flow_grant_count      ),
         .data_grant_count   ( aurora_tx_arb_data_grant_count      )
     );
@@ -466,6 +521,9 @@ module system_top (
         .reset_done     ( aurora_reset_done  )
     );
 
+    // Passive checker for everything received from T510.  It keeps broad
+    // link health counters; the dedicated bridges below consume only their
+    // own magic types.
     fnic_aurora_rx_frame_check_256 u_fnic_aurora_rx_frame_check (
         .clk               ( aurora_user_clk                 ),
         .rst               ( aurora_sys_reset ||
@@ -488,6 +546,9 @@ module system_top (
         .frame_good        ( aurora_rx_frame_good             )
     );
 
+    // H2C0/C2H0 control plane.  Local register commands are answered here;
+    // SDR/T510 commands are wrapped into Aurora 0x5601 frames and wait for
+    // matching 0x5602 responses from T510.
     fnic_protocol_core_256 u_fnic_protocol_core (
         .clk               ( bus_clk           ),
         .rst               ( ~bus_rst_n        ),
@@ -523,9 +584,21 @@ module system_top (
         .aurora_rx_overflows( aurora_rx_bridge_overflow_count ),
         .aurora_rx_seq_jumps( aurora_rx_bridge_seq_jump_count ),
         .xdma_rx_frames    ( xdma_rx_bridge_frame_count ),
-        .xdma_rx_backpressure( xdma_rx_bridge_backpressure_count )
+        .xdma_rx_backpressure( xdma_rx_bridge_backpressure_count ),
+        .aurora_clk        ( aurora_user_clk ),
+        .aurora_rst        ( aurora_sys_reset ||
+                             !aurora_core_status_channel_up ),
+        .aurora_channel_up ( aurora_core_status_channel_up ),
+        .aurora_ctrl_tdata ( aurora_ctrl_tdata ),
+        .aurora_ctrl_tvalid( aurora_ctrl_tvalid ),
+        .aurora_ctrl_tready( aurora_ctrl_tready ),
+        .aurora_resp_tdata ( aurora_rx_tdata_native ),
+        .aurora_resp_tvalid( aurora_rx_tvalid )
     );
 
+    // C2H1 RX IQ path.  Only 0x5603 frames are accepted from Aurora; they
+    // cross from Aurora user clock to XDMA bus clock and are then framed for
+    // the host RX device.
     fnic_aurora_rx_to_xdma_bridge_256 #(
         .FIFO_ADDR_WIDTH(13)
     ) u_fnic_aurora_rx_to_xdma_bridge (
@@ -559,6 +632,9 @@ module system_top (
         .xdma_rx_backpressure_count ( bram_xdma_rx_backpressure_count         )
     );
 
+    // The block design owns XDMA, Aurora, DDR4, and clock/reset generation.
+    // This top-level file wires user AXIS interfaces to protocol modules and
+    // currently leaves DDR AXI idle.
     design_1_wrapper  design_1_wrapper_inst (
         .aurora_core_status_channel_up(aurora_core_status_channel_up),
         .aurora_core_status_gt_pll_lock(aurora_core_status_gt_pll_lock),

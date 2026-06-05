@@ -1,0 +1,459 @@
+//
+// Created by jcc on 25-4-10.
+//
+
+#ifndef SOAPY_SUPER_RECV_PACKET_HANDLER_HPP
+#define SOAPY_SUPER_RECV_PACKET_HANDLER_HPP
+
+#include "../../../include/sdr/config.hpp"
+#include "../../../include/sdr/core/zero_copy.hpp"
+#include "../../../include/sdr/api/DataStream.hpp"
+#include "iostream"
+#include "memory"
+#include "vector"
+#include "cstring"
+#include <mutex>
+#include "./local_ctrl.hpp"
+#include "local_regs.hpp"
+#include "FIFO.hpp"
+
+using namespace sdr::api;
+using namespace sdr::core;
+
+struct rx_stream_continuity_snapshot {
+    bool have_last = false;
+    uint64_t packet_count = 0;
+    uint64_t sample_count = 0;
+    uint64_t seq_errors = 0;
+    uint64_t timestamp_errors = 0;
+    uint64_t timestamp_backwards = 0;
+    uint64_t last_timestamp = 0;
+    uint64_t expected_timestamp = 0;
+    int64_t last_timestamp_delta = 0;
+    uint16_t last_seq = 0;
+    uint16_t expected_seq = 0;
+    uint32_t last_packet_samples = 0;
+    uint64_t host_queue_drops = 0;
+    uint64_t host_queue_depth = 0;
+    uint64_t host_queue_depth_peak = 0;
+};
+
+struct queued_rx_packet {
+    managed_recv_buffer::sptr buff;
+    sdr_header_t hdr{};
+    size_t sample_count = 0;
+};
+
+class recv_packet_streamer : public sdr::api::rx_streamer
+{
+public:
+    typedef std::shared_ptr<recv_packet_streamer> sptr;
+
+    recv_packet_streamer(local_ctrl::sptr &local_sptr,local_ctrl::sptr &stream_port)
+        : _local_port(local_sptr)
+        , _stream_port(stream_port)
+        , rx_thread()
+        , _rx_thread_stop(false)
+        , _rx_fifo(kRxQueuedPackets, false)
+        , buff_size_samples(8192)
+    {
+        set_max_sample_per_packet(8192);
+        set_rx_enable_chan(1);
+    }
+
+    ~recv_packet_streamer() override
+    {
+        stop_rx_worker();
+    }
+
+    size_t get_request_num_samps(void) const override
+    {
+        return _request_num_samples;
+    }
+
+    size_t get_num_channels(void) const override
+    {
+        return _channel;
+    }
+
+    void set_rx_enable_chan(uint8_t chans) const override
+    {
+        _local_port->poke32(SET_CHANNEL_ENABLE_ADDR, chans);
+    }
+
+    void set_max_sample_per_packet(uint32_t sample_nums){
+        static const size_t hdr_size = 16;
+        const size_t bpp = _stream_port->get_xport()->get_recv_frame_size() - hdr_size;
+        const size_t bpi = 4; // 每个采样点4字节
+        _max_sample_per_packet      =  (size_t)(bpp / bpi);
+        (void)sample_nums;
+        _local_port->poke32(SET_RX_MAX_PACKET_BYTES, _max_sample_per_packet*4); // 一个UDP包当中最大包含的采样点的字节数
+    }
+
+    void set_rx_sample_nums_per_packet(uint32_t sample_nums){
+        _local_port->poke32(SET_RX_SAMPLE_NUMS_ADDR, sample_nums);
+    }
+
+    void set_rx_mode(uint8_t mode){
+        _local_port->poke32(SET_RX_MODE, mode);
+    }
+    
+    void set_rx_mode_exit(){
+        _local_port->poke32(SET_RX_MODE_EXIT, 1);
+    }
+
+    void set_stream_rx_start(){
+        _local_port->poke32(SET_START_RX, 1);
+    }
+
+    void set_stream_rx_stop(){
+        _local_port->poke32(SET_STOP_RX, 1);
+    }
+
+    void set_max_sample_nums_per_packet(uint32_t sample_nums){
+        uint32_t sample_bytes = sample_nums * 4;
+        _local_port->poke32(SET_RX_MAX_PACKET_BYTES, sample_bytes);
+    }
+    
+
+    void enable_xfft(const size_t fft_point) override
+    {
+        _local_port->poke32(SET_XFFT_ENABLE_ADDR, 1);
+        _local_port->poke32(SET_XFFT_FFT_LEN, fft_point);
+    }
+    //比较关键的一个函数
+    size_t set_recv_param(uint8_t rx_mode,
+                    const size_t nsamps_per_buff,
+                    uint64_t &time_stamp,
+                    uint8_t stream_start,
+                    uint8_t stream_stop) override
+    {
+        _request_num_samples = nsamps_per_buff + (8 - nsamps_per_buff % 8) % 8;
+        if ((rx_mode == STREAM_MODE) & stream_start & (!stream_stop))
+        {
+            reset_rx_continuity_stats();
+            _local_port->poke32(SET_RX_SAMPLE_NUMS_ADDR, _request_num_samples);
+            _local_port->poke32(SET_START_RX, 1);
+            _start();
+        } else if ((rx_mode == STREAM_MODE) & (!stream_start) & (stream_stop)) {
+            // 停止流模式
+            _local_port->poke32(SET_STOP_RX, 1);
+            _stop();
+        } else if (rx_mode == PACKET_MODE) {
+            // 包模式参数设置
+            _local_port->poke32(SET_RX_SAMPLE_NUMS_ADDR, _request_num_samples);
+            _local_port->poke32(SET_CAPTURE_START_ADDR, 1);
+        
+        } else if (rx_mode == SYNC_MODE) {
+            // 同步采集模式参数设置
+            _local_port->poke32(SET_RX_SAMPLE_NUMS_ADDR, _request_num_samples);
+            _local_port->poke32(SET_SYNC_RX_TIMESTAMPS_HI, uint32_t(time_stamp >> 32));
+            _local_port->poke32(SET_SYNC_RX_TIMESTAMPS_LO, uint32_t(time_stamp >> 0));
+        } else{
+            printf("!!!!!! mode not support\n");
+        }
+        return 0;
+    }
+
+    void reset_rx_continuity_stats()
+    {
+        drain_rx_fifo();
+        stop_pending_packet();
+        std::lock_guard<std::mutex> lock(_continuity_mutex);
+        _continuity = rx_stream_continuity_snapshot{};
+        _pending_rx_buff.reset();
+        _pending_sample_offset = 0;
+        _pending_sample_count = 0;
+    }
+
+    rx_stream_continuity_snapshot get_rx_continuity_stats() const
+    {
+        std::lock_guard<std::mutex> lock(_continuity_mutex);
+        return _continuity;
+    }
+
+    size_t recv(const buffs_type& buffs,
+                const size_t nsamps_per_buff,
+                uint64_t &time_stamp,
+                uint32_t sample_format) override
+    {
+        size_t samples_copied = 0;
+
+        bool first_packet = true;
+
+        for (size_t i = 0; i < buffs.size(); ++i)
+        {
+            size_t samples_left_to_copy = nsamps_per_buff;
+            void* dest_ptr = buffs[i];
+
+            for(;;)
+            {
+                if (!_pending_rx_buff)
+                {
+                    queued_rx_packet packet;
+                    if (!pop_next_packet(packet, kRxConsumerTimeoutUs)) {
+                        break;
+                    }
+
+                    _pending_rx_buff = std::move(packet.buff);
+                    _pending_hdr = packet.hdr;
+                    _pending_sample_count = packet.sample_count;
+                    _pending_sample_offset = 0;
+                }
+
+                if(first_packet){
+                    first_packet = false;
+                    time_stamp = _pending_hdr.timestamp + _pending_sample_offset;
+                    // printf("time_stamp:%lu\n",time_stamp);
+                }
+
+                uint32_t* vrt_hdr = _pending_rx_buff->cast<uint32_t*>();
+                _copy_buff = reinterpret_cast<const void*>(
+                    reinterpret_cast<const int16_t*>(vrt_hdr + 4) + _pending_sample_offset * 2);
+                // auto t1 = std::chrono::high_resolution_clock::now();
+                size_t to_copy_samples = std::min<size_t>(
+                    _pending_sample_count - _pending_sample_offset, samples_left_to_copy);
+                if(sample_format == MICRORF_FORMAT_FLOAT32){//CF32
+                    int16_t const *src = (int16_t*)(_copy_buff);
+                    float* dst = (float*)(dest_ptr);
+
+                    for (size_t s = 0; s < 2*to_copy_samples; ++s)
+                    {
+                        dst[s] = float(src[s]) / 32768.0f;
+                    }
+                    dest_ptr = static_cast<float*>(dst) + to_copy_samples*2;
+                }else if(sample_format == MICRORF_FORMAT_INT16){//CS16
+                    std::memcpy(dest_ptr, _copy_buff, to_copy_samples * sizeof(int16_t) * 2);
+                    dest_ptr = static_cast<void*>(static_cast<int16_t*>(dest_ptr) + to_copy_samples * 2);
+                }
+                // auto t2 = std::chrono::high_resolution_clock::now();
+                // printf("transfer use time %d\n",std::chrono::duration_cast<std::chrono::microseconds>(t2-t1).count());
+                samples_copied += to_copy_samples;
+
+                samples_left_to_copy -= to_copy_samples;
+                _pending_sample_offset += to_copy_samples;
+                if (_pending_sample_offset >= _pending_sample_count) {
+                    _pending_rx_buff.reset();
+                    _pending_sample_offset = 0;
+                    _pending_sample_count = 0;
+                }
+
+                if (samples_copied >= nsamps_per_buff) {
+                    break;
+                }
+            }
+        }
+        // std::cout << samples_copied << " " << nsamps_per_buff << std::endl;
+        return samples_copied;
+    }
+
+    void set_sample_format(uint32_t format){
+        sample_format = format;
+    }
+
+    size_t recv_fifo(const buffs_type& buffs,
+        const size_t nsamps_per_buff){
+            uint64_t timestamp = 0;
+            return recv(buffs, nsamps_per_buff, timestamp, sample_format);
+    }
+
+    size_t recv_from_fifo(void * const *buffs,
+        const size_t numElems,
+        int &flags,
+        long long &timeNs,
+        const long timeoutUs){
+            (void)flags;
+            const unsigned int timeout_us = (timeoutUs > 0) ? static_cast<unsigned int>(timeoutUs) : kRxConsumerTimeoutUs;
+            uint64_t timestamp = 0;
+            const size_t items =
+                recv(ref_vector<void*>(buffs, 1), numElems, timestamp, sample_format);
+            if (items > 0) {
+                timeNs = static_cast<int64_t>(
+                    (static_cast<long double>(timestamp) * 1e9L) / std::max<size_t>(sample_rate, 1u));
+            }
+            return items;
+    }
+
+
+    void rx_thread_func(uint32_t buff_size_samples){
+        (void)buff_size_samples;
+        while(!_rx_thread_stop.load()){
+            managed_recv_buffer::sptr buff =
+                _stream_port->get_xport()->get_recv_buff(kRxWorkerRecvTimeoutSec);
+            if (!buff) {
+                continue;
+            }
+
+            const size_t buff_size = buff->size() / sizeof(int16_t) / 2;
+            if (buff_size <= 4) {
+                continue;
+            }
+
+            queued_rx_packet packet;
+            packet.buff = std::move(buff);
+            packet.sample_count = buff_size - 4;
+            uint32_t* vrt_hdr = packet.buff->cast<uint32_t*>();
+            _stream_port->deserialize_hdr(vrt_hdr, packet.hdr);
+            update_rx_continuity_stats(packet.hdr, static_cast<uint32_t>(packet.sample_count));
+
+            if (!_rx_fifo.push(packet, false, 0)) {
+                note_host_queue_drop();
+                continue;
+            }
+            update_host_queue_depth(_rx_fifo.size());
+        }
+    }
+
+    void _start(void){
+#ifndef _WIN32
+        if(!rx_thread.joinable()){
+            _rx_thread_stop = false;
+
+            rx_thread = std::thread(&recv_packet_streamer::rx_thread_func, this ,buff_size_samples);
+            int max_prio = sched_get_priority_max(SCHED_RR);
+            if(max_prio > 0){
+                sched_param sch;
+                sch.sched_priority = max_prio;
+                (void)pthread_setschedparam(rx_thread.native_handle(), SCHED_RR, &sch);
+            }
+        }
+#endif
+    }
+
+    void _stop(){
+        if(rx_thread.joinable()){
+            _rx_thread_stop = true;
+            rx_thread.join();
+        }
+        drain_rx_fifo();
+        stop_pending_packet();
+    }
+
+    void set_sampleRate(size_t sampleRate){
+        sample_rate = sampleRate;
+    }
+
+private:
+    static constexpr size_t kRxQueuedPackets = 1024u;
+    static constexpr double kRxWorkerRecvTimeoutSec = 0.01;
+    static constexpr unsigned int kRxConsumerTimeoutUs = 20000u;
+
+private:
+    bool pop_next_packet(queued_rx_packet& packet, unsigned int timeout_us)
+    {
+        _start();
+        if (!_rx_fifo.pop(packet, true, timeout_us)) {
+            return false;
+        }
+        update_host_queue_depth(_rx_fifo.size());
+        return packet.buff != nullptr;
+    }
+
+    void drain_rx_fifo()
+    {
+        queued_rx_packet packet;
+        while (_rx_fifo.pop(packet, false, 0)) {
+        }
+        update_host_queue_depth(0);
+    }
+
+    void stop_pending_packet()
+    {
+        _pending_rx_buff.reset();
+        _pending_sample_offset = 0;
+        _pending_sample_count = 0;
+    }
+
+    void stop_rx_worker()
+    {
+        _stop();
+    }
+
+    void update_rx_continuity_stats(const sdr_header_t& hdr, uint32_t packet_samples)
+    {
+        std::lock_guard<std::mutex> lock(_continuity_mutex);
+
+        if (!_continuity.have_last) {
+            _continuity.have_last = true;
+            _continuity.packet_count = 1;
+            _continuity.sample_count = packet_samples;
+            _continuity.last_seq = hdr.seq;
+            _continuity.expected_seq = static_cast<uint16_t>(hdr.seq + 1u);
+            _continuity.last_timestamp = hdr.timestamp;
+            _continuity.expected_timestamp = hdr.timestamp + packet_samples;
+            _continuity.last_timestamp_delta = 0;
+            _continuity.last_packet_samples = packet_samples;
+            return;
+        }
+
+        if (hdr.seq != _continuity.expected_seq) {
+            _continuity.seq_errors++;
+        }
+
+        if (hdr.timestamp != _continuity.expected_timestamp) {
+            _continuity.timestamp_errors++;
+            if (hdr.timestamp < _continuity.expected_timestamp) {
+                _continuity.timestamp_backwards++;
+                _continuity.last_timestamp_delta =
+                    -static_cast<int64_t>(_continuity.expected_timestamp - hdr.timestamp);
+            } else {
+                _continuity.last_timestamp_delta =
+                    static_cast<int64_t>(hdr.timestamp - _continuity.expected_timestamp);
+            }
+        } else {
+            _continuity.last_timestamp_delta = 0;
+        }
+
+        _continuity.packet_count++;
+        _continuity.sample_count += packet_samples;
+        _continuity.last_seq = hdr.seq;
+        _continuity.expected_seq = static_cast<uint16_t>(hdr.seq + 1u);
+        _continuity.last_timestamp = hdr.timestamp;
+        _continuity.expected_timestamp = hdr.timestamp + packet_samples;
+        _continuity.last_packet_samples = packet_samples;
+    }
+
+    void note_host_queue_drop()
+    {
+        std::lock_guard<std::mutex> lock(_continuity_mutex);
+        _continuity.host_queue_drops++;
+    }
+
+    void update_host_queue_depth(size_t depth)
+    {
+        std::lock_guard<std::mutex> lock(_continuity_mutex);
+        _continuity.host_queue_depth = depth;
+        _continuity.host_queue_depth_peak =
+            std::max<uint64_t>(_continuity.host_queue_depth_peak, static_cast<uint64_t>(depth));
+    }
+
+private:
+    sdr_header_t _hdr;
+    sdr_header_t _pending_hdr;
+    const void * _copy_buff;
+    uint32_t _max_sample_per_packet;
+    size_t _request_num_samples;
+    size_t _channel;
+    size_t seq = 0;
+    local_ctrl::sptr _local_port,_stream_port;
+
+    std::thread rx_thread;
+    std::atomic<bool> _rx_thread_stop;
+    TSQueue<queued_rx_packet> _rx_fifo;
+    managed_recv_buffer::sptr _pending_rx_buff;
+    size_t _pending_sample_offset = 0;
+    size_t _pending_sample_count = 0;
+    uint32_t buff_size_samples;
+    size_t sample_size_bytes = 2;
+
+    uint32_t sample_format = MICRORF_FORMAT_INT16;
+    size_t sample_rate = 1;
+
+    mutable std::mutex _continuity_mutex;
+    rx_stream_continuity_snapshot _continuity;
+};
+
+
+
+
+#endif //SOAPY_SUPER_RECV_PACKET_HANDLER_HPP

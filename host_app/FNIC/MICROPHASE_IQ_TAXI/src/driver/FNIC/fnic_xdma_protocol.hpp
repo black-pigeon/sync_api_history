@@ -1,0 +1,153 @@
+#ifndef SOAPY_FNIC_XDMA_PROTOCOL_HPP
+#define SOAPY_FNIC_XDMA_PROTOCOL_HPP
+
+#include <cstdint>
+
+namespace sdr { namespace driver {
+
+static constexpr uint16_t FNIC_XDMA_MAGIC_CTRL = 0x5501u;
+static constexpr uint16_t FNIC_XDMA_MAGIC_RESP = 0x5502u;
+static constexpr uint16_t FNIC_XDMA_MAGIC_RX   = 0x5503u;
+static constexpr uint16_t FNIC_XDMA_MAGIC_TX   = 0x5504u;
+static constexpr uint16_t FNIC_XDMA_MAGIC_FC   = 0x5505u;
+
+static constexpr uint32_t FNIC_XDMA_CTRL_BYTES = 32u;
+static constexpr uint32_t FNIC_XDMA_RESP_BYTES = 32u;
+static constexpr uint32_t FNIC_XDMA_HDR_BYTES  = 16u;
+
+static constexpr uint16_t FNIC_XDMA_STATUS_OK         = 0x0000u;
+static constexpr uint16_t FNIC_XDMA_STATUS_BAD_MAGIC  = 0x0001u;
+static constexpr uint16_t FNIC_XDMA_STATUS_BAD_LENGTH = 0x0002u;
+static constexpr uint16_t FNIC_XDMA_STATUS_BAD_CMD    = 0x0003u;
+static constexpr uint16_t FNIC_XDMA_STATUS_BAD_SID    = 0x0004u;
+static constexpr uint16_t FNIC_XDMA_STATUS_BUSY       = 0x0005u;
+static constexpr uint16_t FNIC_XDMA_STATUS_DENIED     = 0x0006u;
+static constexpr uint16_t FNIC_XDMA_STATUS_TIMEOUT    = 0x0007u;
+
+static constexpr uint16_t FNIC_XDMA_CMD_NOP       = 0x0000u;
+static constexpr uint16_t FNIC_XDMA_CMD_GET_VERSION = 0x0001u;
+static constexpr uint16_t FNIC_XDMA_CMD_WRITE_REG = 0x0002u;
+static constexpr uint16_t FNIC_XDMA_CMD_READ_REG  = 0x0003u;
+
+struct fnic_header
+{
+    uint16_t magic_type = 0;
+    uint16_t seq = 0;
+    uint8_t sid = 0;
+    uint32_t length = 0;
+};
+
+struct fnic_ctrl_packet
+{
+    fnic_header hdr;
+    uint64_t timestamp = 0;
+    uint16_t cmd_id = 0;
+    uint8_t flags = 0;
+    uint8_t target = 0;
+    uint32_t arg0 = 0;
+    uint32_t arg1 = 0;
+    uint32_t arg2 = 0;
+};
+
+struct fnic_resp_packet
+{
+    fnic_header hdr;
+    uint64_t timestamp = 0;
+    uint16_t cmd_id = 0;
+    uint16_t status = 0;
+    uint32_t value0 = 0;
+    uint32_t value1 = 0;
+    uint32_t value2 = 0;
+};
+
+inline uint64_t fnic_load_le64(const uint8_t* p)
+{
+    return ((uint64_t)p[0]) |
+           ((uint64_t)p[1] << 8) |
+           ((uint64_t)p[2] << 16) |
+           ((uint64_t)p[3] << 24) |
+           ((uint64_t)p[4] << 32) |
+           ((uint64_t)p[5] << 40) |
+           ((uint64_t)p[6] << 48) |
+           ((uint64_t)p[7] << 56);
+}
+
+inline void fnic_store_le64(uint8_t* p, uint64_t v)
+{
+    p[0] = static_cast<uint8_t>(v);
+    p[1] = static_cast<uint8_t>(v >> 8);
+    p[2] = static_cast<uint8_t>(v >> 16);
+    p[3] = static_cast<uint8_t>(v >> 24);
+    p[4] = static_cast<uint8_t>(v >> 32);
+    p[5] = static_cast<uint8_t>(v >> 40);
+    p[6] = static_cast<uint8_t>(v >> 48);
+    p[7] = static_cast<uint8_t>(v >> 56);
+}
+
+inline fnic_header fnic_parse_header(const uint8_t* p)
+{
+    const uint64_t raw = fnic_load_le64(p);
+    fnic_header h;
+    h.length = raw & 0x00ffffffu;
+    h.sid = static_cast<uint8_t>((raw >> 24) & 0xffu);
+    h.seq = static_cast<uint16_t>((raw >> 32) & 0xffffu);
+    h.magic_type = static_cast<uint16_t>((raw >> 48) & 0xffffu);
+    return h;
+}
+
+inline void fnic_write_header(uint8_t* p, const fnic_header& h)
+{
+    const uint64_t raw = (static_cast<uint64_t>(h.magic_type) << 48) |
+                         (static_cast<uint64_t>(h.seq) << 32) |
+                         (static_cast<uint64_t>(h.sid) << 24) |
+                         (static_cast<uint64_t>(h.length) & 0x00ffffffu);
+    fnic_store_le64(p, raw);
+}
+
+inline void fnic_write_ctrl_packet(uint8_t* p, const fnic_ctrl_packet& pkt)
+{
+    fnic_write_header(p, pkt.hdr);
+    fnic_store_le64(p + 8, pkt.timestamp);
+    p[16] = static_cast<uint8_t>(pkt.cmd_id & 0xffu);
+    p[17] = static_cast<uint8_t>((pkt.cmd_id >> 8) & 0xffu);
+    p[18] = pkt.flags;
+    p[19] = pkt.target;
+    p[20] = static_cast<uint8_t>(pkt.arg0);
+    p[21] = static_cast<uint8_t>(pkt.arg0 >> 8);
+    p[22] = static_cast<uint8_t>(pkt.arg0 >> 16);
+    p[23] = static_cast<uint8_t>(pkt.arg0 >> 24);
+    p[24] = static_cast<uint8_t>(pkt.arg1);
+    p[25] = static_cast<uint8_t>(pkt.arg1 >> 8);
+    p[26] = static_cast<uint8_t>(pkt.arg1 >> 16);
+    p[27] = static_cast<uint8_t>(pkt.arg1 >> 24);
+    p[28] = static_cast<uint8_t>(pkt.arg2);
+    p[29] = static_cast<uint8_t>(pkt.arg2 >> 8);
+    p[30] = static_cast<uint8_t>(pkt.arg2 >> 16);
+    p[31] = static_cast<uint8_t>(pkt.arg2 >> 24);
+}
+
+inline fnic_resp_packet fnic_parse_resp_packet(const uint8_t* p)
+{
+    fnic_resp_packet pkt;
+    pkt.hdr = fnic_parse_header(p);
+    pkt.timestamp = fnic_load_le64(p + 8);
+    pkt.cmd_id = static_cast<uint16_t>(p[16] | (static_cast<uint16_t>(p[17]) << 8));
+    pkt.status = static_cast<uint16_t>(p[18] | (static_cast<uint16_t>(p[19]) << 8));
+    pkt.value0 = static_cast<uint32_t>(p[20]) |
+                 (static_cast<uint32_t>(p[21]) << 8) |
+                 (static_cast<uint32_t>(p[22]) << 16) |
+                 (static_cast<uint32_t>(p[23]) << 24);
+    pkt.value1 = static_cast<uint32_t>(p[24]) |
+                 (static_cast<uint32_t>(p[25]) << 8) |
+                 (static_cast<uint32_t>(p[26]) << 16) |
+                 (static_cast<uint32_t>(p[27]) << 24);
+    pkt.value2 = static_cast<uint32_t>(p[28]) |
+                 (static_cast<uint32_t>(p[29]) << 8) |
+                 (static_cast<uint32_t>(p[30]) << 16) |
+                 (static_cast<uint32_t>(p[31]) << 24);
+    return pkt;
+}
+
+}} // namespace sdr::driver
+
+#endif // SOAPY_FNIC_XDMA_PROTOCOL_HPP

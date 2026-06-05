@@ -102,11 +102,12 @@ hdl/**/lib/library/**/*.xpr
 hdl/**/bd/**/*.bd
 hdl/FNIC/fnic_xdma/fnic_xdma_2019_1*/
 hdl/FNIC/fnic_xdma/.tmp_probe_*/
-hdl/FNIC/host/
-hdl/FNIC/driver
-hdl/FNIC/sch/
-hdl/FNIC/doc/vendor/
-hdl/FNIC/doc/*.pdf
+hdl/FNIC/driver/XDMA/linux-kernel/tools/dma_from_device
+hdl/FNIC/driver/XDMA/linux-kernel/tools/dma_to_device
+hdl/FNIC/driver/XDMA/linux-kernel/tools/performance
+hdl/FNIC/driver/XDMA/linux-kernel/tools/reg_rw
+hdl/FNIC/driver/XDMA/linux-kernel/tools/test_chrdev
+host_app/FNIC/fnic_rx
 
 # Vivado IP output products generated from checked-in XCI/COE sources
 hdl/**/lib/ip/**/*.veo

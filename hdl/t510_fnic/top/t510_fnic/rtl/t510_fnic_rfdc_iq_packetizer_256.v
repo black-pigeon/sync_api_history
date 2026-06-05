@@ -43,6 +43,9 @@ module t510_fnic_rfdc_iq_packetizer_256 #(
   localparam integer DATA_BEAT_SAMPLES = 8;
   localparam integer PACKET_BEATS = SAFE_PACKET_BYTES_INT / BYTES_PER_BEAT;
 
+  // RFDC gives I and Q as independent 16-bit AXIS-like streams.  The small
+  // hold registers pair one I sample with one Q sample before packing them
+  // into a 32-bit IQ word.
   reg [15:0] i_hold = 16'd0;
   reg [15:0] q_hold = 16'd0;
   reg        i_hold_valid = 1'b0;
@@ -91,6 +94,8 @@ module t510_fnic_rfdc_iq_packetizer_256 #(
   assign next_header = {MAGIC_TYPE_RX_DATA, packet_seq + 1'b1, SID, SAFE_PACKET_BYTES};
   assign next_sample_count = sample_count + 1'b1;
 
+  // Flow-control from FNIC gates only the Aurora side of the FIFO.  The RFDC
+  // side can keep filling until FIFO backpressure reaches s_i/s_q_tready.
   assign fifo_m_tready = enable && !pause && m_axis_tready;
   assign m_axis_tdata = fifo_m_tdata;
   assign m_axis_tvalid = enable && !pause && fifo_m_tvalid;
@@ -120,6 +125,11 @@ module t510_fnic_rfdc_iq_packetizer_256 #(
     end
   end
 
+  // First beat layout:
+  //   [63:0]   = {magic=0x5603, seq, sid, packet_bytes}
+  //   [127:64] = first sample counter
+  //   [255:128]= 4 IQ samples
+  // Later beats carry 8 IQ samples with no header.
   always @(posedge s_clk) begin
     if (s_rst) begin
       beat_word <= {128'd0, 64'd0, {MAGIC_TYPE_RX_DATA, 16'd0, SID, SAFE_PACKET_BYTES}};
@@ -173,6 +183,8 @@ module t510_fnic_rfdc_iq_packetizer_256 #(
     end
   endfunction
 
+  // CDC from RFDC clock to Aurora user clock.  This is the only clock-domain
+  // crossing in the RFDC RX IQ path.
   t510_fnic_axis_async_fifo_256 #(
     .ADDR_WIDTH(9),
     .DATA_WIDTH(256)

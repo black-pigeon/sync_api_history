@@ -1,0 +1,270 @@
+<mxfile host="65bd71144e">
+    <diagram id="fnic-current-architecture" name="FNIC Current Architecture">
+        <mxGraphModel dx="2358" dy="1432" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2850" pageHeight="1550" background="#ffffff" math="0" shadow="0">
+            <root>
+                <mxCell id="0"/>
+                <mxCell id="1" parent="0"/>
+                <mxCell id="host_box" value="HOST" style="swimlane;rounded=0;whiteSpace=wrap;html=1;startSize=34;fillColor=#f7f7f7;strokeColor=#666666;fontStyle=1;fontSize=15;" parent="1" vertex="1">
+                    <mxGeometry x="40" y="80" width="260" height="1010" as="geometry"/>
+                </mxCell>
+                <mxCell id="host_h2c0" value="/dev/xdma0_h2c_0&lt;br&gt;CTRL 0x5501" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666;fontSize=14;" parent="1" vertex="1">
+                    <mxGeometry x="75" y="140" width="190" height="72" as="geometry"/>
+                </mxCell>
+                <mxCell id="host_c2h0" value="/dev/xdma0_c2h_0&lt;br&gt;RESP 0x5502" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666;fontSize=14;" parent="1" vertex="1">
+                    <mxGeometry x="75" y="270" width="190" height="72" as="geometry"/>
+                </mxCell>
+                <mxCell id="host_c2h1" value="/dev/xdma0_c2h_1&lt;br&gt;RX IQ 0x5503" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666;fontSize=14;" parent="1" vertex="1">
+                    <mxGeometry x="75" y="545" width="190" height="78" as="geometry"/>
+                </mxCell>
+                <mxCell id="host_h2c1" value="/dev/xdma0_h2c_1&lt;br&gt;TX DATA 0x5504" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#666666;fontSize=14;" parent="1" vertex="1">
+                    <mxGeometry x="75" y="785" width="190" height="78" as="geometry"/>
+                </mxCell>
+                <mxCell id="fnic_box" value="FNIC_XDMA FPGA" style="swimlane;rounded=0;whiteSpace=wrap;html=1;startSize=34;fillColor=#e8f0fe;strokeColor=#3367d6;fontStyle=1;fontSize=15;" parent="1" vertex="1">
+                    <mxGeometry x="350" y="80" width="1280" height="1010" as="geometry"/>
+                </mxCell>
+                <mxCell id="fnic_aurora" value="Aurora 64B/66B x4&lt;br&gt;256-bit streaming&lt;br&gt;QSFP side" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3367d6;fontSize=13;" parent="fnic_box" vertex="1">
+                    <mxGeometry x="1100" y="220" width="160" height="120" as="geometry"/>
+                </mxCell>
+                <mxCell id="xdma_box" value="XDMA block design wrapper&lt;br&gt;PCIe Gen3 x8 / AXI-Stream" style="swimlane;rounded=0;whiteSpace=wrap;html=1;startSize=52;fillColor=#ffffff;strokeColor=#3367d6;fontStyle=1;fontSize=14;" parent="1" vertex="1">
+                    <mxGeometry x="395" y="115" width="270" height="780" as="geometry"/>
+                </mxCell>
+                <mxCell id="xdma_h2c0" value="H2C0&lt;br&gt;ctrl_* AXIS&lt;br&gt;host -&gt; FPGA" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#eef3ff;strokeColor=#3367d6;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="430" y="175" width="200" height="86" as="geometry"/>
+                </mxCell>
+                <mxCell id="xdma_c2h0" value="C2H0&lt;br&gt;resp_* AXIS&lt;br&gt;FPGA -&gt; host" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#eef3ff;strokeColor=#3367d6;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="430" y="305" width="200" height="86" as="geometry"/>
+                </mxCell>
+                <mxCell id="xdma_c2h1" value="C2H1&lt;br&gt;rx_* AXIS&lt;br&gt;RX IQ to host" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#eef3ff;strokeColor=#3367d6;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="430" y="545" width="200" height="86" as="geometry"/>
+                </mxCell>
+                <mxCell id="xdma_h2c1" value="H2C1&lt;br&gt;tx_* AXIS&lt;br&gt;host TX data" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#eef3ff;strokeColor=#3367d6;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="430" y="785" width="200" height="86" as="geometry"/>
+                </mxCell>
+                <mxCell id="legend" value="XDMA channel convention&lt;br&gt;H2C0/C2H0: control and response&lt;br&gt;C2H1: T510 ADC RX IQ to host&lt;br&gt;H2C1: host TX data to T510 sink" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f7f7f7;strokeColor=#666666;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="395" y="935" width="270" height="120" as="geometry"/>
+                </mxCell>
+                <mxCell id="fnic_protocol" value="fnic_protocol_core_256&lt;br&gt;CTRL parser / local regs / RESP builder&lt;br&gt;local commands handled by fnic_ctrl_regs" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3367d6;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="730" y="135" width="340" height="120" as="geometry"/>
+                </mxCell>
+                <mxCell id="fnic_sdr_ctrl" value="fnic_sdr_ctrl_bridge_256&lt;br&gt;SDR target CTRL -&gt; Aurora 0x5601&lt;br&gt;Aurora 0x5602 RESP -&gt; XDMA C2H0" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff7e6;strokeColor=#d9822b;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="730" y="300" width="340" height="112" as="geometry"/>
+                </mxCell>
+                <mxCell id="fnic_rx_bridge" value="fnic_aurora_rx_to_xdma_bridge_256&lt;br&gt;Aurora 0x5603 -&gt; XDMA 0x5503&lt;br&gt;8192-beat BRAM async FIFO&lt;br&gt;drives XDMA C2H1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3367d6;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="730" y="520" width="340" height="130" as="geometry"/>
+                </mxCell>
+                <mxCell id="fnic_tx_bridge" value="fnic_xdma_tx_to_aurora_bridge_256&lt;br&gt;XDMA 0x5504 -&gt; Aurora 0x5604&lt;br&gt;H2C1 deframer + async FIFO&lt;br&gt;current T510 sink-check path" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3367d6;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="730" y="760" width="340" height="130" as="geometry"/>
+                </mxCell>
+                <mxCell id="fnic_flow" value="fnic_aurora_flow_ctrl_tx_256&lt;br&gt;0x5605 pause/resume&lt;br&gt;based on C2H1 RX FIFO water level" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff7e6;strokeColor=#d9822b;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="730" y="940" width="340" height="100" as="geometry"/>
+                </mxCell>
+                <mxCell id="fnic_arb" value="fnic_aurora_tx_arbiter_256&lt;br&gt;three independent inputs&lt;br&gt;CTRL 0x5601&lt;br&gt;FLOW 0x5605&lt;br&gt;DATA 0x5604" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3367d6;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="1190" y="520" width="215" height="220" as="geometry"/>
+                </mxCell>
+                <mxCell id="fnic_rx_dispatch" value="FNIC Aurora RX consumers&lt;br&gt;0x5602 RESP -&gt; sdr_ctrl_bridge&lt;br&gt;0x5603 RX IQ -&gt; rx_to_xdma_bridge" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3367d6;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="1180" y="330" width="230" height="118" as="geometry"/>
+                </mxCell>
+                <mxCell id="link_box" value="QSFP Aurora link&lt;br&gt;4 lanes&lt;br&gt;256-bit user stream" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f7f7f7;strokeColor=#666666;fontStyle=1;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="1685" y="310" width="190" height="95" as="geometry"/>
+                </mxCell>
+                <mxCell id="t510_box" value="T510_FNIC FPGA / Zynq MPSoC" style="swimlane;rounded=0;whiteSpace=wrap;html=1;startSize=34;fillColor=#e6f4ea;strokeColor=#2e7d32;fontStyle=1;fontSize=15;" parent="1" vertex="1">
+                    <mxGeometry x="1930" y="80" width="850" height="1040" as="geometry"/>
+                </mxCell>
+                <mxCell id="t510_aurora" value="Aurora 64B/66B x4&lt;br&gt;256-bit streaming&lt;br&gt;QSFP side" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#2e7d32;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="1970" y="295" width="160" height="120" as="geometry"/>
+                </mxCell>
+                <mxCell id="t510_rx_dispatch" value="Aurora RX frame dispatch&lt;br&gt;0x5605 -&gt; flow_ctrl_rx&lt;br&gt;0x5604 -&gt; tx_sink_checker&lt;br&gt;0x5601 -&gt; ctrl_parser" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#2e7d32;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="2180" y="535" width="245" height="128" as="geometry"/>
+                </mxCell>
+                <mxCell id="t510_mux" value="t510_fnic_aurora_tx_mux_256&lt;br&gt;Aurora TX source select&lt;br&gt;RESP priority&lt;br&gt;else RX IQ" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#2e7d32;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="2180" y="145" width="245" height="118" as="geometry"/>
+                </mxCell>
+                <mxCell id="adc_input" value="Analog ADC input" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f7f7f7;strokeColor=#666666;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="2550" y="300" width="170" height="60" as="geometry"/>
+                </mxCell>
+                <mxCell id="t510_rfdc" value="RFDC ADC ch0 I/Q&lt;br&gt;rfdc_user_clk&lt;br&gt;16-bit I + 16-bit Q" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#2e7d32;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="2550" y="430" width="170" height="92" as="geometry"/>
+                </mxCell>
+                <mxCell id="t510_packetizer" value="t510_fnic_rfdc_iq_packetizer_256&lt;br&gt;RFDC ADC I/Q -&gt; Aurora 0x5603&lt;br&gt;PACKET_BYTES=8192&lt;br&gt;RFDC clk -&gt; Aurora clk FIFO" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#2e7d32;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="2180" y="330" width="245" height="130" as="geometry"/>
+                </mxCell>
+                <mxCell id="t510_flow" value="t510_fnic_aurora_flow_ctrl_rx_256&lt;br&gt;receives 0x5605&lt;br&gt;pauses packetizer at frame boundary" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff7e6;strokeColor=#d9822b;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="2180" y="710" width="245" height="104" as="geometry"/>
+                </mxCell>
+                <mxCell id="t510_sink" value="t510_fnic_aurora_tx_sink_checker_256&lt;br&gt;receives HOST TX 0x5604&lt;br&gt;checks magic / length / seq / payload" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#2e7d32;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="2180" y="850" width="245" height="112" as="geometry"/>
+                </mxCell>
+                <mxCell id="t510_ctrl" value="Aurora CTRL/RESP path&lt;br&gt;ctrl_parser + resp_builder&lt;br&gt;async FIFO CDC around PS mailbox" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#2e7d32;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="2180" y="1000" width="245" height="112" as="geometry"/>
+                </mxCell>
+                <mxCell id="t510_ps" value="Zynq PS app_rfdc&lt;br&gt;mailbox handler&lt;br&gt;RFDC / LO / NCO control" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f7f7f7;strokeColor=#2e7d32;fontSize=13;" parent="1" vertex="1">
+                    <mxGeometry x="2550" y="1010" width="170" height="92" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_host_h2c0" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;" parent="1" source="host_h2c0" target="xdma_h2c0" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_c2h0_host" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;" parent="1" source="xdma_c2h0" target="host_c2h0" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_c2h1_host" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;" parent="1" source="xdma_c2h1" target="host_c2h1" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_host_h2c1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;" parent="1" source="host_h2c1" target="xdma_h2c1" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_h2c0_protocol" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;exitX=1;exitY=0.30;entryX=0;entryY=0.35;" parent="1" source="xdma_h2c0" target="fnic_protocol" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_protocol_c2h0" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;exitX=0;exitY=0.68;entryX=1;entryY=0.50;" parent="1" source="fnic_protocol" target="xdma_c2h0" edge="1">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="690" y="217"/>
+                            <mxPoint x="690" y="348"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_rxbridge_c2h1" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0;exitY=0.50;entryX=1;entryY=0.50;" parent="1" source="fnic_rx_bridge" target="xdma_c2h1" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_h2c1_txbridge" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;exitX=1;exitY=0.50;entryX=0;entryY=0.50;" parent="1" source="xdma_h2c1" target="fnic_tx_bridge" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_protocol_sdr" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;exitX=0.50;exitY=1;entryX=0.50;entryY=0;startArrow=classic;startFill=1;" parent="1" source="fnic_protocol" target="fnic_sdr_ctrl" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_sdr_arb" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;exitX=1;exitY=0.35;entryX=0;entryY=0.22;" parent="1" source="fnic_sdr_ctrl" target="fnic_arb" edge="1">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="1110" y="339"/>
+                            <mxPoint x="1110" y="568"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_txbridge_arb" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;exitX=1;exitY=0.50;entryX=0;entryY=0.68;" parent="1" source="fnic_tx_bridge" target="fnic_arb" edge="1">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="1110" y="825"/>
+                            <mxPoint x="1110" y="670"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_flow_arb" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;exitX=1;exitY=0.50;entryX=0;entryY=0.86;" parent="1" source="fnic_flow" target="fnic_arb" edge="1">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="1130" y="990"/>
+                            <mxPoint x="1130" y="709"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_rx_fifo_level" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;dashed=1;exitX=0.50;exitY=1;entryX=0.50;entryY=0;" parent="1" source="fnic_rx_bridge" target="fnic_flow" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_arb_aurora" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;exitX=1;exitY=0.50;entryX=0.50;entryY=1;" parent="1" source="fnic_arb" target="fnic_aurora" edge="1">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="1460" y="630"/>
+                            <mxPoint x="1460" y="530"/>
+                            <mxPoint x="1530" y="530"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_aurora_rx_dispatch" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0;exitY=0.55;entryX=1;entryY=0.30;" parent="1" source="fnic_aurora" target="fnic_rx_dispatch" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_dispatch_sdr_resp" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;exitX=0;exitY=0.40;entryX=1;entryY=0.65;" parent="1" source="fnic_rx_dispatch" target="fnic_sdr_ctrl" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_dispatch_rxbridge" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0;exitY=0.70;entryX=1;entryY=0.75;entryDx=0;entryDy=0;" parent="1" source="fnic_rx_dispatch" target="fnic_rx_bridge" edge="1">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="1150" y="413"/>
+                            <mxPoint x="1150" y="618"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_fnic_link_tx" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;exitX=1;exitY=0.50;entryX=0;entryY=0.65;" parent="1" source="fnic_aurora" target="link_box" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_link_t510_rx" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;exitX=1;exitY=0.65;entryX=0;entryY=0.55;" parent="1" source="link_box" target="t510_aurora" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_t510_link_tx" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0;exitY=0.25;entryX=1;entryY=0.25;exitDx=0;exitDy=0;entryDx=0;entryDy=0;" parent="1" source="t510_aurora" target="link_box" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_t510_mux_aurora" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0;exitY=0.50;entryX=1;entryY=0.25;" parent="1" source="t510_mux" target="t510_aurora" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_t510_rx_dispatch" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;exitX=0.70;exitY=1;entryX=0;entryY=0.35;" parent="1" source="t510_aurora" target="t510_rx_dispatch" edge="1">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="2080" y="535"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_packetizer_mux" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0.50;exitY=0;entryX=0.50;entryY=1;" parent="1" source="t510_packetizer" target="t510_mux" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_rfdc_packetizer" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0;exitY=0.50;entryX=1;entryY=0.50;" parent="1" source="t510_rfdc" target="t510_packetizer" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_adc_rfdc" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0.50;exitY=1;entryX=0.50;entryY=0;" parent="1" source="adc_input" target="t510_rfdc" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_dispatch_flow" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;exitX=0.50;exitY=1;entryX=0.50;entryY=0;" parent="1" source="t510_rx_dispatch" target="t510_flow" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_flow_packetizer" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;dashed=1;exitX=1;exitY=0.50;entryX=1;entryY=0.75;" parent="1" source="t510_flow" target="t510_packetizer" edge="1">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="2460" y="762"/>
+                            <mxPoint x="2460" y="428"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_dispatch_sink" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;exitX=0.14;exitY=1;entryX=0;entryY=0.50;" parent="1" source="t510_rx_dispatch" target="t510_sink" edge="1">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="2214" y="690"/>
+                            <mxPoint x="2110" y="690"/>
+                            <mxPoint x="2110" y="906"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_dispatch_ctrl" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;exitX=0.86;exitY=1;entryX=1;entryY=0.25;entryDx=0;entryDy=0;" parent="1" source="t510_rx_dispatch" target="t510_ctrl" edge="1">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="2391" y="690"/>
+                            <mxPoint x="2450" y="690"/>
+                            <mxPoint x="2450" y="1028"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_ctrl_mux" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;exitX=1.001;exitY=0.879;entryX=1;entryY=0.30;exitDx=0;exitDy=0;exitPerimeter=0;" parent="1" source="t510_ctrl" target="t510_mux" edge="1">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="2425" y="1100"/>
+                            <mxPoint x="2475" y="1100"/>
+                            <mxPoint x="2475" y="180"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="e_ctrl_ps" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;exitX=1;exitY=0.50;entryX=0;entryY=0.50;startArrow=classic;startFill=1;" parent="1" source="t510_ctrl" target="t510_ps" edge="1">
+                    <mxGeometry relative="1" as="geometry"/>
+                </mxCell>
+                <mxCell id="e_ps_rfdc" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;exitX=0.50;exitY=0;entryX=0.50;entryY=1;" parent="1" source="t510_ps" target="t510_rfdc" edge="1">
+                    <mxGeometry relative="1" as="geometry">
+                        <Array as="points">
+                            <mxPoint x="2635" y="965"/>
+                        </Array>
+                    </mxGeometry>
+                </mxCell>
+                <mxCell id="2" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0;exitY=0.25;exitDx=0;exitDy=0;entryX=1;entryY=0.25;entryDx=0;entryDy=0;" edge="1" parent="1" source="link_box" target="fnic_aurora">
+                    <mxGeometry relative="1" as="geometry">
+                        <mxPoint x="1745" y="271" as="sourcePoint"/>
+                        <mxPoint x="1620" y="270" as="targetPoint"/>
+                    </mxGeometry>
+                </mxCell>
+            </root>
+        </mxGraphModel>
+    </diagram>
+</mxfile>

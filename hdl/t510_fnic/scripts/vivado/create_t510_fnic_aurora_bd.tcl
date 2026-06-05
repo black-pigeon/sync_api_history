@@ -196,6 +196,15 @@ proc create_root_design { parentCell } {
    CONFIG.FREQ_HZ {250000000.0} \
    ] $adc_clk
 
+  set axi_peek_poke [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:aximm_rtl:1.0 axi_peek_poke ]
+  set_property -dict [ list \
+   CONFIG.ADDR_WIDTH {32} \
+   CONFIG.DATA_WIDTH {32} \
+   CONFIG.NUM_READ_OUTSTANDING {2} \
+   CONFIG.NUM_WRITE_OUTSTANDING {2} \
+   CONFIG.PROTOCOL {AXI4LITE} \
+   ] $axi_peek_poke
+
   set core_status [ create_bd_intf_port -mode Master -vlnv xilinx.com:display_aurora:core_status_out_rtl:1.0 core_status ]
 
   set dac_clk [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:diff_clock_rtl:1.0 dac_clk ]
@@ -292,6 +301,9 @@ proc create_root_design { parentCell } {
   set gpio_t [ create_bd_port -dir O -from 94 -to 0 gpio_t ]
   set init_clk [ create_bd_port -dir I -type clk -freq_hz 100000000 init_clk ]
   set pl_clk40 [ create_bd_port -dir O -type clk pl_clk40 ]
+  set_property -dict [ list \
+   CONFIG.ASSOCIATED_BUSIF {axi_peek_poke} \
+ ] $pl_clk40
   set pl_clk100 [ create_bd_port -dir O -type clk pl_clk100 ]
   set pl_clk200 [ create_bd_port -dir O -type clk pl_clk200 ]
   set pl_resetn0 [ create_bd_port -dir O -type rst pl_resetn0 ]
@@ -401,8 +413,8 @@ SPI Flash#Quad SPI Flash#SD 0#SD 0#SD 0#SD 0#SD 0#SD 0#SD 0#SD 0#SD 0#SD 0#SD 0#
     CONFIG.PSU__CRL_APB__PCAP_CTRL__ACT_FREQMHZ {187.498123} \
     CONFIG.PSU__CRL_APB__PL0_REF_CTRL__ACT_FREQMHZ {99.999001} \
     CONFIG.PSU__CRL_APB__PL0_REF_CTRL__FREQMHZ {100} \
-    CONFIG.PSU__CRL_APB__PL1_REF_CTRL__ACT_FREQMHZ {39.999599} \
-    CONFIG.PSU__CRL_APB__PL1_REF_CTRL__FREQMHZ {40} \
+    CONFIG.PSU__CRL_APB__PL1_REF_CTRL__ACT_FREQMHZ {99.999001} \
+    CONFIG.PSU__CRL_APB__PL1_REF_CTRL__FREQMHZ {100} \
     CONFIG.PSU__CRL_APB__PL1_REF_CTRL__SRCSEL {RPLL} \
     CONFIG.PSU__CRL_APB__PL3_REF_CTRL__ACT_FREQMHZ {199.998001} \
     CONFIG.PSU__CRL_APB__PL3_REF_CTRL__FREQMHZ {200} \
@@ -564,7 +576,7 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
 
   # Create instance: ps_axi_periph, and set properties
   set ps_axi_periph [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_interconnect:2.1 ps_axi_periph ]
-  set_property CONFIG.NUM_MI {1} $ps_axi_periph
+  set_property CONFIG.NUM_MI {2} $ps_axi_periph
 
 
   # Create instance: rst_ps_40m, and set properties
@@ -632,6 +644,7 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
   connect_bd_intf_net -intf_net gty_rx_1 [get_bd_intf_ports gty_rx] [get_bd_intf_pins aurora_64b66b_0/GT_SERIAL_RX]
   connect_bd_intf_net -intf_net ps_M_AXI_HPM0_FPD [get_bd_intf_pins ps/M_AXI_HPM0_FPD] [get_bd_intf_pins ps_axi_periph/S00_AXI]
   connect_bd_intf_net -intf_net ps_axi_periph_M00_AXI [get_bd_intf_pins ps_axi_periph/M00_AXI] [get_bd_intf_pins usp_rf_data_converter_0/s_axi]
+  connect_bd_intf_net -intf_net ps_axi_periph_M01_AXI [get_bd_intf_ports axi_peek_poke] [get_bd_intf_pins ps_axi_periph/M01_AXI]
   connect_bd_intf_net -intf_net ref_gty_clk_1 [get_bd_intf_ports ref_gty_clk] [get_bd_intf_pins aurora_64b66b_0/GT_DIFF_REFCLK1]
   connect_bd_intf_net -intf_net rx_ch0_1 [get_bd_intf_ports rx_ch0] [get_bd_intf_pins usp_rf_data_converter_0/vin0_01]
   connect_bd_intf_net -intf_net rx_ch1_1 [get_bd_intf_ports rx_ch1] [get_bd_intf_pins usp_rf_data_converter_0/vin0_23]
@@ -655,18 +668,19 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
   connect_bd_net -net ps_emio_gpio_o [get_bd_ports gpio_o] [get_bd_pins ps/emio_gpio_o]
   connect_bd_net -net ps_emio_gpio_t [get_bd_ports gpio_t] [get_bd_pins ps/emio_gpio_t]
   connect_bd_net -net ps_pl_clk0 [get_bd_ports pl_clk100] [get_bd_pins ps/pl_clk0]
-  connect_bd_net -net ps_pl_clk1 [get_bd_ports pl_clk40] [get_bd_pins ps/maxihpm0_fpd_aclk] [get_bd_pins ps/pl_clk1] [get_bd_pins ps_axi_periph/ACLK] [get_bd_pins ps_axi_periph/M00_ACLK] [get_bd_pins ps_axi_periph/S00_ACLK] [get_bd_pins rst_ps_40m/slowest_sync_clk] [get_bd_pins usp_rf_data_converter_0/s_axi_aclk]
+  connect_bd_net -net ps_pl_clk1 [get_bd_ports pl_clk40] [get_bd_pins ps/maxihpm0_fpd_aclk] [get_bd_pins ps/pl_clk1] [get_bd_pins ps_axi_periph/ACLK] [get_bd_pins ps_axi_periph/M00_ACLK] [get_bd_pins ps_axi_periph/M01_ACLK] [get_bd_pins ps_axi_periph/S00_ACLK] [get_bd_pins rst_ps_40m/slowest_sync_clk] [get_bd_pins usp_rf_data_converter_0/s_axi_aclk]
   connect_bd_net -net ps_pl_clk3 [get_bd_ports pl_clk200] [get_bd_pins ps/pl_clk3]
   connect_bd_net -net ps_pl_resetn0 [get_bd_ports pl_resetn0] [get_bd_pins ps/pl_resetn0] [get_bd_pins rst_ps_40m/ext_reset_in]
   connect_bd_net -net radio_rx_clk_1 [get_bd_ports radio_rx_clk] [get_bd_pins usp_rf_data_converter_0/m0_axis_aclk]
   connect_bd_net -net radio_tx_clk_1 [get_bd_ports radio_tx_clk] [get_bd_pins usp_rf_data_converter_0/s0_axis_aclk]
   connect_bd_net -net reset_pb_1 [get_bd_ports reset_pb] [get_bd_pins aurora_64b66b_0/reset_pb]
-  connect_bd_net -net rst_ps_40m_peripheral_aresetn [get_bd_pins ps_axi_periph/ARESETN] [get_bd_pins ps_axi_periph/M00_ARESETN] [get_bd_pins ps_axi_periph/S00_ARESETN] [get_bd_pins rst_ps_40m/peripheral_aresetn] [get_bd_pins usp_rf_data_converter_0/s_axi_aresetn]
+  connect_bd_net -net rst_ps_40m_peripheral_aresetn [get_bd_pins ps_axi_periph/ARESETN] [get_bd_pins ps_axi_periph/M00_ARESETN] [get_bd_pins ps_axi_periph/M01_ARESETN] [get_bd_pins ps_axi_periph/S00_ARESETN] [get_bd_pins rst_ps_40m/peripheral_aresetn] [get_bd_pins usp_rf_data_converter_0/s_axi_aresetn]
   connect_bd_net -net user_sysref_adc_1 [get_bd_ports user_sysref_adc] [get_bd_pins usp_rf_data_converter_0/user_sysref_adc]
   connect_bd_net -net user_sysref_dac_1 [get_bd_ports user_sysref_dac] [get_bd_pins usp_rf_data_converter_0/user_sysref_dac]
   connect_bd_net -net zero_const_dout [get_bd_pins aurora_64b66b_0/gt_rxcdrovrden_in] [get_bd_pins aurora_64b66b_0/loopback] [get_bd_pins aurora_64b66b_0/power_down] [get_bd_pins zero_const/dout]
 
   # Create address segments
+  assign_bd_address -offset 0xA0000000 -range 0x00010000 -target_address_space [get_bd_addr_spaces ps/Data] [get_bd_addr_segs axi_peek_poke/Reg] -force
   assign_bd_address -offset 0xA0040000 -range 0x00040000 -target_address_space [get_bd_addr_spaces ps/Data] [get_bd_addr_segs usp_rf_data_converter_0/s_axi/Reg] -force
 
 

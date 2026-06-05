@@ -6,6 +6,10 @@ module fnic_aurora_tx_arbiter_256 (
     input  wire         rst,
     input  wire         enable,
 
+    input  wire [255:0] ctrl_tdata,
+    input  wire         ctrl_tvalid,
+    output wire         ctrl_tready,
+
     input  wire [255:0] flow_tdata,
     input  wire         flow_tvalid,
     output wire         flow_tready,
@@ -18,6 +22,7 @@ module fnic_aurora_tx_arbiter_256 (
     output wire         m_axis_tvalid,
     input  wire         m_axis_tready,
 
+    output reg  [31:0]  ctrl_grant_count,
     output reg  [31:0]  flow_grant_count,
     output reg  [31:0]  data_grant_count
 );
@@ -37,28 +42,38 @@ module fnic_aurora_tx_arbiter_256 (
     wire data_header_ok = (data_magic == AURORA_MAGIC_TX_DATA) &&
                           (data_packet_beats != 32'd0);
 
+    wire select_ctrl = !data_active_r && ctrl_tvalid;
+    wire select_flow = !data_active_r && !ctrl_tvalid && flow_tvalid;
     wire select_data = data_active_r ? data_tvalid :
-                                      (!flow_tvalid && data_tvalid);
-    wire select_flow = !data_active_r && flow_tvalid;
-    wire out_valid = enable && ((select_flow && flow_tvalid) ||
+                                      (!ctrl_tvalid && !flow_tvalid && data_tvalid);
+    wire out_valid = enable && ((select_ctrl && ctrl_tvalid) ||
+                                (select_flow && flow_tvalid) ||
                                 (select_data && data_tvalid));
     wire out_fire = out_valid && m_axis_tready;
 
-    assign m_axis_tdata = select_flow ? flow_tdata : data_tdata;
+    // Control and flow frames may interleave between data packets, but once a
+    // 0x5604 data packet starts it is held until its declared length is sent.
+    // This prevents T510 from seeing another header in the middle of a packet.
+    assign m_axis_tdata = select_ctrl ? ctrl_tdata :
+                           (select_flow ? flow_tdata : data_tdata);
     assign m_axis_tvalid = out_valid;
+    assign ctrl_tready = enable && select_ctrl && m_axis_tready;
     assign flow_tready = enable && select_flow && m_axis_tready;
     assign data_tready = enable &&
-                         (data_active_r || (!flow_tvalid && data_tvalid)) &&
+                         (data_active_r || (!ctrl_tvalid && !flow_tvalid && data_tvalid)) &&
                          m_axis_tready;
 
     always @(posedge clk) begin
         if (rst || !enable) begin
             data_active_r <= 1'b0;
             data_beats_remaining_r <= 32'd0;
+            ctrl_grant_count <= 32'd0;
             flow_grant_count <= 32'd0;
             data_grant_count <= 32'd0;
         end else if (out_fire) begin
-            if (select_flow) begin
+            if (select_ctrl) begin
+                ctrl_grant_count <= ctrl_grant_count + 1'b1;
+            end else if (select_flow) begin
                 flow_grant_count <= flow_grant_count + 1'b1;
             end else if (select_data) begin
                 data_grant_count <= data_grant_count + 1'b1;
