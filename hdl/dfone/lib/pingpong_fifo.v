@@ -408,34 +408,34 @@ module pingpong_fifo(
     assign adc_tlast = popped_data_valid & (cnt_popped_data == capture_sample_len_active -1'b1);
 
 
-    ila_0 ila_pingpong_fifo (
-        .clk(clk), // input wire clk
+    // ila_0 ila_pingpong_fifo (
+    //     .clk(clk), // input wire clk
 
 
-        .probe0({
-            sample_capture_en   ,
-            capture_sample_len[20:0]  ,
-            cnt_fifo_bufferd_data,
-            cnt_fifo_popped_data,
-            adc_valid       ,
-            ch0_adc_i      ,
-            ch1_adc_i      ,
-            ch2_adc_i      ,
-            ch3_adc_i      ,
-            // ch4_adc_i      ,
-            // ch5_adc_i      ,
-            // ch6_adc_i      ,
-            // ch7_adc_i      ,
-            stored_data_valid,
-            popped_data_valid,
-            adc_tvalid      ,
-            adc_tlast       ,
-            adc_tready      ,
-            cnt_stored_data ,
-            cnt_popped_data ,
-            state   ,
-            out_state
-        }) // input wire [255:0] probe0
-    );
+    //     .probe0({
+    //         sample_capture_en   ,
+    //         capture_sample_len[20:0]  ,
+    //         cnt_fifo_bufferd_data,
+    //         cnt_fifo_popped_data,
+    //         adc_valid       ,
+    //         ch0_adc_i      ,
+    //         ch1_adc_i      ,
+    //         ch2_adc_i      ,
+    //         ch3_adc_i      ,
+    //         // ch4_adc_i      ,
+    //         // ch5_adc_i      ,
+    //         // ch6_adc_i      ,
+    //         // ch7_adc_i      ,
+    //         stored_data_valid,
+    //         popped_data_valid,
+    //         adc_tvalid      ,
+    //         adc_tlast       ,
+    //         adc_tready      ,
+    //         cnt_stored_data ,
+    //         cnt_popped_data ,
+    //         state   ,
+    //         out_state
+    //     }) // input wire [255:0] probe0
+    // );
 endmodule
 `default_nettype wire

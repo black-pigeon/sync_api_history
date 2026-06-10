@@ -188,10 +188,60 @@ set_property -dict {PACKAGE_PIN Y13 IOSTANDARD LVCMOS33} [get_ports {user_gpio[9
 set_property -dict {PACKAGE_PIN W12 IOSTANDARD LVCMOS33} [get_ports {user_gpio[10]}]
 set_property -dict {PACKAGE_PIN W11 IOSTANDARD LVCMOS33} [get_ports {user_gpio[11]}]
 
+# PCIe / NVMe SSD interface
+set_property -dict {PACKAGE_PIN AG14 IOSTANDARD LVCMOS33} [get_ports perstn]
+set_property -dict {PACKAGE_PIN AH13 IOSTANDARD LVCMOS33} [get_ports ssd_en]
+
+# PCIe reference clock. Only the P-side pin is constrained here, matching the source pin table.
+set_property PACKAGE_PIN Y6 [get_ports pcie_sys_clk_p]
+set_false_path -from [get_ports pcie_sys_rst_n]
+set_property IOSTANDARD LVCMOS33 [get_ports pcie_sys_rst_n]
+set_property PACKAGE_PIN A13 [get_ports pcie_sys_rst_n]
+# PCIe Gen lanes, mapped from pcie_mgt_* to system_top pci_exp_* ports.
+set_property PACKAGE_PIN {} [get_ports {pci_exp_rxp[0]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_rxn[0]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_txp[0]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_txn[0]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_rxp[1]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_rxn[1]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_txp[1]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_txn[1]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_rxp[2]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_rxn[2]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_txp[2]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_txn[2]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_rxp[3]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_rxn[3]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_txp[3]}]
+set_property PACKAGE_PIN {} [get_ports {pci_exp_txn[3]}]
+
+set_property PACKAGE_PIN Y2 [get_ports {pci_exp_rxp[0]}]
+set_property PACKAGE_PIN Y1 [get_ports {pci_exp_rxn[0]}]
+set_property PACKAGE_PIN W4 [get_ports {pci_exp_txp[0]}]
+set_property PACKAGE_PIN W3 [get_ports {pci_exp_txn[0]}]
+
+set_property PACKAGE_PIN V2 [get_ports {pci_exp_rxp[1]}]
+set_property PACKAGE_PIN V1 [get_ports {pci_exp_rxn[1]}]
+set_property PACKAGE_PIN U4 [get_ports {pci_exp_txp[1]}]
+set_property PACKAGE_PIN U3 [get_ports {pci_exp_txn[1]}]
+
+set_property PACKAGE_PIN T2 [get_ports {pci_exp_rxp[2]}]
+set_property PACKAGE_PIN T1 [get_ports {pci_exp_rxn[2]}]
+set_property PACKAGE_PIN R4 [get_ports {pci_exp_txp[2]}]
+set_property PACKAGE_PIN R3 [get_ports {pci_exp_txn[2]}]
+
+set_property PACKAGE_PIN P2 [get_ports {pci_exp_rxp[3]}]
+set_property PACKAGE_PIN P1 [get_ports {pci_exp_rxn[3]}]
+set_property PACKAGE_PIN N4 [get_ports {pci_exp_txp[3]}]
+set_property PACKAGE_PIN N3 [get_ports {pci_exp_txn[3]}]
+
+
+# Timing constraints
 create_clock -period 4.000 -name rx_clk1 [get_ports ch0_rx_clk_in_p]
 create_clock -period 4.000 -name rx_clk2 [get_ports ch1_rx_clk_in_p]
 create_clock -period 4.000 -name rx_clk3 [get_ports ch2_rx_clk_in_p]
 create_clock -period 4.000 -name rx_clk4 [get_ports ch3_rx_clk_in_p]
+create_clock -period 10.000 -name pcie_sys_clk [get_ports pcie_sys_clk_p]
 
 
 create_generated_clock -name sdr_clk -source [get_pins ad9361_clock_convert_inst/sdr_clk_bufr/I] -divide_by 4 [get_pins ad9361_clock_convert_inst/sdr_clk_bufr/O]
@@ -203,8 +253,31 @@ set_clock_groups -asynchronous -group [get_clocks rx_clk4] -group [get_clocks -o
 
 set_property CLOCK_DEDICATED_ROUTE FALSE [get_nets fpga_gclk_IBUF_inst/O]
 
-set_clock_groups -asynchronous -group [get_clocks clk_pl_0] -group [get_clocks sdr_clk]
+#set_clock_groups -asynchronous -group [get_clocks -of_objects [get_nets axil_clk]] -group [get_clocks sdr_clk]
+#set_property C_CLK_INPUT_FREQ_HZ 300000000 [get_debug_cores dbg_hub]
+#set_property C_ENABLE_CLK_DIVIDER false [get_debug_cores dbg_hub]
+#set_property C_USER_SCAN_CHAIN 1 [get_debug_cores dbg_hub]
+#connect_debug_port dbg_hub/clk [get_nets axil_clk]
+
+set_property BITSTREAM.GENERAL.COMPRESS TRUE [current_design]
+set_property BITSTREAM.CONFIG.UNUSEDPIN PULLNONE [current_design]
+
+
+set_false_path -from [get_clocks clk_pl_0] -to [get_clocks clk_pl_1]
+set_false_path -from [get_clocks clk_pl_0] -to [get_clocks sdr_clk]
+set_false_path -from [get_clocks clk_pl_1] -to [get_clocks clk_pl_0]
+set_false_path -from [get_clocks -of_objects [get_pins sample_record_inst/u_nvme_radio_record/u_nvme_top/u_pcie_rootport_core/pcie4_uscale_plus_0/inst/pcie4_uscale_plus_0_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_userclk/O]] -to [get_clocks sdr_clk]
+set_false_path -from [get_clocks clk_pl_1] -to [get_clocks sdr_clk]
+set_false_path -from [get_clocks -of_objects [get_pins sample_record_inst/u_nvme_radio_record/u_nvme_top/u_pcie_rootport_core/pcie4_uscale_plus_0/inst/pcie4_uscale_plus_0_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_userclk/O]] -to [get_clocks sdr_clk]
+set_false_path -from [get_clocks clk_pl_1] -to [get_clocks sdr_clk]
+set_false_path -from [get_clocks -of_objects [get_pins sample_record_inst/u_nvme_radio_record/u_nvme_top/u_pcie_rootport_core/pcie4_uscale_plus_0/inst/pcie4_uscale_plus_0_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_coreclk/O]] -to [get_clocks clk_pl_1]
+set_false_path -from [get_clocks -of_objects [get_pins sample_record_inst/u_nvme_radio_record/u_nvme_top/u_pcie_rootport_core/pcie4_uscale_plus_0/inst/pcie4_uscale_plus_0_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_userclk/O]] -to [get_clocks clk_pl_1]
+
+set_false_path -from [get_clocks clk_pl_1] -to [get_clocks -of_objects [get_pins sample_record_inst/u_nvme_radio_record/u_nvme_top/u_pcie_rootport_core/pcie4_uscale_plus_0/inst/pcie4_uscale_plus_0_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_coreclk/O]]
+set_false_path -from [get_clocks clk_pl_1] -to [get_clocks -of_objects [get_pins sample_record_inst/u_nvme_radio_record/u_nvme_top/u_pcie_rootport_core/pcie4_uscale_plus_0/inst/pcie4_uscale_plus_0_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_userclk/O]]
+set_false_path -from [get_clocks -of_objects [get_pins sample_record_inst/u_nvme_radio_record/u_nvme_top/u_pcie_rootport_core/pcie4_uscale_plus_0/inst/pcie4_uscale_plus_0_gt_top_i/diablo_gt.diablo_gt_phy_wrapper/phy_clk_i/bufg_gt_pclk/O]] -to [get_clocks clk_pl_1]
+set_false_path -from [get_clocks sdr_clk] -to [get_clocks clk_pl_1]
 set_property C_CLK_INPUT_FREQ_HZ 300000000 [get_debug_cores dbg_hub]
 set_property C_ENABLE_CLK_DIVIDER false [get_debug_cores dbg_hub]
 set_property C_USER_SCAN_CHAIN 1 [get_debug_cores dbg_hub]
-connect_debug_port dbg_hub/clk [get_nets axil_clk]
+connect_debug_port dbg_hub/clk [get_nets bus_clk]

@@ -613,3 +613,494 @@ FPGA 只负责实时数据搬运和相位旋转，不负责计算校准相位。
   - 用户 GUI/CLI/API。
   - 发起配置和采集命令。
   - 显示 IQ 波形、相位曲线、DOA 等分析结果。
+
+---
+
+## 15. Project 4：纯 PL NVMe SSD 直接记录工程
+
+### 15.1 工程背景
+
+`project_4` 是独立于 DFONE 主工程的 NVMe SSD 记录子系统，顶层为 `nvme_top_test` / `record_big_test`，目标同样是 Zynq UltraScale+ `XCZU5EV-2SFVC784I`。此工程不使用 ZynqMP PS 侧处理器，而是以纯 PL 方式驱动 NVMe 固态硬盘，将 SDR 无线电采样数据直接写入 SSD，避开了 PS DDR 和网络传输的瓶颈。
+
+当 DFONE 主工程使用 PS 侧 Linux 通过 AXI DMA 将 IQ 写入 DDR 再经网络发送时，大带宽连续 IQ 记录会受到 DDR 容量和网络带宽的限制。`project_4` 采用 PCIe Rootport 硬核直接连接 NVMe SSD，可实现更高速、更持久的连续记录。
+
+两个顶层测试文件提供了不同粒度的测试方案：
+
+| 文件 | 测试模式 | 说明 |
+| --- | --- | --- |
+| `nvme_top_test.v` | `NVME_TOP_TEST_MODE_RADIO` (default) / `NVME_TOP_TEST_MODE_AXIS` | RADIO 模式：无线电记录器 + 数据校验；AXIS 模式：AXI-Stream 读写回环测试 |
+| `record_big_test.v` | 独立顶层记录测试 | 实例化 `sample_big_record` + Block Design + VIO 控制，用于更大规模记录验证 |
+
+### 15.2 整体架构
+
+```text
+PCIe Gen3 x4 PHY (硬核)
+        |
+        v
+pcie_rootport_core (Xilinx PCIe IP 包装器)
+  - user_clk (250 MHz, PCIe core clock)
+  - user_reset, user_lnk_up
+  - AXI-Stream 接口：
+        RQ (Request)  —— 上行 TLP 写入/读取请求
+        RC (Completion) —— 下行 TLP 完成
+        CQ (Completion Queue) —— 下行 CQ
+        CC (Completion) —— 上行 CC
+        |
+        v
+axis_arbit (AXI-Stream 仲裁器)
+  按照初始化顺序，将下列 4 个客户端的 RQ/CC/CQ 桥接到 PCIe core：
+  +--------+---------+--------+---------+
+  | PCIe   | NVMe    | Admin  | RW      |
+  | Init   | Init    | Cmds   | Engine  |
+  +--------+---------+--------+---------+
+        |
+        v
++------------------------------+
+| 启动序列                      |
+| module_start                 |
+|  1. pcie_init_start_reg      |
+|  2. nvme_init_start          |
+|  3. admin_start              |
+|  4. (iorw_start) -> 外部启动  |
++------------------------------+
+        |
+        v
+pcie_init -> PCIe 配置空间初始化
+  - BAR0/BAR1 映射
+  - EP BDF 配置
+        |
+        v
+nvme_init -> NVMe 控制器初始化
+  - Set Feature (队列深度, MPS)
+  - Create IO CQ / Create IO SQ
+  - 获取 MQES (最大队列深度)
+        |
+        v
+admin_cmds -> NVMe Admin 命令
+  - Identify (控制器、命名空间)
+  - 获取 LBA 格式、MDTS、命名空间大小
+        |
+        v
+rw_engine -> 读写引擎
+  接收外部 rd_start / wr_start 脉冲
+  发送 NVMe 读写命令 + 处理 PRP
+  通过 AXI-Stream 接口交换用户数据
+```
+
+### 15.3 模块层次图
+
+```mermaid
+flowchart TB
+    subgraph NVME_TOP["nvme_top (PCIe/NVMe 核)"]
+        direction TB
+        
+        PCIE_CORE["pcie_rootport_core\nPCIe Gen3 x4 硬核包装器"]
+        
+        PCIE_INIT["pcie_init\nPCIe 配置空间初始化\nBAR/BDF 映射"]
+        
+        NVME_INIT["nvme_init\nNVMe 控制器初始化\nSet Feature / Create IOSQ/IOCQ"]
+        
+        ADMIN["admin_cmds\nAdmin 命令\nIdentify / 获取 LBA 格式"]
+        
+        RW["rw_engine\n读写引擎\nNVMe 读写命令 + PRP 处理"]
+        
+        ARB["axis_arbit\nRQ/CC/CQ AXIS 仲裁器\n按初始化顺序选通"]
+        
+        STARTUP["module_start\n启动序列控制器\nLED / Init done 寄存"]
+        
+        PCIE_CORE <--> ARB
+        ARB <--> PCIE_INIT
+        ARB <--> NVME_INIT
+        ARB <--> ADMIN
+        ARB <--> RW
+        
+        STARTUP --> PCIE_INIT
+        STARTUP --> NVME_INIT
+        STARTUP --> ADMIN
+    end
+    
+    subgraph TEST_WRAPPER["测试顶层"]
+        direction TB
+        
+        subgraph RADIO_MODE["NVME_TOP_TEST_MODE_RADIO"]
+            TX_GEN["radio_data 生成器\n递增计数器"]
+            CAPTURE_FSM["采样 FSM\nIDLE→WAIT→DELAY→RUN→DONE"]
+            DMA_MON["DMA 数据监视器\n计数校验 / keep/data/last 错误检测"]
+        end
+        
+        subgraph AXIS_MODE["NVME_TOP_TEST_MODE_AXIS (else 分支)"]
+            WR_GEN["写数据生成器\ntx_data_cnt 递增"]
+            RD_CHECK["读数据校验器\nrx_data_error / rx_byte_count 校验"]
+            WR_START["写启动 FSM\nIDLE→WR→RD_DELAY→RD→DONE"]
+        end
+    end
+    
+    subgraph SDR_RECORD["nvme_radio_record\n无线电记录器顶层"]
+        FIFO_CDC["cross_clk_fifo\nradio_clk → user_clk\n128→256 位 CDC FIFO"]
+        RECORD_FSM["记录状态机\nIDLE→WR_FILL→WR→RD_DELAY→RD→DONE"]
+        DMA_HI["DMA 半字缓冲\ndma_hi_valid / data / keep / last"]
+        MEASURE["读写测速\nwr/rd_measure_cycle_count"]
+    end
+    
+    subgraph RADIO_SRC["无线电时钟域 (radio_clk)"]
+        RADIO_CNT["radio_data_cnt 递增\ndata 生成器"]
+        RADIO_SYNC["CDC 同步逻辑\ncapture_start / dma_ready 同步"]
+    end
+    
+    subgraph BIG_TEST["record_big_test\n独立记录测试顶层"]
+        SAMPLE_BIG["sample_big_record\n大型记录模块"]
+        VIO["VIO 控制\n记录长度 / 通道 / 启动"]
+        DESIGN1["design_1_wrapper\nPS/DDR Block Design"]
+        CLK_WIZ["clk_wiz_0\n125→30 MHz\nradio_clk"]
+    end
+    
+    NVME_TOP <-->|AXIS 接口| TEST_WRAPPER
+    NVME_TOP <-->|AXIS 接口| SDR_RECORD
+    
+    RADIO_SRC <--> SDR_RECORD
+    
+    BIG_TEST --> NVME_TOP
+    
+    subgraph PCIE_PHY["板级 PCIe"]
+        SSD["NVMe SSD"]
+    end
+    
+    PCIE_CORE <-->|PCIe Gen3 x4| PCIE_PHY
+```
+
+### 15.4 核心模块详解
+
+#### 15.4.1 `pcie_rootport_core`
+
+文件：`rtl/pcie_cfg_init/pcie_rootport_core.v`
+
+此模块是 Xilinx PCIe 硬核 IP 的薄包装器，主要职责：
+
+- 实例化 `pcie_7x_0` (PCIe Gen3 x4) 和 `reset_ctrl` 复位控制器。
+- 输出 `user_clk` (250 MHz) 给整个 NVMe 子系统。
+- 输出 `user_reset`、`user_lnk_up` 状态。
+- 连接 PCIe 串行收发器到板级引脚。
+- 提供 AXI-Stream TLP 接口：RQ/RC/CQ/CC 四路独立流。
+- 提供 `cfg_mgmt` 接口供 `pcie_init` 模块做配置空间读写。
+- 输出 `localID` (BDF ID)、`MaxPayloadSize`、`MaxReadReqSize` 等参数。
+
+#### 15.4.2 `pcie_init`
+
+文件：`rtl/pcie_cfg_init/pcie_init.v`
+
+PCIe 配置空间初始化模块，在 `user_clk` 域通过 `cfg_mgmt` 接口操作 PCIe 配置空间：
+
+- 写入 RC (Root Complex) BDF ID。
+- 写入 EP (Endpoint) BDF ID。
+- 配置 EP BAR0/BAR1 地址映射（BAR0=0x6000_0004, BAR1=0x0000_0000）。
+- 设置 MaxPayloadSize 和 MaxReadReqSize。
+- 完成后产生 `init_done` 信号，启动序列进入下一步。
+
+#### 15.4.3 `nvme_init`
+
+文件：`rtl/nvme_init/nvme_init.v`
+
+NVMe 控制器初始化模块，负责发送初始化阶段的 NVMe Admin 命令：
+
+- **Set Feature**：设置队列深度、MPL (Maximum Payload Length)。
+- **Create IO CQ**：创建 IO 完成队列。
+- **Create IO SQ**：创建 IO 提交队列。
+- 输出 `nvme_mqes` (Maximum Queue Entries Supported) 和 `nvme_mpsmin` (Minimum Memory Page Size) 供后续模块使用。
+- 初始化完成后产生 `init_done` 信号。
+
+#### 15.4.4 `admin_cmds`
+
+文件：`rtl/admin/admin_cmds.v`
+
+NVMe Admin 命令处理模块，支持以下命令：
+
+- **Identify**：获取控制器和命名空间信息。
+- **Get Log Page**：获取错误日志等。
+- 输出解析后的参数：
+  - `mdts` (Maximum Data Transfer Size)
+  - `namespace_count` / `active_namespace_id` / `namespace_size`
+  - `formatted_lba_size` / `lbads` / `lba_size_bytes`
+  - `last_cpl_status`：最后一条命令的完成状态
+
+这些参数被 `rw_engine` 用于计算 PRP 列表和分片读写。
+
+#### 15.4.5 `rw_engine`
+
+文件：`rtl/io_wr_rd/rw_engine.v`
+
+读写引擎是核心数据通路，负责：
+
+- 接收外部启动信号 `rd_start` / `wr_start`。
+- 根据 LBA 范围、命名空间参数、MDTS 计算 NVMe 读写命令并分段。
+- 生成 PRP 列表（物理区域页，Physical Region Page）。
+- 通过 `cmd_transaction_mult_wr` / `cmd_transaction_one_rd` 发送 NVMe 命令。
+- 管理 IO 队列的 SQ 和 CQ 指针。
+- 连接到 `tx_data_test` / `rx_data_test` 生成或校验用户数据。
+- 输出 `rd_busy/done/error` 和 `wr_busy/done/error` 状态。
+
+关键子模块：
+
+| 文件 | 功能 |
+| --- | --- |
+| `cmd_transaction_admin.v` | 单条 Admin 命令发送和完成处理 |
+| `cmd_transaction_mult_wr.v` | 多条写命令（WRITE），带数据发送 |
+| `cmd_transaction_one_rd.v` | 单条读命令（READ），带完成数据接收 |
+| `cmd_transaction_one_wr.v` | 单条写命令 |
+| `rd_request_planner.v` | 读请求规划器，将大范围读拆分为多个 NVMe 读命令 |
+| `wr_request_planner.v` | 写请求规划器，将大范围写拆分为多个 NVMe 写命令 |
+| `tx_data_test.v` | 发送 AXIS 数据生成器（测试用途） |
+| `rx_data_test.v` | 接收 AXIS 数据校验器（测试用途） |
+
+AXIS 数据接口宽度为 256 bit，对应每次数据传送 32 字节。NVMe 读写命令的单次最大传输量受 `mdts` (Maximum Data Transfer Size) 约束。
+
+#### 15.4.6 `axis_arbit`
+
+文件：`rtl/top/axis_arbit.v`
+
+AXI-Stream 仲裁器，负责将 4 个客户端（PCIe Init, NVMe Init, Admin, RW Engine）的 RQ/CC/CQ 流复用到 PCIe core 的单组接口上：
+
+- RQ (Request) 向上：4 选 1 仲裁，按 `pcie_axis_sel` > `nvme_axis_sel` > `admin_axis_sel` > `rw_axis_sel` 优先级。
+- RC (Completion) 向下：需要分发到正确的客户端，`pcie_init` 和 `nvme_init` 都需要监视 RC 完成包。
+- CC (Completion) 向下：CQ 完成包分发到 `admin_cmds` 或 `rw_engine` 的 CC 输入。
+- CQ (Completion Queue) 向上：CQ 完成队列更新需要同时监视，`admin_cmds` 和 `rw_engine` 都会读取 CQ。
+
+#### 15.4.7 `module_start`
+
+文件：`rtl/top/module_start.v`
+
+启动序列控制器，控制片上 LED 指示启动进度：
+
+1. 等待 `user_lnk_up` (PCIe 链路就绪)。
+2. 脉冲 `module_pcie_init_start`。
+3. 等待 `pcie_init_done`，锁存 `pcie_init_done_reg`。
+4. 脉冲 `module_nvme_init_start`。
+5. 等待 `nvme_init_done`，锁存 `nvme_init_done_reg`。
+6. 脉冲 `module_admin_start`。
+7. 等待 `admin_done`，锁存 `admin_done_reg`。
+8. 可选输出 `module_iorw_start` 供外部使用。
+
+LED 行为：
+
+- 启动阶段：闪烁（50 MHz 时钟分频）。
+- 全部初始化完成：常亮。
+
+### 15.5 测试模式详解
+
+#### 15.5.1 模式 A：`NVME_TOP_TEST_MODE_RADIO` (默认)
+
+顶层 `nvme_top_test` 默认工作在 RADIO 模式，此模式模拟无线电记录器 + DMA 数据校验：
+
+**数据流**：
+
+```
+radio_clk (50 MHz) 域：
+  radio_data_cnt (128 bit 递增计数器)
+  → radio_data[127:0]
+  → nvme_radio_record (cross_clk_fifo)
+  → user_clk (PCIe 250 MHz) 域
+  → nvme_top (内部 rw_engine)
+  → SSD 写入 (NVMe WRITE)
+
+SSD 读出：
+  nvme_top (内部 rw_engine)
+  → dma_axis_tdata[127:0] (128 bit 读出)
+  → 检验逻辑 (dma_data_cnt 校验)
+```
+
+**校验机制**：
+
+| 错误标志 | 条件 |
+| --- | --- |
+| `dma_keep_error_w` | dma_axis_tkeep ≠ 16'hFFFF（所有字节必须有效） |
+| `dma_data_error_w` | dma_axis_tdata ≠ dma_data_cnt（数据顺序错乱） |
+| `dma_last_error_w` | dma_axis_tlast 与预期不符 |
+| `test_error` | 上述任何错误，或最终字节数不匹配 `CAPTURE_LEN_BYTES` |
+
+**参数**：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `CAPTURE_LEN_BYTES` | 64'h0000_0000_4000_0000 (1 GiB) | 记录总字节数 |
+| `CAPTURE_START_DELAY_CYCLES` | 32'd1024 | admin_done 后延迟启动的 user_clk 周期数 |
+
+**状态机** (`user_clk` 域)：
+
+```
+ST_IDLE → (admin_done) → ST_WAIT_RDY → ST_DELAY → ST_START_PLS → ST_RUN → ST_DONE
+```
+
+`radio_clk` 域逻辑通过跨时钟域握手接收 `capture_start` 脉冲和 `dma_is_ready` 信号。
+
+#### 15.5.2 模式 B：`NVME_TOP_TEST_MODE_AXIS`
+
+当取消注释 `define NVME_TOP_TEST_MODE_AXIS` 时，顶层进入 AXIS 模式，直接使用 `nvme_top` 的 AXI-Stream 接口做读写回环测试，不经过 `nvme_radio_record`：
+
+**数据流**：
+
+```
+写路径 (user_clk 域)：
+  tx_data_cnt (256 bit) → tx_axis_tdata → nvme_top.rw_engine → SSD WRITE
+
+读路径 (user_clk 域)：
+  SSD READ → nvme_top.rw_engine → rx_axis_tdata → rx_data_cnt 校验
+```
+
+**状态机**：
+
+```
+ST_IDLE → (admin_done) → ST_WR_PLS → ST_WR_WAIT → (wr_done)
+       → ST_RD_DELAY → ST_RD_PLS → ST_RD_WAIT → (rd_done) → ST_DONE
+```
+
+**参数**：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `TEST_START_LBA` | 64'd0 | 读写起始 LBA |
+| `TEST_BYTE_LEN` | 32'h4000_0000 (1 GiB) | 读写总字节数 |
+| `TEST_RD_BUF_BASE` / `TEST_WR_BUF_BASE` | 不同 64 位地址 | 读/写 PRP 基地址 |
+| `RD_START_DELAY_CYCLES` | 32'd1024 | 写完成后延迟发起读的周期数 |
+
+此模式下还会测量读写耗时 (`wr_measure_cycle_count` / `rd_measure_cycle_count`)，用于带宽估算。
+
+### 15.6 无线电记录器 `nvme_radio_record`
+
+文件：`rtl/top/nvme_radio_record.v`
+
+`nvme_radio_record` 是 `NVME_TOP_TEST_MODE_RADIO` 的核心包装模块，在 `nvme_top` 外面封装了适合 SDR 数据记录的接口：
+
+**接口**：
+
+| 信号 | 方向 | 说明 |
+| --- | --- | --- |
+| `radio_clk / radio_rstn` | 输入 | 无线电采样时钟域 (50 MHz) |
+| `radio_data[127:0]` | 输入 | 无线电采样数据 |
+| `radio_ready` | 输出 | FIFO 可写指示 |
+| `radio_valid` | 输入 | 采样数据有效 |
+| `capture_len[63:0]` | 输入 | 记录总字节数（低 5 位必须为 0） |
+| `capture_start` | 输入 | 记录启动脉冲 |
+| `dma_is_ready` | 输出 | SSD 写入完成指示 |
+| `dma_axis_*` | 输出 | 读出数据 AXIS 接口 (128 bit) |
+
+**架构关键点**：
+
+1. **跨时钟域 FIFO**：`cross_clk_fifo` 是异步 FIFO，将 `radio_clk` 域的 128-bit 数据转换为 `user_clk` 域的 256-bit 数据（NVMe 写 AXIS 接口需要 256 bit）。
+
+2. **写准备检测**：状态机在 `ST_WR_FILL` 阶段等待 FIFO 中的数据量达到 `WR_START_FIFO_RD_COUNT`（4096-30=4066 条目），然后才启动 NVMe WRITE 命令，确保 FIFO 不会下溢。
+
+3. **读半字缓冲**：NVMe 读回的数据是 256 bit (32 字节)，但 `dma_axis_*` 输出接口是 128 bit (16 字节)。`dma_hi_valid` 逻辑先将读数据的低 128 位存入半字缓冲，下一个时钟输出高 128 位。
+
+4. **参数约束**：
+   - `capture_byte_len` 必须 ≥ 32 字节，且低 5 位为 0（32 字节对齐）。
+   - `DESIGN_MAX_CMD_BYTES = 32'd131072` (128 KiB)，单次 NVMe 命令最大传输量。
+
+### 15.7 独立记录测试 `record_big_test`
+
+文件：`project_4/project_4.srcs/sources_1/new/record_big_test.v`
+
+此文件是另一个独立的顶层测试，用于 `sample_big_record` 模块的更全面验证：
+
+**特点**：
+
+- 实例化 `sample_big_record`（比 `nvme_radio_record` 更完整的记录路径，包含 AXI 接口）。
+- 使用 VIO (Virtual I/O) 核手动控制 `record_byte_len`、`record_enable_chan` 和 `record_start`，方便调试。
+- 包含 `design_1_wrapper` (PS/DDR Block Design)，为记录模块提供 AXI slave 接口。
+- 使用 `clk_wiz_0` 从 125 MHz `bus_clk` 生成 30 MHz `radio_clk`。
+
+**关键参数**：
+- `DMA_BLOCK_SIZE = 32'h0040_0000` (4 MiB)，DMA 块传输大小。
+
+**架构**：
+
+```
+radio_clk (30 MHz) ← clk_wiz_0 (125 MHz → 30 MHz)
+       |
+sample_big_record
+  - 接收 4 路复信号 (CH0/CH2/CH4/CH6 的 I+Q)
+  - radio_clk 域处理
+  - 输出 AXI master 接口
+       |
+design_1_wrapper (Block Design)
+  - zynq_ultra_ps_e PS
+  - AXI interconnect
+  - DDR 控制器
+       |
+VIO 控制
+  - record_byte_len [63:0]
+  - record_enable_chan [3:0]
+  - record_start [0:0]
+```
+
+`pcie_sys_rst_n` 在 `record_big_test` 中被取反后送给 `sample_big_record`，注意极性与 `nvme_top_test` 不同。
+
+### 15.8 PRP 重排序模块
+
+文件：`rtl/prp_reorder/`
+
+NVMe 使用 PRP (Physical Region Page) 描述数据缓冲区。当读写缓冲区跨 4 KB 页边界时，需要 PRP 列表。该目录下的模块专门处理 PRP 重排序和流管理：
+
+| 文件 | 功能 |
+| --- | --- |
+| `prp_reorder.v` | PRP 条目重排序，确保 PRP 列表按正确顺序输出 |
+| `prp_reorder_pingpong.v` | 带 ping-pong FIFO 的 PRP 重排序，支持双缓冲 |
+| `prp_tx_stream.v` | PRP 发送流控制，将 PRP 映射到 AXI-Stream 传输 |
+
+这些模块在 `rw_engine` 内部使用，当 NVMe 读写命令需要多个 PRP 条目时确保 PRP 列表正确生成。
+
+### 15.9 PCIe AXIS 接口模块
+
+文件：`rtl/pcie_axis_if/`
+
+这些模块处理 PCIe TLP (Transaction Layer Packet) 与 AXI-Stream 之间的转换：
+
+| 文件 | 功能 |
+| --- | --- |
+| `rq_axis_tx.v` | RQ (Request) 方向上，将 NVMe 命令打包为 TLP 通过 AXI-Stream 发送到 PCIe core |
+| `rc_axis_rx.v` | RC (Completion) 方向下，从 PCIe core 接收 TLP 完成包，解析后送给 NVMe 模块 |
+| `cc_axis_tx.v` | CC (Completion) 方向上，将 CQ 完成队列更新打包为 TLP 发送 |
+| `cq_axis_rx.v` | CQ (Completion Queue) 方向下，接收 PCIe core 的 CQ 完成包，解析后更新 SQ/CQ 指针 |
+
+### 15.10 与 DFONE 主工程的异同
+
+| 维度 | DFONE 主工程 | Project 4 (NVMe 记录) |
+| --- | --- | --- |
+| **顶层** | `system_top` | `nvme_top_test` / `record_big_test` |
+| **存储介质** | PS DDR + 网络 | NVMe SSD (PCIe 直连) |
+| **控制器** | ZynqMP PS (Linux) | 纯 PL PCIe Rootport + NVMe 协议栈 |
+| **数据接口** | AXI DMA S2MM (256-bit) | NVMe 读写命令 (AXI-Stream 256-bit) |
+| **时钟域** | PS PL 时钟 + radio_clk | PCIe user_clk (250 MHz) + radio_clk |
+| **采集触发** | center_control 寄存器 | capture_start 脉冲 (VIO / 内部 FSM) |
+| **校准** | 片上相位补偿链路 | 不涉及，数据记录为主 |
+| **数据格式** | 8 通道 IQ 打包 256-bit | 128-bit 无线电数据 |
+| **测试模式** | 无独立测试模式 | RADIO / AXIS 两种测试模式 |
+
+### 15.11 主要文件索引
+
+| 文件 | 作用 |
+| --- | --- |
+| `rtl/top/nvme_top_test.v` | 顶层测试文件，RADIO/AXIS 双模式 |
+| `rtl/top/nvme_top.v` | NVMe 子系统顶层，实例化 PCIe/NVMe/Admin/RW 模块 |
+| `rtl/top/nvme_radio_record.v` | 无线电记录器包装，FIFO + DMA 输出 |
+| `rtl/top/axis_arbit.v` | AXI-Stream 仲裁器 |
+| `rtl/top/module_start.v` | 启动序列控制器 |
+| `rtl/top/delay.v` | 通用延迟模块 |
+| `rtl/pcie_cfg_init/pcie_rootport_core.v` | PCIe 硬核包装器 |
+| `rtl/pcie_cfg_init/pcie_init.v` | PCIe 配置空间初始化 |
+| `rtl/pcie_cfg_init/reset_ctrl.v` | PCIe 复位控制器 |
+| `rtl/nvme_init/nvme_init.v` | NVMe 控制器初始化 |
+| `rtl/admin/admin_cmds.v` | Admin 命令处理模块 |
+| `rtl/io_wr_rd/rw_engine.v` | 读写引擎 |
+| `rtl/io_wr_rd/cmd_transaction_mult_wr.v` | 多写命令处理 |
+| `rtl/io_wr_rd/cmd_transaction_one_rd.v` | 单读命令处理 |
+| `rtl/io_wr_rd/rd_request_planner.v` | 读请求规划器 |
+| `rtl/io_wr_rd/wr_request_planner.v` | 写请求规划器 |
+| `rtl/io_wr_rd/tx_data_test.v` | 发送数据生成器 |
+| `rtl/io_wr_rd/rx_data_test.v` | 接收数据校验器 |
+| `rtl/prp_reorder/prp_reorder.v` | PRP 重排序 |
+| `rtl/prp_reorder/prp_reorder_pingpong.v` | PRP 乒乓重排序 |
+| `rtl/prp_reorder/prp_tx_stream.v` | PRP 发送流控制 |
+| `project_4.srcs/.../record_big_test.v` | 独立记录测试顶层 |
+| `rtl/pcie_axis_if/rq_axis_tx.v` | RQ AXIS 发送处理 |
+| `rtl/pcie_axis_if/rc_axis_rx.v` | RC AXIS 接收处理 |
+| `rtl/pcie_axis_if/cc_axis_tx.v` | CC AXIS 发送处理 |
+| `rtl/pcie_axis_if/cq_axis_rx.v` | CQ AXIS 接收处理 |

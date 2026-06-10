@@ -41,7 +41,7 @@ module system_top(
     output  wire            pl_led2,
     output  wire            pl_led3,
     input   wire            gps_uart_rxd,
-    input   wire            gps_uart_txd,
+    output  wire            gps_uart_txd,
     output  wire            gps_rst_n   ,
     input   wire            gps_pps     ,
 
@@ -56,9 +56,6 @@ module system_top(
     input   wire            pps_in          ,
     output  wire            ref_clk_sel0    ,
     output  wire            ref_clk_sel1    ,
-
-    
-
 
     input   wire            ch0_rx_clk_in_n,
     input   wire            ch0_rx_clk_in_p,
@@ -95,8 +92,6 @@ module system_top(
     input   wire            ch3_rx_frame_in_n,
     input   wire            ch3_rx_frame_in_p,
 
-
-
     output  wire            ch0_enable,
     output  wire            ch0_txnrx,
     output  wire            ch1_enable,
@@ -110,7 +105,6 @@ module system_top(
     inout   wire            ch2_gpio_resetb,
     inout   wire            ch3_gpio_resetb,
     output  reg             mcs_sync,
-
 
     output  wire            trx_sel0,
     output  wire            trx_sel1,
@@ -144,7 +138,17 @@ module system_top(
     input   wire            ch0_spi_miso        ,
     input   wire            ch1_spi_miso        ,
     input   wire            ch2_spi_miso        ,
-    input   wire            ch3_spi_miso        
+    input   wire            ch3_spi_miso,
+
+    output  wire            perstn,
+    output  wire            ssd_en,
+    input   wire            pcie_sys_clk_p,
+    input   wire            pcie_sys_clk_n,
+    input   wire            pcie_sys_rst_n,
+    output  wire [3:0]      pci_exp_txp,
+    output  wire [3:0]      pci_exp_txn,
+    input   wire [3:0]      pci_exp_rxp,
+    input   wire [3:0]      pci_exp_rxn
     );
 
     wire ch0_ad9361_clk;
@@ -330,6 +334,7 @@ module system_top(
     wire 	[15:0]	ch07_cal_phase ;
 
     wire            ssd_exist           ;
+    wire            ssd_linkup_led      ;
     wire 	[3:0]	record_enable_chan 	;
     wire 	[63:0]	record_byte_len 	;
     wire 			record_start 		;
@@ -359,6 +364,56 @@ module system_top(
     
 
 
+
+
+    wire [0:0]   record_axi_awid;
+    wire [31:0]  record_axi_awaddr;
+    wire [7:0]   record_axi_awlen;
+    wire [2:0]   record_axi_awsize;
+    wire [1:0]   record_axi_awburst;
+    wire         record_axi_awlock;
+    wire [3:0]   record_axi_awcache;
+    wire [2:0]   record_axi_awprot;
+    wire [3:0]   record_axi_awqos;
+    wire [0:0]   record_axi_awuser;
+    wire         record_axi_awvalid;
+    wire         record_axi_awready;
+    wire [127:0] record_axi_wdata;
+    wire [15:0]  record_axi_wstrb;
+    wire         record_axi_wlast;
+    wire [0:0]   record_axi_wuser;
+    wire         record_axi_wvalid;
+    wire         record_axi_wready;
+    wire [5:0]   record_axi_bid_full;
+    wire [0:0]   record_axi_bid;
+    wire [1:0]   record_axi_bresp;
+    wire [0:0]   record_axi_buser;
+    wire         record_axi_bvalid;
+    wire         record_axi_bready;
+    wire [0:0]   record_axi_arid;
+    wire [31:0]  record_axi_araddr;
+    wire [7:0]   record_axi_arlen;
+    wire [2:0]   record_axi_arsize;
+    wire [1:0]   record_axi_arburst;
+    wire         record_axi_arlock;
+    wire [3:0]   record_axi_arcache;
+    wire [2:0]   record_axi_arprot;
+    wire [3:0]   record_axi_arqos;
+    wire [0:0]   record_axi_aruser;
+    wire         record_axi_arvalid;
+    wire         record_axi_arready;
+    wire [5:0]   record_axi_rid_full;
+    wire [0:0]   record_axi_rid;
+    wire [127:0] record_axi_rdata;
+    wire [1:0]   record_axi_rresp;
+    wire         record_axi_rlast;
+    wire [0:0]   record_axi_ruser;
+    wire         record_axi_rvalid;
+    wire         record_axi_rready;
+    assign record_axi_bid = record_axi_bid_full[0];
+    assign record_axi_buser = 1'b0;
+    assign record_axi_rid = record_axi_rid_full[0];
+    assign record_axi_ruser = 1'b0;
 
     assign ch0_spi_clk      = (spi0_cs_n == 3'd0) ? spi0_clk : 1'b0;
     assign ch1_spi_clk      = (spi0_cs_n == 3'd1) ? spi0_clk : 1'b0;
@@ -395,7 +450,7 @@ module system_top(
     assign ch3_enable   = 1'b1;
     assign ch3_txnrx    = 1'b0;
 
-    assign ssd_exist = 1'b0;
+    // ssd_exist is driven by sample_big_record after NVMe admin init is latched done.
 
     // assign gps_rst_n = 1'b1;
     // assign adf4002_spi_csn = 1'b0;
@@ -589,18 +644,18 @@ module system_top(
     );
     
 
-    // rx rf_switch_sel 选择方式， 0：内部校准， 1：外部校准
+    // rx rf_switch_sel 选择方式�???? 0：内部校准， 1：外部校�????
 
-    // 下面的开关选择需要根据原理图进行选择
-    // trx_sel0 对应TX的开关选择，内部校准的时候开关为L， 外部校准的时候开关为H
-    // trx_sel1 对应CH0_RX1 的开关选择，内部校准的时候开关为H, 外部校准的时候开关为L
-    // trx_sel2 对应CH0_RX2 的开关选择，内部校准的时候开关为H, 外部校准的时候开关为L
-    // trx_sel3 对应CH1_RX1 的开关选择，内部校准的时候开关为H, 外部校准的时候开关为L
-    // trx_sel4 对应CH1_RX2 的开关选择，内部校准的时候开关为H, 外部校准的时候开关为L
-    // trx_sel5 对应CH2_RX1 的开关选择，内部校准的时候开关为H, 外部校准的时候开关为L
-    // trx_sel6 对应CH2_RX2 的开关选择，内部校准的时候开关为H, 外部校准的时候开关为L
-    // trx_sel7 对应CH3_RX1 的开关选择，内部校准的时候开关为H, 外部校准的时候开关为L
-    // trx_sel8 对应CH3_RX2 的开关选择，内部校准的时候开关为H, 外部校准的时候开关为L
+    // 下面的开关�?�择�????要根据原理图进行选择
+    // trx_sel0 对应TX的开关�?�择，内部校准的时�?�开关为L�???? 外部校准的时候开关为H
+    // trx_sel1 对应CH0_RX1 的开关�?�择，内部校准的时�?�开关为H, 外部校准的时候开关为L
+    // trx_sel2 对应CH0_RX2 的开关�?�择，内部校准的时�?�开关为H, 外部校准的时候开关为L
+    // trx_sel3 对应CH1_RX1 的开关�?�择，内部校准的时�?�开关为H, 外部校准的时候开关为L
+    // trx_sel4 对应CH1_RX2 的开关�?�择，内部校准的时�?�开关为H, 外部校准的时候开关为L
+    // trx_sel5 对应CH2_RX1 的开关�?�择，内部校准的时�?�开关为H, 外部校准的时候开关为L
+    // trx_sel6 对应CH2_RX2 的开关�?�择，内部校准的时�?�开关为H, 外部校准的时候开关为L
+    // trx_sel7 对应CH3_RX1 的开关�?�择，内部校准的时�?�开关为H, 外部校准的时候开关为L
+    // trx_sel8 对应CH3_RX2 的开关�?�择，内部校准的时�?�开关为H, 外部校准的时候开关为L
 
     assign trx_sel0 = (rf_switch_sel == 1'b0) ? 1'b0 : 1'b1;
     assign trx_sel1 = (rf_switch_sel == 1'b0) ? 1'b1 : 1'b0;
@@ -726,11 +781,18 @@ module system_top(
         .adc_tlast(multi_ch_rx_tlast),
         .adc_tready(multi_ch_rx_tready)
     );
-
-
-    sample_record  sample_record_inst (
+    // wire [63:0] record_byte_len_vio;
+    // wire [3:0] record_enable_chan_vio;
+    // wire [0:0] record_start_vio;
+    // vio vio0 (
+    //     .clk       (bus_clk),
+    //     .probe_out0(record_byte_len_vio),
+    //     .probe_out1(record_enable_chan_vio),
+    //     .probe_out2(record_start_vio)
+    // );
+    sample_big_record  sample_record_inst (
         .radio_clk(radio_clk),
-        .rst(~dma1_s2mm_rst_n),
+        .rst(~axil_rst_n),
         .ch0_adc_i(ch0_sample_rx_ext_i0),
         .ch0_adc_q(ch0_sample_rx_ext_q0),
         .ch2_adc_i(ch1_sample_rx_ext_i0),
@@ -741,10 +803,62 @@ module system_top(
         .ch6_adc_q(ch3_sample_rx_ext_q0),
         .ssd_exist(ssd_exist),
         .record_enable_chan(record_enable_chan),
-        .record_byte_len(record_byte_len),
+        .record_byte_len(record_byte_len),//record_byte_len
         .record_start(record_start),
         .record_done(record_done),
         .dma_block_size(dma_block_size),
+        .led(ssd_linkup_led),
+        .perstn(perstn),
+        .ssd_en(ssd_en),
+        .pcie_sys_clk_p(pcie_sys_clk_p),
+        .pcie_sys_clk_n(pcie_sys_clk_n),
+        .pcie_sys_rst_n(~pcie_sys_rst_n),
+        .pci_exp_txp(pci_exp_txp),
+        .pci_exp_txn(pci_exp_txn),
+        .pci_exp_rxp(pci_exp_rxp),
+        .pci_exp_rxn(pci_exp_rxn),
+        .m_axi_awid(record_axi_awid),
+        .m_axi_awaddr(record_axi_awaddr),
+        .m_axi_awlen(record_axi_awlen),
+        .m_axi_awsize(record_axi_awsize),
+        .m_axi_awburst(record_axi_awburst),
+        .m_axi_awlock(record_axi_awlock),
+        .m_axi_awcache(record_axi_awcache),
+        .m_axi_awprot(record_axi_awprot),
+        .m_axi_awqos(record_axi_awqos),
+        .m_axi_awuser(record_axi_awuser),
+        .m_axi_awvalid(record_axi_awvalid),
+        .m_axi_awready(record_axi_awready),
+        .m_axi_wdata(record_axi_wdata),
+        .m_axi_wstrb(record_axi_wstrb),
+        .m_axi_wlast(record_axi_wlast),
+        .m_axi_wuser(record_axi_wuser),
+        .m_axi_wvalid(record_axi_wvalid),
+        .m_axi_wready(record_axi_wready),
+        .m_axi_bid(record_axi_bid),
+        .m_axi_bresp(record_axi_bresp),
+        .m_axi_buser(record_axi_buser),
+        .m_axi_bvalid(record_axi_bvalid),
+        .m_axi_bready(record_axi_bready),
+        .m_axi_arid(record_axi_arid),
+        .m_axi_araddr(record_axi_araddr),
+        .m_axi_arlen(record_axi_arlen),
+        .m_axi_arsize(record_axi_arsize),
+        .m_axi_arburst(record_axi_arburst),
+        .m_axi_arlock(record_axi_arlock),
+        .m_axi_arcache(record_axi_arcache),
+        .m_axi_arprot(record_axi_arprot),
+        .m_axi_arqos(record_axi_arqos),
+        .m_axi_aruser(record_axi_aruser),
+        .m_axi_arvalid(record_axi_arvalid),
+        .m_axi_arready(record_axi_arready),
+        .m_axi_rid(record_axi_rid),
+        .m_axi_rdata(record_axi_rdata),
+        .m_axi_rresp(record_axi_rresp),
+        .m_axi_rlast(record_axi_rlast),
+        .m_axi_ruser(record_axi_ruser),
+        .m_axi_rvalid(record_axi_rvalid),
+        .m_axi_rready(record_axi_rready),
         .bus_clk(bus_clk),
         .dma_tready(signle_chan_rx_tready),
         .dma_tvalid(signle_chan_rx_tvalid),
@@ -752,7 +866,6 @@ module system_top(
         .dma_tkeep(signle_chan_rx_tkeep),
         .dma_tlast(signle_chan_rx_tlast)
     );
-
     dfone_ps_bd_wrapper  dfone_ps_bd_wrapper_inst (
         .gpio_i(gpio_i),
         .gpio_o(gpio_o),
@@ -764,7 +877,7 @@ module system_top(
         .dma1_s2mm_rst_n(dma1_s2mm_rst_n),
         .bus_clk(bus_clk),
         .gps_uart_rxd(gps_uart_rxd),
-        .gps_uart_txd(),
+        .gps_uart_txd(gps_uart_txd),
 
         .ch0_ad9361_clk(ch0_ad9361_clk),
         .ch0_ad9361_rst(ch0_ad9361_rst),
@@ -866,7 +979,46 @@ module system_top(
         .signle_chan_rx_tready(signle_chan_rx_tready),
         .signle_chan_rx_tvalid(signle_chan_rx_tvalid),
         
-        .spi_csn_0(spi0_cs_n[0]),
+        .s_axi_araddr({17'd0, record_axi_araddr}),
+        .s_axi_arburst(record_axi_arburst),
+        .s_axi_arcache(record_axi_arcache),
+        .s_axi_arid({5'd0, record_axi_arid}),
+        .s_axi_arlen(record_axi_arlen),
+        .s_axi_arlock(record_axi_arlock),
+        .s_axi_arprot(record_axi_arprot),
+        .s_axi_arqos(record_axi_arqos),
+        .s_axi_arready(record_axi_arready),
+        .s_axi_arsize(record_axi_arsize),
+        .s_axi_aruser(record_axi_aruser[0]),
+        .s_axi_arvalid(record_axi_arvalid),
+        .s_axi_awaddr({17'd0, record_axi_awaddr}),
+        .s_axi_awburst(record_axi_awburst),
+        .s_axi_awcache(record_axi_awcache),
+        .s_axi_awid({5'd0, record_axi_awid}),
+        .s_axi_awlen(record_axi_awlen),
+        .s_axi_awlock(record_axi_awlock),
+        .s_axi_awprot(record_axi_awprot),
+        .s_axi_awqos(record_axi_awqos),
+        .s_axi_awready(record_axi_awready),
+        .s_axi_awsize(record_axi_awsize),
+        .s_axi_awuser(record_axi_awuser[0]),
+        .s_axi_awvalid(record_axi_awvalid),
+        .s_axi_bid(record_axi_bid_full),
+        .s_axi_bready(record_axi_bready),
+        .s_axi_bresp(record_axi_bresp),
+        .s_axi_bvalid(record_axi_bvalid),
+        .s_axi_rdata(record_axi_rdata),
+        .s_axi_rid(record_axi_rid_full),
+        .s_axi_rlast(record_axi_rlast),
+        .s_axi_rready(record_axi_rready),
+        .s_axi_rresp(record_axi_rresp),
+        .s_axi_rvalid(record_axi_rvalid),
+        .s_axi_wdata(record_axi_wdata),
+        .s_axi_wlast(record_axi_wlast),
+        .s_axi_wready(record_axi_wready),
+        .s_axi_wstrb(record_axi_wstrb),
+        .s_axi_wvalid(record_axi_wvalid),
+                .spi_csn_0(spi0_cs_n[0]),
         .spi_csn_1(spi0_cs_n[1]),
         .spi_csn_2(spi0_cs_n[2]),
         .spi_miso(spi0_miso),
@@ -889,10 +1041,10 @@ module system_top(
             counter <=  counter + 1'b1;
         end
     end
-    assign pl_led0 = ~adf4002_mux_out;
-    assign pl_led1 = gpio_o[5];
-    assign pl_led2 = pps_in;
-    assign pl_led3 = gps_pps;
+     assign pl_led0 = adf4002_mux_out;
+    assign pl_led1 = ssd_linkup_led ;
+    assign pl_led2 = 1'b0;
+    assign pl_led3 = 1'b0;
 
     always @(posedge clk_50m ) begin
         if (axil_rst_n==1'b0) begin
@@ -907,62 +1059,68 @@ module system_top(
     assign gps_rst_n =  ~(gps_rst_cnt < RESET_CNT_MAX);
 
 
-    ila_0 u_ila_0 (
-        .clk(axil_clk), // input wire clk
+    // ila_0 u_ila_0 (
+    //     .clk(axil_clk), // input wire clk
 
 
-        .probe0({
-            adf4002_mux_out,
-            pps_in,
-            gps_pps,
-            test_ch3_gpio_resetb,
-            test_ch2_gpio_resetb,
-            test_ch1_gpio_resetb,
-            test_ch0_gpio_resetb,
-            test_gpio_sync,
-            ch0_ad9361_cs_n,
-            ch1_ad9361_cs_n,
-            ch2_ad9361_cs_n,
-            ch3_ad9361_cs_n,
-            adf4002_spi_le,
-            adf4002_spi_clk,
-            adf4002_spi_mosi,
-            ref_clk_sel0,
-            ref_clk_sel1,
-            ch0_spi_clk,
-            ch1_spi_clk,
-            ch2_spi_clk,
-            ch3_spi_clk,
-            ch0_spi_mosi,
-            ch1_spi_mosi,
-            ch2_spi_mosi,
-            ch3_spi_mosi,
-            ch0_spi_miso,
-            ch1_spi_miso,
-            ch2_spi_miso,
-            ch3_spi_miso,
-            spi0_cs_n,
-            spi0_clk,
-            spi0_mosi,
-            spi0_miso,
-            dma_src_sel,
-            rf_switch_sel,
-            trx_sel0,
-            trx_sel1,
-            trx_sel2,
-            trx_sel3,
-            trx_sel4,
-            trx_sel5,
-            trx_sel6,
-            trx_sel7,
-            trx_sel8,
-            tx_pa_en,
-            tx_pa_enable,
-            gps_rst_n,
-            gps_uart_rxd,
-            gps_uart_txd
-        }) // input wire [127:0] probe0
-    );
+    //     .probe0({
+    //         adf4002_mux_out,
+    //         pps_in,
+    //         gps_pps,
+    //         test_ch3_gpio_resetb,
+    //         test_ch2_gpio_resetb,
+    //         test_ch1_gpio_resetb,
+    //         test_ch0_gpio_resetb,
+    //         test_gpio_sync,
+    //         ch0_ad9361_cs_n,
+    //         ch1_ad9361_cs_n,
+    //         ch2_ad9361_cs_n,
+    //         ch3_ad9361_cs_n,
+    //         adf4002_spi_le,
+    //         adf4002_spi_clk,
+    //         adf4002_spi_mosi,
+    //         ref_clk_sel0,
+    //         ref_clk_sel1,
+    //         ch0_spi_clk,
+    //         ch1_spi_clk,
+    //         ch2_spi_clk,
+    //         ch3_spi_clk,
+    //         ch0_spi_mosi,
+    //         ch1_spi_mosi,
+    //         ch2_spi_mosi,
+    //         ch3_spi_mosi,
+    //         ch0_spi_miso,
+    //         ch1_spi_miso,
+    //         ch2_spi_miso,
+    //         ch3_spi_miso,
+    //         spi0_cs_n,
+    //         spi0_clk,
+    //         spi0_mosi,
+    //         spi0_miso,
+    //         dma_src_sel,
+    //         rf_switch_sel,
+    //         trx_sel0,
+    //         trx_sel1,
+    //         trx_sel2,
+    //         trx_sel3,
+    //         trx_sel4,
+    //         trx_sel5,
+    //         trx_sel6,
+    //         trx_sel7,
+    //         trx_sel8,
+    //         tx_pa_en,
+    //         tx_pa_enable,
+    //         gps_rst_n,
+    //         gps_uart_rxd,
+    //         gps_uart_txd
+    //     }) // input wire [127:0] probe0
+    // );
 
 endmodule
 `default_nettype wire
+
+
+
+
+
+
