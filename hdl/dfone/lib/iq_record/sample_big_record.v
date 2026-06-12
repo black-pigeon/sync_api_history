@@ -106,11 +106,15 @@ module sample_big_record (
     output  wire [15:0]             dma_tkeep,
     output  wire                    dma_tlast
 );
- `define TEST //when use TEST,remove util_cpack2_0 's out--.packed_fifo_wr_data (cpack_tdata)
+// `define TEST //when use TEST,remove util_cpack2_0 's out--.packed_fifo_wr_data (cpack_tdata)
     localparam [1:0] ST_IDLE       = 2'd0;
     localparam [1:0] ST_RECORD     = 2'd1;
     localparam [1:0] ST_POP_TO_DMA = 2'd2;
     localparam integer AXIS128_BYTES = 16;
+    localparam integer NVME_CMD_BYTES = 65536;
+    localparam integer DMA_PACKET_BYTES = 4194304;
+    localparam integer NVME_CMD_PER_DMA_PACKET = DMA_PACKET_BYTES / NVME_CMD_BYTES;
+    localparam [5:0] NVME_CMD_PER_DMA_PACKET_LAST = NVME_CMD_PER_DMA_PACKET - 1;
     localparam [63:0] TEST_RD_BUF_BASE = 64'h0000_0003_0000_0000;
     localparam [63:0] TEST_WR_BUF_BASE = 64'h0000_0002_0000_0000;
 
@@ -124,6 +128,7 @@ module sample_big_record (
     reg  [63:0]     cnt_record_bytes;
     reg  [31:0]     cnt_packet_bytes;
     reg  [63:0]     cnt_dma_bytes;
+    reg  [31:0]     cnt_dma_packet_bytes;
 
     reg  [3:0]      record_enable_chan_d0;
     reg  [3:0]      record_enable_chan_d1;
@@ -164,6 +169,18 @@ module sample_big_record (
     wire [127:0]    nvme_dma_tdata;
     wire [15:0]     nvme_dma_tkeep;
     wire            nvme_dma_tlast;
+    wire            nvme_dma_bus_tvalid;
+    wire            nvme_dma_bus_tready;
+    wire [127:0]    nvme_dma_bus_tdata;
+    wire [15:0]     nvme_dma_bus_tkeep;
+    wire            nvme_dma_bus_tlast;
+    wire            nvme_dma_bus_raw_tlast;
+    wire            nvme_dma_fifo_full;
+    wire            nvme_dma_fifo_empty;
+    wire            nvme_dma_bus_fire;
+    wire            nvme_dma_bus_raw_last_fire;
+    wire            nvme_dma_bus_packet_last;
+    reg  [5:0]      nvme_dma_last_cnt;
     reg             ssd_store_done_d0;
     reg             ssd_store_done_d1;
     reg             ddr_store_done_d0;
@@ -428,7 +445,7 @@ module sample_big_record (
         .packed_fifo_wr_en      (cpack_tvalid),
         .packed_fifo_wr_overflow(0),
         .packed_fifo_wr_sync    (),
-        .packed_fifo_wr_data    ()//cpack_tdata
+        .packed_fifo_wr_data    (cpack_tdata)//cpack_tdata
     );
 
     //==========================================================================
@@ -468,6 +485,64 @@ module sample_big_record (
         .dma_axis_tkeep  (nvme_dma_tkeep),
         .dma_axis_tlast  (nvme_dma_tlast)
     );
+
+    axis_fifo_async_small #(
+        .DATA_WIDTH(128),
+        .KEEP_WIDTH(16),
+        .ADDR_WIDTH(4)
+    ) u_nvme_dma_cdc_fifo (
+        .s_axis_aclk    (nvme_user_clk),
+        .s_axis_aresetn (nvme_user_rst_n),
+        .s_axis_tvalid  (nvme_dma_tvalid),
+        .s_axis_tready  (nvme_dma_tready),
+        .s_axis_tdata   (nvme_dma_tdata),
+        .s_axis_tkeep   (nvme_dma_tkeep),
+        .s_axis_tlast   (nvme_dma_tlast),
+
+        .m_axis_aclk    (bus_clk),
+        .m_axis_aresetn (~rst),
+        .m_axis_tvalid  (nvme_dma_bus_tvalid),
+        .m_axis_tready  (nvme_dma_bus_tready),
+        .m_axis_tdata   (nvme_dma_bus_tdata),
+        .m_axis_tkeep   (nvme_dma_bus_tkeep),
+        .m_axis_tlast   (nvme_dma_bus_raw_tlast),
+
+        .s_fifo_full    (nvme_dma_fifo_full),
+        .m_fifo_empty   (nvme_dma_fifo_empty)
+    );
+
+    assign nvme_dma_bus_fire = nvme_dma_bus_tvalid && nvme_dma_bus_tready;
+    assign nvme_dma_bus_raw_last_fire = nvme_dma_bus_fire && nvme_dma_bus_raw_tlast;
+    assign nvme_dma_bus_packet_last = ((cnt_dma_packet_bytes + AXIS128_BYTES) >= dma_block_size_latch);
+    assign nvme_dma_bus_tlast = nvme_dma_bus_packet_last || dma_last_beat;
+
+    always @(posedge bus_clk) begin
+        if (rst || record_start_fire ||
+            (state == ST_RECORD && ((use_ssd_latch && ssd_store_done_d1) ||
+             (!use_ssd_latch && ddr_store_done_d1)))) begin
+            nvme_dma_last_cnt <= 6'd0;
+        end else if (state == ST_POP_TO_DMA && use_ssd_latch && nvme_dma_bus_raw_last_fire) begin
+            if (nvme_dma_last_cnt == NVME_CMD_PER_DMA_PACKET_LAST) begin
+                nvme_dma_last_cnt <= 6'd0;
+            end else begin
+                nvme_dma_last_cnt <= nvme_dma_last_cnt + 6'd1;
+            end
+        end
+    end
+
+    always @(posedge bus_clk) begin
+        if (rst || record_start_fire ||
+            (state == ST_RECORD && ((use_ssd_latch && ssd_store_done_d1) ||
+             (!use_ssd_latch && ddr_store_done_d1)))) begin
+            cnt_dma_packet_bytes <= 32'd0;
+        end else if (state == ST_POP_TO_DMA && use_ssd_latch && nvme_dma_bus_fire) begin
+            if (nvme_dma_bus_packet_last) begin
+                cnt_dma_packet_bytes <= 32'd0;
+            end else begin
+                cnt_dma_packet_bytes <= cnt_dma_packet_bytes + AXIS128_BYTES;
+            end
+        end
+    end
 
     //==========================================================================
     // DDR path: 128-bit AXI sample buffer
@@ -566,11 +641,11 @@ module sample_big_record (
     // DMA output mux: SSD replay stream or DDR replay stream
     //==========================================================================
     assign dma_tvalid       = (state == ST_POP_TO_DMA) &&
-                              (use_ssd_latch ? nvme_dma_tvalid : ddr_axis_tvalid);
-    assign dma_tdata        = use_ssd_latch ? nvme_dma_tdata  : ddr_axis_tdata;
-    assign dma_tkeep        = use_ssd_latch ? nvme_dma_tkeep  : ddr_axis_tkeep;
-    assign dma_tlast        = use_ssd_latch ? nvme_dma_tlast  : ddr_axis_tlast;
-    assign nvme_dma_tready  = (state == ST_POP_TO_DMA) && use_ssd_latch && dma_tready;
+                              (use_ssd_latch ? nvme_dma_bus_tvalid : ddr_axis_tvalid);
+    assign dma_tdata        = use_ssd_latch ? nvme_dma_bus_tdata  : ddr_axis_tdata;
+    assign dma_tkeep        = use_ssd_latch ? nvme_dma_bus_tkeep  : ddr_axis_tkeep;
+    assign dma_tlast        = use_ssd_latch ? nvme_dma_bus_tlast  : ddr_axis_tlast;
+    assign nvme_dma_bus_tready = (state == ST_POP_TO_DMA) && use_ssd_latch && dma_tready;
     assign ddr_axis_tready  = (state == ST_POP_TO_DMA) && !use_ssd_latch && dma_tready;
 
 
@@ -625,30 +700,38 @@ module sample_big_record (
 //                  nvme_dma_is_ready_d1,
                  
 //                  cnt_expect_mismatch_dbg};
- wire [89:0] probe0 ;
- ila_0 ila (
- 	.clk(bus_clk), // input wire clk
+// wire [115:0] probe0 ;
+// ila_0 ila (
+// 	.clk(bus_clk), // input wire clk
 
 
- 	.probe0(probe0) // input wire [156:0] probe0
- );
- assign probe0 = {
-                 nvme_dma_is_ready,
-                 ddr_axis_tready,
-                 ssd_exist,
-                 test_dma_data_error_r, 
-                 dma_tvalid,
-                 dma_tready,
-                 ssd_capture_start_pulse,
-                 ddr_cyclic_update_r,
-                 ddr_dram_is_ready,
-                 ddr_tx_tready,
-                 ddr_tx_tvalid,
-                 rst,
-                 m_axi_awvalid,m_axi_awready,m_axi_wvalid,m_axi_wready,
-                 record_byte_len_latch[31:0],
-                 state
-                  };
+// 	.probe0(probe0) // input wire [156:0] probe0
+// );
+// assign probe0 = {
+//                 nvme_radio_valid,
+//                 nvme_radio_ready,
+//                 nvme_dma_is_ready,
+//                 cpack_tvalid ,
+//                 cpack_tready,           
+//                 state,
+//                 cpack_fifo_wr_en,
+//                 nvme_dma_bus_tready ,
+//                 ddr_axis_tready,
+//                 ssd_exist,
+//                 dma_tlast, 
+//                 test_dma_data_error_r, 
+//                 dma_tvalid,
+//                 dma_tready,
+//                 ssd_capture_start_pulse,
+//                 ddr_cyclic_update_r,
+//                 ddr_dram_is_ready,
+//                 ddr_axis_tlast ,  
+//                 ddr_axis_tdata[31:0],
+//                 test_dma_expect_tdata[31:0],
+//                 cnt_dma_bytes[31:0],
+//                 dma_axis_fire
+
+//                  };
 `endif
 endmodule
 `default_nettype wire

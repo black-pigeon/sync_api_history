@@ -657,51 +657,34 @@ always @(posedge dma_clk ) begin
         end
     end
 
-	// wire [319:0] probe0;
-	// assign probe0={
-	// 	state,
-	// 	M_AXI_ARESETN,
-	// 	cnt_bytes_out,
-	// 	dram_is_ready,
-	// 	cnt_dma_burst,
-	// 	dma_tvalid,
-	// 	dma_tlast,
-	// 	dma_tready,
-	// 	dma_tdata,
-	// 	fifo_pre_wr_en,
-	// 	fifo_pre_full,
-	// 	fifo_pre_empty,
-	// 	fifo_pre_rd_count,
-	// 	tx_to_ram_tready,
-	// 	fifo_pre_wr_rst_busy,
-	// 	fifo_pre_rd_rst_busy,
-	// 	axi_wdata,
-	// 	M_AXI_RDATA,
-	// 	cyclic_length,
-	// 	cyclic_update,
-	// 	tx_to_ram_tvalid,
-
-	// 	axi_awvalid,
-	// 	axi_wlast,
-	// 	axi_wvalid,
-	// 	M_AXI_WREADY,
-	// 	M_AXI_AWREADY,
-	// 	wr_ram_addr,
-	// 	rd_ram_addr,
-	// 	wr_burst_start,
-	// 	axi_wr_work_on,
-	// 	cnt_wr_burst,
-	// 	rd_burst_start,
-	// 	axi_rd_work_on,
-	// 	cnt_rd_burst
-
-	// };
-
-	// ila_sample_buffer u_ila_sample_buffer (
-	// 	.clk(dma_clk), // input wire clk
+// wire [239:0] probe0 ;
+// ila_0 ila (
+// 	.clk(dma_clk), // input wire clk
 
 
-	// 	.probe0(probe0) // input wire [255:0] probe0
-	// );
+// 	.probe0(probe0) // input wire [156:0] probe0
+// );
+// assign probe0 = {
+
+// 	fifo_pre_wr_en			,
+// 	fifo_pre_full			,
+// 	fifo_pre_din	[31:0]	,
+// 	fifo_pre_rd_en			,
+// 	fifo_pre_empty			,
+// 	fifo_pre_dout	[31:0]	,
+// 	fifo_pre_rd_count		,
+// 	fifo_pre_wr_count		,
+// 	fifo_post_wr_en			,
+// 	fifo_post_full			,
+// 	fifo_post_din	[31:0]	,
+// 	fifo_post_wr_count		,
+// 	fifo_post_rd_count		,
+// 	fifo_post_rd_en			,
+// 	fifo_post_empty			,
+// 	fifo_post_dout	[31:0]	,
+// 	M_AXI_AWADDR	,
+//     M_AXI_ARADDR
+
+//     };
 
 endmodule
