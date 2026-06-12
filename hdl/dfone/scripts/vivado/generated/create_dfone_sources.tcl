@@ -30,6 +30,31 @@ set dfone_source_rel_files [list \
   "lib/coes/src_block_i.coe" \
   "lib/coes/src_block_q.coe" \
   "lib/internal_cal_src.v" \
+  "lib/iq_record/axis_fifo_async_small.v" \
+  "lib/iq_record/ddr_fifo/axi_sample_buffer_1.0/hdl/axi_sample_buffer_v1_0_M00_AXI.v" \
+  "lib/iq_record/nvme_ssd/rtl/admin/admin_cmds.v" \
+  "lib/iq_record/nvme_ssd/rtl/io_wr_rd/cmd_transaction_admin.v" \
+  "lib/iq_record/nvme_ssd/rtl/io_wr_rd/cmd_transaction_one_rd.v" \
+  "lib/iq_record/nvme_ssd/rtl/io_wr_rd/cmd_transaction_one_wr.v" \
+  "lib/iq_record/nvme_ssd/rtl/io_wr_rd/rd_request_planner.v" \
+  "lib/iq_record/nvme_ssd/rtl/io_wr_rd/rw_engine.v" \
+  "lib/iq_record/nvme_ssd/rtl/io_wr_rd/wr_request_planner.v" \
+  "lib/iq_record/nvme_ssd/rtl/nvme_init/nvme_init.v" \
+  "lib/iq_record/nvme_ssd/rtl/pcie_axis_if/cc_axis_tx.v" \
+  "lib/iq_record/nvme_ssd/rtl/pcie_axis_if/cq_axis_rx.v" \
+  "lib/iq_record/nvme_ssd/rtl/pcie_axis_if/rc_axis_rx.v" \
+  "lib/iq_record/nvme_ssd/rtl/pcie_axis_if/rq_axis_tx.v" \
+  "lib/iq_record/nvme_ssd/rtl/pcie_cfg_init/pcie_init.v" \
+  "lib/iq_record/nvme_ssd/rtl/pcie_cfg_init/pcie_rootport_core.v" \
+  "lib/iq_record/nvme_ssd/rtl/pcie_cfg_init/reset_ctrl.v" \
+  "lib/iq_record/nvme_ssd/rtl/prp_reorder/prp_reorder.v" \
+  "lib/iq_record/nvme_ssd/rtl/prp_reorder/prp_reorder_pingpong.v" \
+  "lib/iq_record/nvme_ssd/rtl/prp_reorder/prp_tx_stream.v" \
+  "lib/iq_record/nvme_ssd/rtl/top/axis_arbit.v" \
+  "lib/iq_record/nvme_ssd/rtl/top/module_start.v" \
+  "lib/iq_record/nvme_ssd/rtl/top/nvme_radio_record.v" \
+  "lib/iq_record/nvme_ssd/rtl/top/nvme_top.v" \
+  "lib/iq_record/sample_big_record.v" \
   "lib/iq_record/sample_record.v" \
   "lib/multi_channel_phase_compensation.v" \
   "lib/phase_compensation.v" \
@@ -44,6 +69,7 @@ set dfone_source_rel_files [list \
 set dfone_ip_rel_files [list \
   "lib/ip/ad9361_clock_convert_fifo/ad9361_clock_convert_fifo.xci" \
   "lib/ip/async_fifo_buffer_sample/async_fifo_buffer_sample.xci" \
+  "lib/ip/bram_pingpong/bram_pingpong.xci" \
   "lib/ip/cal_src_q/cal_src_q.xci" \
   "lib/ip/cal_src_rom_i/cal_src_rom_i.xci" \
   "lib/ip/cmpy_corr/cmpy_corr.xci" \
@@ -51,8 +77,11 @@ set dfone_ip_rel_files [list \
   "lib/ip/dds_compiler_0/dds_compiler_0.xci" \
   "lib/ip/fifo_pingpong/fifo_pingpong.xci" \
   "lib/ip/ila_0/ila_0.xci" \
+  "lib/ip/pcie4_uscale_plus_0/pcie4_uscale_plus_0.xci" \
+  "lib/ip/pcie4_uscale_plus_0_gt/pcie4_uscale_plus_0_gt.xci" \
   "lib/ip/rom_cos/rom_cos.xci" \
   "lib/ip/rom_sin/rom_sin.xci" \
+  "lib/ip/sample_buffer_data_fifo/sample_buffer_data_fifo.xci" \
   "lib/ip/util_cpack2_0/util_cpack2_0.xci" \
 ]
 
