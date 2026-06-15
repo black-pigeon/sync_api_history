@@ -281,6 +281,16 @@ always @(posedge user_clk) begin
     end
 end
 
+    reg                                 axi_pcie_ip_rst_n = 1'b0  ;
+    reg  [9:0]                          axi_rstn_cnt      = 10'd0  ;
+    always @(posedge clk_50) begin
+        if (axi_rstn_cnt == 10'h3ff) begin
+           axi_pcie_ip_rst_n <= 1'b1;
+        end else begin
+            axi_rstn_cnt      <= axi_rstn_cnt + 1'b1;
+            axi_pcie_ip_rst_n <= 1'b0;
+        end
+    end
 nvme_top u_nvme_top (
     .clk_50                             (clk_50                    ),
     .led                                (led_inner                 ),
@@ -288,7 +298,7 @@ nvme_top u_nvme_top (
     .ssd_en                             (ssd_en                    ),
     .pcie_sys_clk_p                     (pcie_sys_clk_p            ),
     .pcie_sys_clk_n                     (pcie_sys_clk_n            ),
-    .pcie_sys_rst_n                     (pcie_sys_rst_n            ),
+    .pcie_sys_rst_n                     (axi_pcie_ip_rst_n            ),
     .pci_exp_txp                        (pci_exp_txp               ),
     .pci_exp_txn                        (pci_exp_txn               ),
     .pci_exp_rxp                        (pci_exp_rxp               ),
