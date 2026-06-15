@@ -34,6 +34,7 @@ namespace {
 constexpr const char* DEFAULT_DPDK_PCI_ADDR      = "0000:01:00.0";
 constexpr const char* DEFAULT_DPDK_CORELIST      = "1-2";
 constexpr const char* DEFAULT_DPDK_LOCAL_IP      = "192.168.10.10";
+constexpr const char* DEFAULT_DPDK_IOVA_MODE     = "va";
 constexpr uint16_t DEFAULT_DPDK_MTU              = 9000;
 constexpr uint16_t DEFAULT_DPDK_RX_DESC          = 2048;
 constexpr uint16_t DEFAULT_DPDK_TX_DESC          = 2048;
@@ -235,6 +236,7 @@ public:
             _pci_addr       = getenv_or_default("IQ_TAXI_DPDK_PCI_ADDR", DEFAULT_DPDK_PCI_ADDR);
             _corelist       = getenv_or_default("IQ_TAXI_DPDK_CORELIST", DEFAULT_DPDK_CORELIST);
             _local_ip_str   = getenv_or_default("IQ_TAXI_DPDK_LOCAL_IP", DEFAULT_DPDK_LOCAL_IP);
+            _iova_mode      = getenv_or_default("IQ_TAXI_DPDK_IOVA_MODE", DEFAULT_DPDK_IOVA_MODE);
             _mtu            = static_cast<uint16_t>(
                 getenv_u64_or_default("IQ_TAXI_DPDK_MTU", DEFAULT_DPDK_MTU));
             _num_mbufs      = static_cast<unsigned>(
@@ -268,7 +270,7 @@ public:
             eal_args.emplace_back(mem_channels_str);
             eal_args.emplace_back("-a");
             eal_args.emplace_back(_pci_addr);
-            eal_args.emplace_back(use_no_huge ? "--iova-mode=va" : "--iova-mode=pa");
+            eal_args.emplace_back("--iova-mode=" + _iova_mode);
             if (use_no_huge) {
                 eal_args.emplace_back("--no-huge");
                 eal_args.emplace_back("--in-memory");
@@ -719,6 +721,7 @@ private:
     std::string _corelist;
     std::string _local_ip_str;
     std::string _remote_mac_str;
+    std::string _iova_mode;
     uint32_t _local_ip_be            = 0;
     uint16_t _port_id                = RTE_MAX_ETHPORTS;
     uint16_t _mtu                    = DEFAULT_DPDK_MTU;

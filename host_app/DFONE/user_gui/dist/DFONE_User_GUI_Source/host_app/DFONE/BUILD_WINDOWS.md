@@ -8,7 +8,45 @@ This guide builds the Windows customer package from the DFONE public host SDK.
 - CMake 3.16 or newer
 - vcpkg, used by the GUI build for GLFW and GLEW
 
-Open a Visual Studio developer PowerShell before running the commands below.
+The easiest path is to double-click one of the root `.bat` files:
+
+- `build_windows_release.bat`: builds the full customer package, including SDK
+  static library, SDK DLL, GUI, CLI, documentation, driver notes, and examples.
+- `build_windows_gui.bat`: builds only the GUI single executable for quick
+  iteration after changing the upper-computer GUI code.
+- `clean_windows_build.bat`: removes generated Windows build and package
+  outputs so the source tree returns to a clean build state.
+
+The manual commands below are kept for debugging or CI. Open a Visual Studio
+developer PowerShell before running them.
+
+## One-Click Clean
+
+From Windows Explorer, double-click:
+
+```text
+clean_windows_build.bat
+```
+
+The script asks for confirmation and removes generated outputs such as:
+
+```text
+build-windows-release
+build-vcpkg-diagnose
+dist
+user_gui\build-win-single-exe
+user_gui\dist
+examples\windows_cli_capture\build*
+```
+
+It does not remove source directories such as `src`, `public`, `user_gui\src`,
+`examples`, `windows`, or `third_party`.
+
+To skip the confirmation prompt from PowerShell:
+
+```powershell
+.\tools\clean_windows_build.ps1 -Yes
+```
 
 ## Build the Static SDK Library
 

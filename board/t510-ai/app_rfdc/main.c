@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "app_gpio.h"
@@ -30,6 +31,7 @@
 struct app_args {
 	bool set_freq;
 	bool skip_lmk_init;
+	bool skip_auth;
 	bool server_mode;
 	bool no_dump;
 	u32 type;
@@ -69,7 +71,8 @@ static void usage(const char *prog)
 		"  %s --type <adc|dac> --tile <id> --block <id> --freq <MHz>\n"
 		"  %s --server [--ctrl-port <port>]\n"
 		"  %s [--dt-root <path>] [--lmk-spi <path>] [--lmk-chip-id <id>]\n"
-		"     [--lmk-reset-gpio <n>] [--lmk-sync-gpio <n>] [--skip-lmk-init]\n",
+		"     [--lmk-reset-gpio <n>] [--lmk-sync-gpio <n>] [--skip-lmk-init]\n"
+		"     [--skip-auth]\n",
 		prog, prog, prog, prog);
 }
 
@@ -161,6 +164,7 @@ static void normalize_single_dash_long_options(int argc, char **argv)
 		"ctrl-port",
 		"server",
 		"skip-lmk-init",
+		"skip-auth",
 		"no-dump",
 		"help",
 	};
@@ -204,6 +208,7 @@ static int parse_args(int argc, char **argv, struct app_args *args)
 		{ "ctrl-port",     required_argument, NULL, 'p' },
 		{ "server",        no_argument,       NULL, 'L' },
 		{ "skip-lmk-init", no_argument,       NULL, 'S' },
+		{ "skip-auth",     no_argument,       NULL, 'A' },
 		{ "no-dump",       no_argument,       NULL, 'D' },
 		{ "help",          no_argument,       NULL, 'h' },
 		{ NULL,            0,                 NULL,  0  },
@@ -223,7 +228,7 @@ static int parse_args(int argc, char **argv, struct app_args *args)
 
 	normalize_single_dash_long_options(argc, argv);
 
-	while ((opt = getopt_long(argc, argv, "t:T:b:f:r:s:c:R:Y:p:LSDh", options, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "t:T:b:f:r:s:c:R:Y:p:LSADh", options, NULL)) != -1) {
 		switch (opt) {
 		case 't':
 			if (parse_type(optarg, &args->type) != 0)
@@ -271,6 +276,9 @@ static int parse_args(int argc, char **argv, struct app_args *args)
 		case 'S':
 			args->skip_lmk_init = true;
 			break;
+		case 'A':
+			args->skip_auth = true;
+			break;
 		case 'D':
 			args->no_dump = true;
 			break;
@@ -287,6 +295,34 @@ static int parse_args(int argc, char **argv, struct app_args *args)
 
 	if (args->tile > XRFDC_TILE_ID_MAX || args->block > XRFDC_BLOCK_ID_MAX)
 		return -EINVAL;
+
+	return 0;
+}
+
+static int check_hardware_auth(const struct app_args *args)
+{
+	const char *cmd = getenv("APP_RFDC_AUTH_CMD");
+	const char *skip_env = getenv("APP_RFDC_SKIP_AUTH");
+	int status;
+
+	if (args->skip_auth || (skip_env != NULL && strcmp(skip_env, "1") == 0)) {
+		fprintf(stderr, "WARNING: T510-AI hardware authorization check skipped\n");
+		return 0;
+	}
+
+	if (cmd == NULL || cmd[0] == '\0')
+		cmd = "/usr/bin/t510-ai-auth --check";
+
+	status = system(cmd);
+	if (status == -1) {
+		perror("failed to run T510-AI authorization check");
+		return -1;
+	}
+
+	if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+		fprintf(stderr, "T510-AI hardware authorization check failed\n");
+		return -1;
+	}
 
 	return 0;
 }
@@ -708,6 +744,7 @@ static int run_remote_server(
 			struct app_rfdc_remote_packet packet = {0};
 			struct app_rfdc_remote_endpoint *endpoint = NULL;
 			u64 response = 0;
+			uint16_t status = APP_RFDC_REMOTE_STATUS_OK;
 
 			if ((poll_fds[i].revents & POLLIN) == 0)
 				continue;
@@ -725,40 +762,63 @@ static int run_remote_server(
 				continue;
 			}
 
-			printf("[ctrl-rx] port=%u seq=%u sid=0x%02x addr=0x%04x data=0x%08x\n",
+			printf("[ctrl-rx] port=%u seq=%u sid=0x%02x cmd=0x%04x flags=0x%02x target=0x%02x arg0=0x%08x arg1=0x%08x arg2=0x%08x\n",
 			       endpoint->port,
 			       packet.seq,
 			       packet.sid,
-			       packet.addr,
-			       packet.data);
+			       packet.cmd_id,
+			       packet.flags,
+			       packet.target,
+			       packet.arg0,
+			       packet.arg1,
+			       packet.arg2);
 
-			if (packet.addr == APP_RFDC_SET_READBACK_ADDR)
-				response = handle_readback(dev, ctrl, &state, packet.data);
-			else
-				response = handle_set_command(dev, ctrl, &state, packet.addr, packet.data);
+			switch (packet.cmd_id) {
+			case APP_RFDC_REMOTE_CMD_NOP:
+				response = 0;
+				break;
+			case APP_RFDC_REMOTE_CMD_GET_VERSION:
+				response = 0x00010000ULL;
+				break;
+			case APP_RFDC_REMOTE_CMD_READ_REG:
+				response = handle_readback(dev, ctrl, &state, packet.arg0);
+				break;
+			case APP_RFDC_REMOTE_CMD_WRITE_REG:
+				response = handle_set_command(dev, ctrl, &state, packet.arg0, packet.arg1);
+				break;
+			default:
+				status = APP_RFDC_REMOTE_STATUS_BAD_CMD;
+				response = 0;
+				break;
+			}
+			if (response == UINT64_MAX)
+				status = APP_RFDC_REMOTE_STATUS_DENIED;
 
-			ret = app_rfdc_remote_send_response(endpoint, &packet, response);
+			ret = app_rfdc_remote_send_response(endpoint, &packet, status, response);
 			if (ret != 0) {
 				fprintf(stderr,
 					"remote send failed on port %u: %s\n",
 					endpoint->port,
 					strerror(-ret));
 			} else {
-				printf("[ctrl-tx] port=%u seq=%u sid=0x%02x value=0x%016llx\n",
+				printf("[ctrl-tx] port=%u seq=%u sid=0x%02x status=0x%04x value=0x%016llx\n",
 				       endpoint->port,
 				       packet.seq,
 				       packet.sid,
+				       status,
 				       (unsigned long long)response);
 			}
 
-			if (response == UINT64_MAX) {
+			if (status != APP_RFDC_REMOTE_STATUS_OK) {
 				fprintf(stderr,
-					"[ctrl-err] port=%u seq=%u sid=0x%02x addr=0x%04x data=0x%08x\n",
+					"[ctrl-err] port=%u seq=%u sid=0x%02x cmd=0x%04x arg0=0x%08x arg1=0x%08x status=0x%04x\n",
 					endpoint->port,
 					packet.seq,
 					packet.sid,
-					packet.addr,
-					packet.data);
+					packet.cmd_id,
+					packet.arg0,
+					packet.arg1,
+					status);
 			}
 		}
 	}
@@ -779,6 +839,9 @@ int main(int argc, char **argv)
 		usage(argv[0]);
 		return 1;
 	}
+
+	if (check_hardware_auth(&args) != 0)
+		return 1;
 
 	if (!args.skip_lmk_init) {
 		if (init_lmk04828(&args) != 0)

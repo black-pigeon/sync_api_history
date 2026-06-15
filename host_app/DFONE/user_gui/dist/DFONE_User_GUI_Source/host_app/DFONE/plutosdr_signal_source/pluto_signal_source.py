@@ -15,7 +15,7 @@ from typing import Optional
 import numpy as np
 
 
-DAC_FULL_SCALE = 2**14
+DAC_FULL_SCALE = 2**16
 
 
 @dataclass

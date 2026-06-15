@@ -1,0 +1,12 @@
+diff --git a/arch/arm64/configs/xilinx_zynqmp_defconfig b/arch/arm64/configs/xilinx_zynqmp_defconfig
+index 42346c936..9acae554e 100644
+--- a/arch/arm64/configs/xilinx_zynqmp_defconfig
++++ b/arch/arm64/configs/xilinx_zynqmp_defconfig
+@@ -206,6 +206,7 @@ CONFIG_I2C_XILINX=y
+ CONFIG_I2C_SLAVE=y
+ CONFIG_I2C_SLAVE_EEPROM=y
+ CONFIG_SPI=y
++CONFIG_SPI_SPIDEV=y
+ CONFIG_SPI_CADENCE=y
+ CONFIG_SPI_XILINX=y
+ CONFIG_SPI_ZYNQMP_GQSPI=y

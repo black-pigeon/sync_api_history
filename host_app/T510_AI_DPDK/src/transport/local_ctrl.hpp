@@ -12,6 +12,12 @@
 
 
 #define SR_CORE_READBACK 0x0030
+#define SDR_CTRL_PACKET_BYTES 32u
+#define SDR_CTRL_CMD_NOP 0x0000u
+#define SDR_CTRL_CMD_GET_VERSION 0x0001u
+#define SDR_CTRL_CMD_WRITE_REG 0x0002u
+#define SDR_CTRL_CMD_READ_REG 0x0003u
+#define SDR_CTRL_STATUS_OK 0x0000u
 
 using namespace sdr::core;
 
@@ -35,6 +41,27 @@ typedef struct
     
 } sdr_header_t;
 
+typedef struct
+{
+    sdr_header_t hdr;
+    uint16_t cmd_id;
+    uint8_t flags;
+    uint8_t target;
+    uint32_t arg0;
+    uint32_t arg1;
+    uint32_t arg2;
+} sdr_ctrl_packet_t;
+
+typedef struct
+{
+    sdr_header_t hdr;
+    uint16_t cmd_id;
+    uint16_t status;
+    uint32_t value0;
+    uint32_t value1;
+    uint32_t value2;
+} sdr_resp_packet_t;
+
 
 
 
@@ -52,7 +79,7 @@ public:
 
     void serialize_hdr(uint32_t * buf, sdr_header_t &  hdr);
     void deserialize_hdr(uint32_t * buf, sdr_header_t &  hdr);
-    void send_pkt(uint32_t addr, uint32_t data);
+    void send_pkt(uint16_t cmd_id, uint8_t flags, uint8_t target, uint32_t arg0, uint32_t arg1, uint32_t arg2);
     uint64_t wait_for_ack(bool read_back);
 
 

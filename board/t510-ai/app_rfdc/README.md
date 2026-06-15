@@ -71,7 +71,7 @@ LMK 部分现在也接进了应用层 GPIO 控制：
 - [sdr_ctrl.c](sdr_ctrl.c)
   - `axi_center_control` 的 `/dev/mem` 映射和控制
 - [remote_ctrl.c](remote_ctrl.c)
-  - control port 的 24 字节 UDP 协议
+  - control port 的 32 字节固定 UDP 协议
 - [remote_regs.h](remote_regs.h)
   - 上下位机共用的控制地址定义
 - [app_gpio.c](app_gpio.c)
@@ -153,7 +153,43 @@ export APP_RFDC_GPIOCHIP=/dev/gpiochip1
 
 - `PACKET_TYPE_CTRL = 0x5501`
 - `PACKET_TYPE_RESP = 0x5502`
-- 包长固定 `24` 字节
+- 包长固定 `32` 字节
+
+32 字节控制包字段：
+
+```text
+offset  size  field
+0       8     header: magic_type[63:48], seq[47:32], sid[31:24], length[23:0]
+8       8     timestamp
+16      2     cmd_id
+18      1     flags
+19      1     target
+20      4     arg0
+24      4     arg1
+28      4     arg2
+```
+
+当前命令：
+
+- `0x0000` NOP
+- `0x0001` GET_VERSION
+- `0x0002` WRITE_REG: `arg0=addr`, `arg1=data`
+- `0x0003` READ_REG: `arg0=readback selector`
+
+32 字节响应包字段：
+
+```text
+offset  size  field
+0       8     header: magic_type=0x5502, seq, sid, length=32
+8       8     timestamp
+16      2     cmd_id
+18      2     status
+20      4     value0
+24      4     value1
+28      4     value2
+```
+
+`value0/value1` 组成 64 位 readback 返回值，`status=0` 表示成功。
 
 ## 当前已经接通的控制项
 

@@ -65,6 +65,17 @@ python3 pluto_signal_source.py \
   --scale 0.7
 ```
 
+```bash
+python3 pluto_signal_source.py  \
+   --uri ip:192.168.1.10   \
+   --mode droneid   \
+   --freq-mhz 2400   \
+   --droneid-frame-period-s 0.0   \
+   --gain-db -0   \
+   --scale 0.8
+
+```
+
 `droneid` 模式默认采样率为 `61.44 MSPS`、TX RF bandwidth 为 `56 MHz`，使用 15 kHz 子载波间隔、601 个有效载波、ZC root `600` 和 `147`。有效占用带宽约为：
 
 ```text

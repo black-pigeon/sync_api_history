@@ -1,0 +1,6 @@
+ M arch/arm64/configs/xilinx_zynqmp_defconfig
+ M drivers/misc/Kconfig
+ M drivers/misc/Makefile
+ M drivers/mtd/spi-nor/sysfs.c
+ M drivers/nvmem/zynqmp_nvmem.c
+?? drivers/misc/my_axi_dma/

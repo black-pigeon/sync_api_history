@@ -16,6 +16,8 @@ if [ -d "${dst}/.git" ]; then
 		target="refs/remotes/origin/${ref}"
 	elif git -C "${dst}" fetch --force --depth 1 --no-tags origin "refs/tags/${ref}:refs/tags/${ref}" 2>/dev/null; then
 		target="refs/tags/${ref}"
+	elif git -C "${dst}" rev-parse --verify "${ref}^{commit}" >/dev/null 2>&1; then
+		target="${ref}"
 	else
 		echo "error: ref '${ref}' not found in ${url}" >&2
 		exit 1

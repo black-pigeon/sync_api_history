@@ -27,12 +27,20 @@ function Invoke-CMakeBuild {
         [string]$SourceDir,
         [string]$BuildDir,
         [string[]]$ConfigureArgs,
-        [string[]]$Targets
+        [string[]]$Targets,
+        [switch]$RetryConfigureOnce
     )
 
     cmake -S $SourceDir -B $BuildDir -G $Generator -A $Arch @ConfigureArgs
     if ($LASTEXITCODE -ne 0) {
-        throw "CMake configure failed for $BuildDir"
+        if ($RetryConfigureOnce) {
+            Write-Warning "CMake configure failed for $BuildDir; removing this build directory and retrying once."
+            Remove-Item $BuildDir -Recurse -Force -ErrorAction SilentlyContinue
+            cmake -S $SourceDir -B $BuildDir -G $Generator -A $Arch @ConfigureArgs
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "CMake configure failed for $BuildDir"
+        }
     }
     foreach ($Target in $Targets) {
         cmake --build $BuildDir --config $Config --target $Target
@@ -106,8 +114,22 @@ if (-not (Test-Path $Toolchain)) {
     throw "vcpkg toolchain file was not found: $Toolchain"
 }
 
+$VcpkgExe = Join-Path $VcpkgRoot "vcpkg.exe"
+$GuiSourceDir = Join-Path $ProjectDir "user_gui"
+if (Test-Path (Join-Path $GuiSourceDir "vcpkg.json")) {
+    Push-Location $GuiSourceDir
+    try {
+        & $VcpkgExe x-update-baseline --add-initial-baseline
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "vcpkg baseline update failed; continuing with existing manifest."
+        }
+    } finally {
+        Pop-Location
+    }
+}
+
 Invoke-CMakeBuild `
-    -SourceDir (Join-Path $ProjectDir "user_gui") `
+    -SourceDir $GuiSourceDir `
     -BuildDir $AppsBuildDir `
     -ConfigureArgs @(
         "-DCMAKE_TOOLCHAIN_FILE=$Toolchain",
@@ -117,7 +139,8 @@ Invoke-CMakeBuild `
         "-DDFONE_USER_STATIC_GLEW=ON",
         "-DDFONE_USER_PACKAGE_RUNTIME_DEPS=OFF"
     ) `
-    -Targets @("dfone_user_cli", "dfone_user_gui")
+    -Targets @("dfone_user_cli", "dfone_user_gui") `
+    -RetryConfigureOnce
 
 $AppsDir = Join-Path $PackageDir "apps"
 Copy-IfExists (Join-Path $AppsBuildDir "$Config\dfone_user_cli.exe") $AppsDir

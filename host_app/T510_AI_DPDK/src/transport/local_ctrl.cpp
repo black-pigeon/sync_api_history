@@ -12,6 +12,8 @@ local_ctrl::local_ctrl(zero_copy_if::sptr& xport, uint32_t sid)
         ,_sid(sid)
         ,_tx_seq(0)
         ,_rx_seq(0)
+        ,_rx_buf_len(8)
+        ,_tx_buf_len(8)
         ,_send_buf(new uint32_t[8])
         ,_recv_buf(new uint32_t[8]){
     set_tick_rate(1.0);
@@ -51,19 +53,19 @@ local_ctrl::~local_ctrl() {
 
 void local_ctrl::poke32(uint32_t addr, uint32_t data) {
     std::lock_guard<std::mutex> lock(_transaction_mutex);
-    send_pkt(addr, data);
+    send_pkt(SDR_CTRL_CMD_WRITE_REG, 0x02, 0x00, addr, data, 0);
     wait_for_ack(false);
 }
 
 uint32_t local_ctrl::peek32(uint32_t addr) {
     std::lock_guard<std::mutex> lock(_transaction_mutex);
-    send_pkt(SR_CORE_READBACK, addr);
+    send_pkt(SDR_CTRL_CMD_READ_REG, 0x01, 0x00, addr, 0, 0);
     return wait_for_ack(true);
 }
 
 uint64_t local_ctrl::peek64(uint32_t addr) {
     std::lock_guard<std::mutex> lock(_transaction_mutex);
-    send_pkt(SR_CORE_READBACK, addr);
+    send_pkt(SDR_CTRL_CMD_READ_REG, 0x01, 0x00, addr, 0, 0);
     return wait_for_ack(true);
 }
 
@@ -84,18 +86,22 @@ void local_ctrl::deserialize_hdr(uint32_t * buf, sdr_header_t &  hdr){
 }
 
 
-void local_ctrl::send_pkt(uint32_t addr, uint32_t data) {
+void local_ctrl::send_pkt(uint16_t cmd_id, uint8_t flags, uint8_t target, uint32_t arg0, uint32_t arg1, uint32_t arg2) {
     sdr_header_t packet_info;
     packet_info.magic_type = PACKET_TYPE_CTRL;
     packet_info.seq = _tx_seq;
     packet_info.sid = _sid;
-    packet_info.packet_len = 24;
+    packet_info.packet_len = SDR_CTRL_PACKET_BYTES;
     packet_info.timestamp = 0x00;
 
     serialize_hdr(_send_buf, packet_info);
 
-    _send_buf[4] = data;
-    _send_buf[5] = addr;
+    _send_buf[4] = (static_cast<uint32_t>(target) << 24)
+                 | (static_cast<uint32_t>(flags) << 16)
+                 | static_cast<uint32_t>(cmd_id);
+    _send_buf[5] = arg0;
+    _send_buf[6] = arg1;
+    _send_buf[7] = arg2;
 
     managed_send_buffer::sptr send_buffer = _xport->get_send_buff();
     if(send_buffer){
@@ -124,7 +130,10 @@ uint64_t local_ctrl::wait_for_ack(bool read_back) {
             continue;
         }
 
-        std::memcpy(_recv_buf, recv_buffer->cast<void*>(), recv_buffer->size());
+        const std::size_t copy_bytes =
+            std::min<std::size_t>(recv_buffer->size(), static_cast<std::size_t>(_rx_buf_len) * sizeof(uint32_t));
+        std::memset(_recv_buf, 0, static_cast<std::size_t>(_rx_buf_len) * sizeof(uint32_t));
+        std::memcpy(_recv_buf, recv_buffer->cast<void*>(), copy_bytes);
         deserialize_hdr(_recv_buf, packet_info);
         saw_any_packet = true;
         last_magic = packet_info.magic_type;
@@ -143,12 +152,28 @@ uint64_t local_ctrl::wait_for_ack(bool read_back) {
             ignored_packets++;
             continue;
         }
+        if (packet_info.packet_len != SDR_CTRL_PACKET_BYTES || recv_buffer->size() < SDR_CTRL_PACKET_BYTES) {
+            ignored_packets++;
+            continue;
+        }
+        const uint16_t resp_cmd = static_cast<uint16_t>(_recv_buf[4] & 0xffffu);
+        const uint16_t resp_status = static_cast<uint16_t>((_recv_buf[4] >> 16) & 0xffffu);
+        (void)resp_cmd;
+        if (resp_status != SDR_CTRL_STATUS_OK) {
+            std::fprintf(stderr,
+                "[local_ctrl] command failed: seq=%u sid=0x%02x status=0x%04x cmd=0x%04x\n",
+                packet_info.seq,
+                packet_info.sid,
+                resp_status,
+                resp_cmd);
+            return 0;
+        }
 
         _timestamp = packet_info.timestamp;
         _rx_seq = packet_info.seq;
         if (read_back) {
-            uint64_t lo = _recv_buf[4];
-            uint64_t hi = _recv_buf[5];
+            uint64_t lo = _recv_buf[5];
+            uint64_t hi = _recv_buf[6];
             return ((hi << 32) | lo);
         }
         return 0;

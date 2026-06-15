@@ -372,6 +372,11 @@ $(BSP_STAMP): $(HARDWARE_FILE) $(EMBEDDEDSW_FETCH_STAMP) scripts/build_zynqmp_bs
 	touch $@
 
 $(FSBL_ELF): $(BSP_STAMP)
+	if [ ! -d "$(BUILD_DIR)/sdk/hw_0/zynqmp_fsbl" ]; then \
+		rm -f "$(BSP_STAMP)"; \
+		$(MAKE) BOARD="$(BOARD)" "$@"; \
+		exit $$?; \
+	fi
 	test -n "$(VIVADO_SETTINGS)"
 	source "$(VIVADO_SETTINGS)" && command -v aarch64-none-elf-gcc >/dev/null && \
 		$(MAKE) -C "$(BUILD_DIR)/sdk/hw_0/zynqmp_fsbl" clean all
@@ -379,6 +384,11 @@ $(FSBL_ELF): $(BSP_STAMP)
 	cp "$(BUILD_DIR)/sdk/hw_0/zynqmp_fsbl/executable.elf" "$@"
 
 $(PMUFW_ELF): $(BSP_STAMP)
+	if [ ! -d "$(BUILD_DIR)/sdk/hw_0/zynqmp_pmufw" ]; then \
+		rm -f "$(BSP_STAMP)"; \
+		$(MAKE) BOARD="$(BOARD)" "$@"; \
+		exit $$?; \
+	fi
 	test -n "$(VIVADO_SETTINGS)"
 	source "$(VIVADO_SETTINGS)" && command -v mb-gcc >/dev/null && \
 		$(MAKE) -C "$(BUILD_DIR)/sdk/hw_0/zynqmp_pmufw" clean all

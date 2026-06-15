@@ -4,6 +4,8 @@ project(dfone_host LANGUAGES CXX)
 include(GNUInstallDirs)
 find_package(Threads REQUIRED)
 
+option(DFONE_BUILD_SHARED "Build dfone_host as a shared library" OFF)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -58,7 +60,12 @@ set(DFONE_PUBLIC_HOST_SOURCES
     src/transport/stream_client.cpp
 )
 
-add_library(dfone_host STATIC
+set(DFONE_HOST_LIBRARY_TYPE STATIC)
+if (DFONE_BUILD_SHARED)
+    set(DFONE_HOST_LIBRARY_TYPE SHARED)
+endif()
+
+add_library(dfone_host ${DFONE_HOST_LIBRARY_TYPE}
     ${DFONE_PUBLIC_HOST_SOURCES}
 )
 
@@ -71,6 +78,12 @@ target_include_directories(dfone_host
 )
 
 dfone_target_warnings(dfone_host)
+
+if (DFONE_BUILD_SHARED)
+    target_compile_definitions(dfone_host PRIVATE DFONE_BUILDING_LIBRARY)
+else()
+    target_compile_definitions(dfone_host PUBLIC DFONE_STATIC)
+endif()
 
 if (WIN32)
     target_link_libraries(dfone_host PUBLIC ws2_32)
@@ -100,7 +113,7 @@ if (DFONE_NEEDS_FACTORY_HOST)
             ${CMAKE_CURRENT_SOURCE_DIR}/factory/include
     )
 
-    target_compile_definitions(dfone_factory_host PUBLIC DFONE_FACTORY_HOST)
+    target_compile_definitions(dfone_factory_host PUBLIC DFONE_FACTORY_HOST DFONE_STATIC)
     dfone_target_warnings(dfone_factory_host)
 
     if (WIN32)

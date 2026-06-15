@@ -5,6 +5,18 @@
 	aliases {
 		spi0 = &spi0;
 	};
+
+	chosen {
+		bootargs = "console=ttyPS0,115200 earlycon=cdns,mmio,0xff000000 root=/dev/ram0 rw clk_ignore_unused mem=1024M";
+	};
+
+	/delete-node/ memory;
+
+	/* Keep Linux in low 1 GiB; leave 0x40000000-0x7fffffff for IQ capture. */
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x0 0x0 0x40000000>;
+	};
 };
 
 &gem0 {

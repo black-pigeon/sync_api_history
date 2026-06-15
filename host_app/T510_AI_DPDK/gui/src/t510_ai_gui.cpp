@@ -8,8 +8,21 @@
 
 #include "t510_ai_gui_app.hpp"
 
+#include <cerrno>
+#include <arpa/inet.h>
 #include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
 #include <functional>
+#include <ifaddrs.h>
+#include <limits>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#include <sstream>
+#include <stdexcept>
+#include <string>
 
 namespace {
 
@@ -24,6 +37,148 @@ struct gui_cleanup_guard
         }
     }
 };
+
+void set_env_or_throw(const char* name, const std::string& value)
+{
+    if (setenv(name, value.c_str(), 1) != 0) {
+        throw std::runtime_error(std::string("setenv failed: ") + name);
+    }
+}
+
+void set_env_u32_or_throw(const char* name, uint32_t value)
+{
+    set_env_or_throw(name, std::to_string(value));
+}
+
+bool write_text_file(const char* path, const std::string& text)
+{
+    std::ofstream out(path);
+    if (!out) {
+        return false;
+    }
+    out << text;
+    return static_cast<bool>(out);
+}
+
+bool read_u32_file(const char* path, uint32_t& value)
+{
+    std::ifstream in(path);
+    unsigned long long parsed = 0;
+    if (!(in >> parsed) || parsed > std::numeric_limits<uint32_t>::max()) {
+        return false;
+    }
+    value = static_cast<uint32_t>(parsed);
+    return true;
+}
+
+std::string find_remote_mac_in_arp_cache(const std::string& remote_ip)
+{
+    std::ifstream in("/proc/net/arp");
+    std::string line;
+
+    std::getline(in, line);
+    while (std::getline(in, line)) {
+        std::istringstream row(line);
+        std::string ip;
+        std::string hw_type;
+        std::string flags;
+        std::string mac;
+        if (!(row >> ip >> hw_type >> flags >> mac)) {
+            continue;
+        }
+        if (ip == remote_ip && mac != "00:00:00:00:00:00") {
+            return mac;
+        }
+    }
+    return {};
+}
+
+std::string basename_from_path(const std::string& path)
+{
+    const std::size_t slash = path.find_last_of('/');
+    if (slash == std::string::npos) {
+        return path;
+    }
+    return path.substr(slash + 1u);
+}
+
+std::string find_iface_by_ipv4(const std::string& local_ip)
+{
+    struct ifaddrs* ifaddr = nullptr;
+    std::string iface;
+
+    if (getifaddrs(&ifaddr) != 0) {
+        return {};
+    }
+
+    for (struct ifaddrs* ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next) {
+        char ip[INET_ADDRSTRLEN] = {};
+        if (ifa->ifa_name == nullptr || ifa->ifa_addr == nullptr ||
+            ifa->ifa_addr->sa_family != AF_INET) {
+            continue;
+        }
+        const auto* sin = reinterpret_cast<const struct sockaddr_in*>(ifa->ifa_addr);
+        if (inet_ntop(AF_INET, &sin->sin_addr, ip, sizeof(ip)) != nullptr &&
+            local_ip == ip) {
+            iface = ifa->ifa_name;
+            break;
+        }
+    }
+
+    freeifaddrs(ifaddr);
+    return iface;
+}
+
+std::string find_pci_by_iface(const std::string& iface)
+{
+    char target[512] = {};
+    const std::string path = "/sys/class/net/" + iface + "/device";
+    const ssize_t len = readlink(path.c_str(), target, sizeof(target) - 1u);
+    if (len <= 0) {
+        return {};
+    }
+    target[len] = '\0';
+    return basename_from_path(target);
+}
+
+void prepare_dpdk_runtime_or_throw(const t510_ai_gui::app_model& model)
+{
+    const std::string iova_mode = model.dpdk_iova_mode == 0 ? "va" : "pa";
+    std::string pci_addr = model.dpdk_pci_addr;
+    std::string remote_mac = model.dpdk_remote_mac;
+    if (model.dpdk_auto_pci) {
+        const std::string iface = find_iface_by_ipv4(model.dpdk_local_ip);
+        const std::string auto_pci = iface.empty() ? std::string() : find_pci_by_iface(iface);
+        if (auto_pci.empty()) {
+            throw std::runtime_error("failed to resolve DPDK PCI from Local IP; disable Auto PCI or check host IP");
+        }
+        pci_addr = auto_pci;
+    }
+    if (remote_mac.empty()) {
+        remote_mac = find_remote_mac_in_arp_cache(model.remote_ip);
+    }
+
+    set_env_or_throw("IQ_TAXI_DPDK_PCI_ADDR", pci_addr);
+    set_env_or_throw("IQ_TAXI_DPDK_LOCAL_IP", model.dpdk_local_ip);
+    set_env_or_throw("IQ_TAXI_DPDK_CORELIST", model.dpdk_corelist);
+    set_env_or_throw("IQ_TAXI_DPDK_IOVA_MODE", iova_mode);
+    set_env_u32_or_throw("IQ_TAXI_DPDK_MTU", model.dpdk_mtu);
+    set_env_u32_or_throw("IQ_TAXI_DPDK_NUM_MBUFS", model.dpdk_num_mbufs);
+    set_env_or_throw("IQ_TAXI_DPDK_NO_HUGE", model.dpdk_no_huge ? "1" : "0");
+    set_env_or_throw("IQ_TAXI_DPDK_REMOTE_MAC", remote_mac);
+
+    if (!model.dpdk_no_huge) {
+        if (std::system("mkdir -p /mnt/huge && mountpoint -q /mnt/huge || mount -t hugetlbfs nodev /mnt/huge") != 0) {
+            throw std::runtime_error("failed to mount /mnt/huge; run the GUI with sudo or use tools/run_t510_ai_gui_dpdk.sh");
+        }
+        uint32_t current_hugepages = 0;
+        if ((!read_u32_file("/proc/sys/vm/nr_hugepages", current_hugepages) ||
+             current_hugepages < model.dpdk_hugepages) &&
+            !write_text_file("/proc/sys/vm/nr_hugepages", std::to_string(model.dpdk_hugepages) + "\n")) {
+            throw std::runtime_error("failed to reserve hugepages; run the GUI with sudo or use tools/run_t510_ai_gui_dpdk.sh");
+        }
+    }
+}
 
 } // namespace
 
@@ -264,17 +419,35 @@ int main()
         ImGui::PushItemWidth(200.0f);
         ImGui::TextColored(ImVec4(0.55f, 0.86f, 0.98f, 1.0f), "Device");
         ImGui::InputText("Remote IP", model.remote_ip, sizeof(model.remote_ip));
+        ImGui::SeparatorText("DPDK");
+        ImGui::BeginDisabled(connected_snapshot || action_busy_snapshot);
+        ImGui::Checkbox("Auto PCI", &model.dpdk_auto_pci);
+        ImGui::BeginDisabled(model.dpdk_auto_pci);
+        ImGui::InputText("PCI", model.dpdk_pci_addr, sizeof(model.dpdk_pci_addr));
+        ImGui::EndDisabled();
+        ImGui::InputText("Local IP", model.dpdk_local_ip, sizeof(model.dpdk_local_ip));
+        ImGui::InputText("Remote MAC", model.dpdk_remote_mac, sizeof(model.dpdk_remote_mac));
+        ImGui::InputText("Cores", model.dpdk_corelist, sizeof(model.dpdk_corelist));
+        const char* iova_modes[] = {"VA", "PA"};
+        ImGui::Combo("IOVA", &model.dpdk_iova_mode, iova_modes, 2);
+        ImGui::InputScalar("Hugepages", ImGuiDataType_U32, &model.dpdk_hugepages);
+        ImGui::InputScalar("MTU", ImGuiDataType_U32, &model.dpdk_mtu);
+        ImGui::InputScalar("Mbufs", ImGuiDataType_U32, &model.dpdk_num_mbufs);
+        ImGui::Checkbox("No Huge", &model.dpdk_no_huge);
+        ImGui::EndDisabled();
 
         if (!connected_snapshot) {
             if (ImGui::Button("Connect", ImVec2(-1.0f, 0.0f)) && !action_busy_snapshot) {
-                const std::string remote_ip = model.remote_ip;
+                const app_model connect_model = model;
+                const std::string remote_ip = connect_model.remote_ip;
                 {
                     std::lock_guard<std::mutex> lock(state.mutex);
                     state.status = "Connecting...";
                     state.last_error.clear();
                 }
-                action_worker.start([&, remote_ip]() {
+                action_worker.start([&, remote_ip, connect_model]() {
                     try {
+                        prepare_dpdk_runtime_or_throw(connect_model);
                         auto local_device = std::make_shared<t510_ai::t510_ai_dpdk_device>(remote_ip);
                         if (!local_device->is_ready()) {
                             throw std::runtime_error("device init failed");
@@ -602,7 +775,7 @@ int main()
 
         ImGui::BeginDisabled(
             action_busy_snapshot || streaming_snapshot || recording_snapshot || draining_snapshot || !device_ready_snapshot || !impl_ready_snapshot);
-        if (ImGui::Button("Start Stream (4MB Loop)", ImVec2(-1.0f, 0.0f)) && !action_busy_snapshot && device_ready_snapshot && impl_ready_snapshot
+        if (ImGui::Button("Start Stream", ImVec2(-1.0f, 0.0f)) && !action_busy_snapshot && device_ready_snapshot && impl_ready_snapshot
             && !streaming_snapshot && !recording_snapshot && !draining_snapshot) {
             std::shared_ptr<t510_ai::t510_ai_dpdk_device> local_device;
             t510_ai::t510_ai_impl::sptr local_impl;

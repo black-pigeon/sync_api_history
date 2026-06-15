@@ -71,10 +71,15 @@ fi
 # Persistent overrides are stored on the SD boot partition under /boot/network/*.conf,
 # because the rootfs is an initramfs and runtime edits under /etc do not survive reboot.
 
-mkdir -p "${TARGET_DIR}/etc/network" "${TARGET_DIR}/etc/init.d" "${TARGET_DIR}/usr/local/bin" "${TARGET_DIR}/usr/local/lib" "${TARGET_DIR}/usr/bin"
+mkdir -p "${TARGET_DIR}/etc/network" "${TARGET_DIR}/etc/init.d" "${TARGET_DIR}/usr/local/bin" "${TARGET_DIR}/usr/local/lib" "${TARGET_DIR}/usr/bin" "${TARGET_DIR}/usr/sbin" "${TARGET_DIR}/etc/t510-ai"
 
 # Remove retired helpers so incremental rootfs rebuilds do not keep stale binaries.
 rm -f "${TARGET_DIR}/usr/bin/set_eth_params"
+chmod +x "${TARGET_DIR}/usr/bin/t510-ai-auth" 2>/dev/null || true
+chmod +x "${TARGET_DIR}/usr/bin/t510-ai-eeprom-i2c" 2>/dev/null || true
+chmod 0644 "${TARGET_DIR}/etc/t510-ai/auth-public.pem" 2>/dev/null || true
+chmod +x "${TARGET_DIR}/usr/sbin/t510-ai-factoryd" 2>/dev/null || true
+chmod +x "${TARGET_DIR}/etc/init.d/S92t510-ai-factoryd" 2>/dev/null || true
 
 cat > "${TARGET_DIR}/etc/network/interfaces" <<'EOF'
 auto lo

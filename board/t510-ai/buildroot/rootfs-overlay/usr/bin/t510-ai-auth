@@ -1,0 +1,466 @@
+#!/bin/sh
+
+set -eu
+
+AUTH_FORMAT="t510-ai-hardware-auth-v1"
+AUTH_VENDOR="microphase"
+AUTH_PRODUCT="t510-ai"
+DEFAULT_PUBLIC_KEY="/etc/t510-ai/auth-public.pem"
+I2C_EEPROM_GLOB="/sys/bus/i2c/devices/*/eeprom"
+NVMEM_EEPROM_GLOB="/sys/bus/nvmem/devices/*/nvmem"
+I2C_DEVICE_GLOB="/sys/bus/i2c/devices/*-00[0-9a-f][0-9a-f]"
+EEPROM_I2C_HELPER="/usr/bin/t510-ai-eeprom-i2c"
+QSPI_SPI_NOR_GLOB="/sys/bus/spi/devices/*/spi-nor"
+ZYNQMP_NVMEM_GLOB="/sys/bus/nvmem/devices/zynqmp-nvmem*/nvmem"
+NVMEM_GLOB="/sys/bus/nvmem/devices/*/nvmem"
+ZYNQMP_NVMEM_COMPATIBLE="xlnx,zynqmp-nvmem-fw"
+ZYNQMP_DNA_BLOCK_SIZE=12
+ZYNQMP_DNA_BLOCK_SKIP=1
+ZYNQMP_DNA_BLOCK_COUNT=1
+ZYNQMP_DNA_HEX_LEN=24
+MAX_AUTH_BYTES=4096
+
+PUBLIC_KEY="${T510_AI_AUTH_PUBLIC_KEY:-${DEFAULT_PUBLIC_KEY}}"
+EEPROM_PATH="${T510_AI_AUTH_EEPROM:-}"
+COMMAND="check"
+INPUT_FILE=""
+
+usage() {
+	cat <<EOF
+Usage: t510-ai-auth [--check|--show|--key-material] [--eeprom <path>] [--pubkey <path>]
+       t510-ai-auth --write <auth.txt|-> [--eeprom <path>] [--pubkey <path>]
+EOF
+}
+
+die() {
+	echo "t510-ai-auth: $*" >&2
+	exit 1
+}
+
+trim() {
+	sed 's/^[[:space:]]*//;s/[[:space:]]*$//'
+}
+
+normalize_hex() {
+	tr '[:upper:]' '[:lower:]' | tr -cd '0-9a-f'
+}
+
+hex_is_constant() {
+	local value="$1"
+
+	[ -n "${value}" ] || return 0
+	printf '%s\n' "${value}" | grep -Eq '^[0]+$|^[f]+$'
+}
+
+find_qspi_unique_id() {
+	local path value
+
+	if [ -n "${T510_AI_AUTH_QSPI_UID:-}" ]; then
+		printf '%s\n' "${T510_AI_AUTH_QSPI_UID}" | normalize_hex
+		return 0
+	fi
+
+	for path in ${QSPI_SPI_NOR_GLOB}/unique_id; do
+		[ -r "${path}" ] || continue
+		value="$(cat "${path}" 2>/dev/null | normalize_hex)"
+		hex_is_constant "${value}" && continue
+		printf '%s\n' "${value}"
+		return 0
+	done
+
+	return 1
+}
+
+bytes_to_hex() {
+	od -An -tx1 -v | tr -d ' \n'
+}
+
+file_contains() {
+	local path="$1"
+	local needle="$2"
+
+	[ -r "${path}" ] || return 1
+	grep -q "${needle}" "${path}" 2>/dev/null
+}
+
+nvmem_path_is_zynqmp() {
+	local path="$1"
+	local dir
+
+	case "${path}" in
+		*/zynqmp-nvmem*/*) return 0 ;;
+	esac
+
+	dir="$(dirname "${path}")"
+	file_contains "${dir}/device/of_node/compatible" "${ZYNQMP_NVMEM_COMPATIBLE}"
+}
+
+try_read_dna() {
+	local path="$1"
+	local value
+
+	[ -r "${path}" ] || return 1
+	value="$(dd if="${path}" bs="${ZYNQMP_DNA_BLOCK_SIZE}" skip="${ZYNQMP_DNA_BLOCK_SKIP}" count="${ZYNQMP_DNA_BLOCK_COUNT}" 2>/dev/null | bytes_to_hex)"
+	[ "${#value}" -eq "${ZYNQMP_DNA_HEX_LEN}" ] || return 1
+	hex_is_constant "${value}" && return 1
+	printf '%s\n' "${value}"
+	return 0
+}
+
+find_zynqmp_dna() {
+	local path value
+
+	if [ -n "${T510_AI_AUTH_ZYNQMP_DNA:-}" ]; then
+		printf '%s\n' "${T510_AI_AUTH_ZYNQMP_DNA}" | normalize_hex
+		return 0
+	fi
+
+	for path in ${ZYNQMP_NVMEM_GLOB}; do
+		value="$(try_read_dna "${path}" 2>/dev/null || true)"
+		[ -n "${value}" ] || continue
+		printf '%s\n' "${value}"
+		return 0
+	done
+
+	for path in ${NVMEM_GLOB}; do
+		nvmem_path_is_zynqmp "${path}" || continue
+		value="$(try_read_dna "${path}" 2>/dev/null || true)"
+		[ -n "${value}" ] || continue
+		printf '%s\n' "${value}"
+		return 0
+	done
+
+	return 1
+}
+
+board_id() {
+	local qspi_uid="$1"
+	local dna="$2"
+
+	{
+		printf 't510-ai-board-id-v1\n'
+		printf 'qspi_unique_id=%s\n' "${qspi_uid}"
+		printf 'zynqmp_dna=%s\n' "${dna}"
+	} | sha256sum | awk '{ print substr($1, 1, 32) }'
+}
+
+find_eeprom() {
+	local path name compatible dir device_bus device_addr
+
+	if [ -n "${EEPROM_PATH}" ]; then
+		case "${EEPROM_PATH}" in
+			i2c:*) ;;
+			*) [ -e "${EEPROM_PATH}" ] || die "EEPROM path not found: ${EEPROM_PATH}" ;;
+		esac
+		printf '%s\n' "${EEPROM_PATH}"
+		return 0
+	fi
+
+	for path in ${I2C_EEPROM_GLOB}; do
+		[ -e "${path}" ] || continue
+		name="$(basename "$(dirname "${path}")")"
+		case "${name}" in
+			*-0050)
+				printf '%s\n' "${path}"
+				return 0
+				;;
+		esac
+	done
+
+	for path in ${I2C_EEPROM_GLOB}; do
+		[ -e "${path}" ] || continue
+		compatible="$(dirname "${path}")/of_node/compatible"
+		if file_contains "${compatible}" "24c"; then
+			printf '%s\n' "${path}"
+			return 0
+		fi
+	done
+
+	for path in ${NVMEM_EEPROM_GLOB}; do
+		[ -e "${path}" ] || continue
+		nvmem_path_is_zynqmp "${path}" && continue
+		dir="$(dirname "${path}")"
+		name="$(basename "${dir}")"
+		case "${name}" in
+			*-0050|*-0050[0-9]*)
+				printf '%s\n' "${path}"
+				return 0
+				;;
+		esac
+	done
+
+	for path in ${NVMEM_EEPROM_GLOB}; do
+		[ -e "${path}" ] || continue
+		nvmem_path_is_zynqmp "${path}" && continue
+		dir="$(dirname "${path}")"
+		if file_contains "${dir}/of_node/compatible" "24c" ||
+		   file_contains "${dir}/device/of_node/compatible" "24c"; then
+			printf '%s\n' "${path}"
+			return 0
+		fi
+	done
+
+	for path in ${I2C_EEPROM_GLOB}; do
+		[ -e "${path}" ] || continue
+		printf '%s\n' "${path}"
+		return 0
+	done
+
+	for path in ${NVMEM_EEPROM_GLOB}; do
+		[ -e "${path}" ] || continue
+		nvmem_path_is_zynqmp "${path}" && continue
+		printf '%s\n' "${path}"
+		return 0
+	done
+
+	for path in ${I2C_DEVICE_GLOB}; do
+		[ -e "${path}" ] || continue
+		name="$(basename "${path}")"
+		case "${name}" in
+			*-0050)
+				device_bus="${name%%-*}"
+				device_addr="0x${name##*-00}"
+				printf 'i2c:%s:%s\n' "${device_bus}" "${device_addr}"
+				return 0
+				;;
+		esac
+	done
+
+	for path in ${I2C_DEVICE_GLOB}; do
+		[ -e "${path}" ] || continue
+		dir="${path}"
+		if file_contains "${dir}/of_node/compatible" "24c" ||
+		   file_contains "${dir}/device/of_node/compatible" "24c"; then
+			name="$(basename "${path}")"
+			device_bus="${name%%-*}"
+			device_addr="0x${name##*-00}"
+			printf 'i2c:%s:%s\n' "${device_bus}" "${device_addr}"
+			return 0
+		fi
+	done
+
+	return 1
+}
+
+eeprom_is_i2c_fallback() {
+	case "$1" in
+		i2c:*:*) return 0 ;;
+	esac
+	return 1
+}
+
+eeprom_i2c_bus() {
+	local spec="$1"
+	spec="${spec#i2c:}"
+	printf '%s\n' "${spec%%:*}"
+}
+
+eeprom_i2c_addr() {
+	local spec="$1"
+	spec="${spec#i2c:}"
+	printf '%s\n' "${spec#*:}"
+}
+
+eeprom_read_raw() {
+	local eeprom="$1"
+	local size="$2"
+
+	if eeprom_is_i2c_fallback "${eeprom}"; then
+		[ -x "${EEPROM_I2C_HELPER}" ] || die "EEPROM I2C helper not found: ${EEPROM_I2C_HELPER}"
+		"${EEPROM_I2C_HELPER}" --read --bus "$(eeprom_i2c_bus "${eeprom}")" --addr "$(eeprom_i2c_addr "${eeprom}")" --size "${size}"
+	else
+		dd if="${eeprom}" bs=1 count="${size}" 2>/dev/null
+	fi
+}
+
+eeprom_write_raw() {
+	local eeprom="$1"
+	local payload="$2"
+
+	if eeprom_is_i2c_fallback "${eeprom}"; then
+		[ -x "${EEPROM_I2C_HELPER}" ] || die "EEPROM I2C helper not found: ${EEPROM_I2C_HELPER}"
+		"${EEPROM_I2C_HELPER}" --write "${payload}" --bus "$(eeprom_i2c_bus "${eeprom}")" --addr "$(eeprom_i2c_addr "${eeprom}")"
+	else
+		[ -w "${eeprom}" ] || die "EEPROM is not writable: ${eeprom}"
+		dd if="${payload}" of="${eeprom}" bs=1 conv=notrunc 2>/dev/null
+	fi
+}
+
+extract_auth_from_eeprom() {
+	local eeprom="$1"
+	local out="$2"
+
+	eeprom_read_raw "${eeprom}" "${MAX_AUTH_BYTES}" |
+		tr '\000\377' '\n\n' |
+		sed '/^$/q' > "${out}"
+
+	[ -s "${out}" ] || return 1
+	return 0
+}
+
+manifest_get() {
+	local file="$1"
+	local key="$2"
+
+	awk -F= -v key="${key}" '$1 == key { print substr($0, length(key) + 2); found = 1 } END { exit found ? 0 : 1 }' "${file}"
+}
+
+build_signed_text() {
+	local file="$1"
+	local out="$2"
+	local format vendor product qspi_uid dna
+
+	format="$(manifest_get "${file}" format | trim)"
+	vendor="$(manifest_get "${file}" vendor | trim)"
+	product="$(manifest_get "${file}" product | trim)"
+	qspi_uid="$(manifest_get "${file}" qspi_unique_id | normalize_hex)"
+	dna="$(manifest_get "${file}" zynqmp_dna | normalize_hex)"
+
+	[ "${format}" = "${AUTH_FORMAT}" ] || die "invalid format: ${format}"
+	[ "${vendor}" = "${AUTH_VENDOR}" ] || die "invalid vendor: ${vendor}"
+	[ "${product}" = "${AUTH_PRODUCT}" ] || die "invalid product: ${product}"
+	[ -n "${qspi_uid}" ] || die "missing qspi_unique_id"
+	[ "${#dna}" -eq 24 ] || die "invalid zynqmp_dna length"
+
+	{
+		printf 'format=%s\n' "${format}"
+		printf 'vendor=%s\n' "${vendor}"
+		printf 'product=%s\n' "${product}"
+		printf 'qspi_unique_id=%s\n' "${qspi_uid}"
+		printf 'zynqmp_dna=%s\n' "${dna}"
+	} > "${out}"
+}
+
+verify_auth_file() {
+	local file="$1"
+	local workdir="$2"
+	local qspi_uid dna auth_qspi auth_dna sig_b64
+	local signed_text="${workdir}/signed.txt"
+	local sig_bin="${workdir}/signature.bin"
+
+	[ -r "${PUBLIC_KEY}" ] || die "public key not found: ${PUBLIC_KEY}"
+
+	qspi_uid="$(find_qspi_unique_id || true)"
+	[ -n "${qspi_uid}" ] || die "QSPI unique_id unavailable"
+	dna="$(find_zynqmp_dna || true)"
+	[ -n "${dna}" ] || die "ZynqMP DNA unavailable"
+
+	build_signed_text "${file}" "${signed_text}"
+
+	auth_qspi="$(manifest_get "${file}" qspi_unique_id | normalize_hex)"
+	auth_dna="$(manifest_get "${file}" zynqmp_dna | normalize_hex)"
+	if [ "${qspi_uid}" != "${auth_qspi}" ] || [ "${dna}" != "${auth_dna}" ]; then
+		echo "t510-ai-auth: authorization mismatch" >&2
+		echo "  board qspi_unique_id=${qspi_uid} zynqmp_dna=${dna}" >&2
+		echo "  auth  qspi_unique_id=${auth_qspi} zynqmp_dna=${auth_dna}" >&2
+		return 1
+	fi
+
+	sig_b64="$(manifest_get "${file}" signature | trim)"
+	[ -n "${sig_b64}" ] || die "missing signature"
+	printf '%s' "${sig_b64}" | openssl base64 -d -A -out "${sig_bin}" 2>/dev/null ||
+		die "signature is not valid base64"
+
+	openssl dgst -sha256 -verify "${PUBLIC_KEY}" -signature "${sig_bin}" "${signed_text}" >/dev/null 2>&1 ||
+		die "signature rejected"
+
+	echo "T510-AI authorization ok: board_id=$(board_id "${qspi_uid}" "${dna}") qspi_unique_id=${qspi_uid} zynqmp_dna=${dna}"
+}
+
+write_auth_file() {
+	local file="$1"
+	local eeprom="$2"
+	local workdir="$3"
+	local payload="${workdir}/payload.bin"
+	local readback="${workdir}/readback.txt"
+
+	verify_auth_file "${file}" "${workdir}" >/dev/null
+	{ cat "${file}"; printf '\000'; } > "${payload}"
+
+	eeprom_write_raw "${eeprom}" "${payload}" ||
+		die "failed to write EEPROM: ${eeprom}"
+	sync
+
+	extract_auth_from_eeprom "${eeprom}" "${readback}" || die "failed to read EEPROM after write"
+	verify_auth_file "${readback}" "${workdir}" >/dev/null
+	echo "T510-AI authorization written to ${eeprom}"
+}
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--check)
+			COMMAND="check"
+			;;
+		--show)
+			COMMAND="show"
+			;;
+		--key-material)
+			COMMAND="key-material"
+			;;
+		--write)
+			COMMAND="write"
+			shift
+			[ "$#" -gt 0 ] || die "--write requires <auth.txt|->"
+			INPUT_FILE="$1"
+			;;
+		--eeprom)
+			shift
+			[ "$#" -gt 0 ] || die "--eeprom requires a path"
+			EEPROM_PATH="$1"
+			;;
+		--pubkey)
+			shift
+			[ "$#" -gt 0 ] || die "--pubkey requires a path"
+			PUBLIC_KEY="$1"
+			;;
+		-h|--help)
+			usage
+			exit 0
+			;;
+		*)
+			die "unknown option: $1"
+			;;
+	esac
+	shift
+done
+
+workdir="$(mktemp -d)"
+trap 'rm -rf "${workdir}"' EXIT
+
+case "${COMMAND}" in
+	key-material)
+		qspi_uid="$(find_qspi_unique_id || true)"
+		[ -n "${qspi_uid}" ] || die "QSPI unique_id unavailable"
+		dna="$(find_zynqmp_dna || true)"
+		[ -n "${dna}" ] || die "ZynqMP DNA unavailable"
+		printf 'format=t510-ai-board-key-v1\n'
+		printf 'board_id=%s\n' "$(board_id "${qspi_uid}" "${dna}")"
+		printf 'qspi_unique_id=%s\n' "${qspi_uid}"
+		printf 'zynqmp_dna=%s\n' "${dna}"
+		;;
+	check)
+		eeprom="$(find_eeprom || true)"
+		[ -n "${eeprom}" ] || die "EEPROM sysfs node unavailable"
+		auth_file="${workdir}/auth.txt"
+		extract_auth_from_eeprom "${eeprom}" "${auth_file}" || die "EEPROM authorization record is empty"
+		verify_auth_file "${auth_file}" "${workdir}"
+		;;
+	show)
+		eeprom="$(find_eeprom || true)"
+		[ -n "${eeprom}" ] || die "EEPROM sysfs node unavailable"
+		auth_file="${workdir}/auth.txt"
+		extract_auth_from_eeprom "${eeprom}" "${auth_file}" || die "EEPROM authorization record is empty"
+		cat "${auth_file}"
+		;;
+	write)
+		eeprom="$(find_eeprom || true)"
+		[ -n "${eeprom}" ] || die "EEPROM sysfs node unavailable"
+		auth_file="${workdir}/auth-write.txt"
+		if [ "${INPUT_FILE}" = "-" ]; then
+			cat > "${auth_file}"
+		else
+			cp "${INPUT_FILE}" "${auth_file}"
+		fi
+		write_auth_file "${auth_file}" "${eeprom}" "${workdir}"
+		;;
+esac

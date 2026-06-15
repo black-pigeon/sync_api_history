@@ -3,6 +3,8 @@
 *.d
 !board/dfone/buildroot/rootfs-overlay/etc/init.d/
 !board/dfone/buildroot/rootfs-overlay/etc/init.d/**
+!board/t510-ai/buildroot/rootfs-overlay/etc/init.d/
+!board/t510-ai/buildroot/rootfs-overlay/etc/init.d/**
 
 # Object files
 *.o
@@ -67,6 +69,9 @@ scripts/__pycache__/
 
 # DFONE factory authorization keys are production secrets/materials.
 board/dfone/factory-auth/
+
+# T510-AI factory authorization private keys and per-board artifacts.
+factory-auth/
 
 # Nested repositories copied into board/application source trees
 **/.git/
@@ -149,6 +154,10 @@ embeddedsw/
 linux-xlnx/
 u-boot-xlnx/
 apps
+!board/t510-ai/apps/
+!board/t510-ai/apps/Makefile
+!board/t510-ai/apps/*.c
+!board/t510-ai/apps/*.h
 *.pb
 *sim*
 !hdl/FNIC/fnic_xdma/sim/

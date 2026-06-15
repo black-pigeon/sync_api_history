@@ -9,6 +9,8 @@ namespace {
 
 constexpr uint32_t stream_loop_capture_bytes = t510_ai::t510_ai_fpga_ctrl::default_capture_bytes;
 constexpr double stoppable_capture_poll_timeout_sec = 0.2;
+constexpr std::size_t live_stream_preview_stride_packets = 64u;
+constexpr std::size_t live_stream_preview_max_samples = 32768u;
 
 void refresh_stream_capture_views(gui_state* state, const capture_result& capture, uint32_t fft_size)
 {
@@ -248,10 +250,14 @@ void stream_worker::start(
     t510_ai::t510_ai_dpdk_device* device, t510_ai::t510_ai_impl::sptr impl, gui_state* state, uint32_t chunk_bytes,
     uint32_t packet_bytes, uint32_t fft_size)
 {
-    (void)chunk_bytes;
-
     stop(device, impl, state);
     quiesce_rx_path(device, impl);
+
+    if (!device->prepare_iq_data_path(t510_ai::IQ_CAPTURE_DST_EPID, 1.0)) {
+        throw std::runtime_error("failed to prepare IQ capture route");
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    impl->arm_rx_stream(chunk_bytes, packet_bytes);
 
     _stop_requested = false;
     gui_state::mode_debug start_debug;
@@ -266,7 +272,7 @@ void stream_worker::start(
         state->stats.reset();
         state->debug = start_debug;
         state->streaming = true;
-        state->status = "Streaming (4MB capture-once loop)...";
+        state->status = "Streaming (continuous)...";
         state->last_error.clear();
         state->has_ch1 = false;
         state->spectral_source_single_capture = false;
@@ -275,54 +281,130 @@ void stream_worker::start(
         state->live_waterfall.clear();
     }
 
-    _thread = std::thread([this, device, impl, state, packet_bytes, fft_size]() {
-        std::size_t capture_index = 0u;
+    _thread = std::thread([this, device, state, fft_size]() {
+        continuity_stats local_stats;
+        gui_state::mode_debug local_debug;
+        sample_ring local_ring(ring_capacity);
+        waterfall_history local_waterfall;
+        std::vector<std::complex<float>> spectrum_window;
+        bool local_has_ch1 = false;
+        std::size_t packets = 0;
+        std::size_t bytes = 0;
+        auto last_publish = std::chrono::steady_clock::now();
+        const auto data_xport = device->get_data_xport();
+
+        local_debug.mode_name = "stream";
+        local_debug.dpdk_drop_base = device ? device->get_dropped_rx_packets() : 0u;
+        if (device) {
+            refresh_mode_debug(&local_debug, *device);
+        }
 
         while (!_stop_requested.load()) {
-            try {
-                capture_result result = run_single_capture(
-                    *device, impl, std::string{}, stream_loop_capture_bytes, packet_bytes, state, &_stop_requested);
-                if (_stop_requested.load()) {
-                    break;
-                }
+            const sdr::core::managed_recv_buffer::sptr recv_buffer =
+                data_xport ? data_xport->get_recv_buff(0.2) : sdr::core::managed_recv_buffer::sptr();
+            if (!recv_buffer || recv_buffer->size() == 0) {
+                continue;
+            }
 
-                refresh_stream_capture_views(state, result, fft_size);
+            packets++;
+            bytes += recv_buffer->size();
 
-                gui_state::mode_debug local_debug;
-                {
+            std::string parse_error;
+            uint64_t seq = 0;
+            const uint8_t* iq_payload = nullptr;
+            std::size_t iq_payload_len = 0;
+            if (!t510_ai::extract_iq_capture_payload_from_chdr(
+                    recv_buffer->cast<const uint8_t*>(),
+                    recv_buffer->size(),
+                    &seq,
+                    &iq_payload,
+                    &iq_payload_len,
+                    &parse_error)) {
+                std::lock_guard<std::mutex> lock(state->mutex);
+                state->last_error = "stream chdr parse failed: " + parse_error;
+                continue;
+            }
+
+            iq_frame_meta meta;
+            if (!parse_iq_frame_meta(iq_payload, iq_payload_len, seq, &meta, &parse_error)) {
+                std::lock_guard<std::mutex> lock(state->mutex);
+                state->last_error = "stream meta parse failed: " + parse_error;
+                continue;
+            }
+            local_stats.update_packet(
+                meta.seq, meta.channel_enable, meta.sample_bytes, meta.first_vita_time, meta.sample_count);
+
+            if ((packets % live_stream_preview_stride_packets) == 0u) {
+                t510_ai::t510_ai_iq_frame frame;
+                if (!t510_ai::parse_iq_capture_payload(iq_payload, iq_payload_len, seq, &frame, &parse_error)) {
                     std::lock_guard<std::mutex> lock(state->mutex);
-                    local_debug = state->debug;
+                    state->last_error = "stream preview parse failed: " + parse_error;
+                } else {
+                    const std::vector<std::complex<float>> frame_ch0 = frame_to_complex_ch0(frame);
+                    spectrum_window.insert(spectrum_window.end(), frame_ch0.begin(), frame_ch0.end());
+                    if (spectrum_window.size() > live_stream_preview_max_samples) {
+                        spectrum_window.erase(spectrum_window.begin(),
+                            spectrum_window.begin() +
+                                static_cast<std::ptrdiff_t>(spectrum_window.size() - live_stream_preview_max_samples));
+                    }
+                    for (const auto& sample : frame.samples) {
+                        local_ring.push(sample);
+                        if (sample.ch1_valid) {
+                            local_has_ch1 = true;
+                        }
+                    }
                 }
+            }
+
+            const auto now = std::chrono::steady_clock::now();
+            if ((now - last_publish) >= stream_publish_interval) {
+                const std::vector<float> ch0_spectrum_raw = compute_spectrum_db(spectrum_window, fft_size);
+                const std::vector<float> ch0_spectrum = resample_curve(ch0_spectrum_raw, spectrum_bins);
+                if (!ch0_spectrum_raw.empty()) {
+                    local_waterfall.push(resample_curve(ch0_spectrum_raw, waterfall_bins));
+                }
+                std::vector<float> ch1_spectrum;
+                if (local_has_ch1) {
+                    const std::vector<std::complex<float>> ch1_window =
+                        local_ring.snapshot_ch1(std::min<std::size_t>(std::max<uint32_t>(fft_size, 8u), ring_capacity));
+                    ch1_spectrum = resample_curve(compute_spectrum_db(ch1_window, fft_size), spectrum_bins);
+                }
+
                 if (device) {
                     refresh_mode_debug(&local_debug, *device);
                 }
+                std::ostringstream oss;
+                oss << "Streaming (continuous) packets=" << packets
+                    << " MB="
+                    << trim_float_string(std::to_string(static_cast<double>(bytes) / (1024.0 * 1024.0)))
+                    << " dpdk_drop_delta=" << local_debug.dpdk_drop_delta;
+                if (!local_stats.channel_enable_stable ||
+                    local_stats.seq_gap_events != 0u ||
+                    local_stats.vita_gap_events != 0u) {
+                    oss << " continuity_warnings";
+                }
 
                 {
                     std::lock_guard<std::mutex> lock(state->mutex);
+                    state->ring = local_ring;
+                    state->stats = local_stats;
                     state->debug = local_debug;
                     state->streaming = true;
-                    if (local_debug.dpdk_drop_delta != 0u) {
-                        state->status = "Streaming (4MB capture-once loop, degraded by DPDK drops)...";
-                        state->last_error = "stream warning: DPDK RX overflow/drop detected";
-                    } else if (!result.success) {
-                        state->status = "Streaming (4MB capture-once loop, continuity warnings)...";
-                        state->last_error = "stream warning: " + format_continuity_warning(result.stats);
-                    } else {
-                        std::ostringstream oss;
-                        oss << "Streaming (4MB capture-once loop, chunk " << (capture_index + 1u) << " complete)";
-                        state->status = oss.str();
+                    state->has_ch1 = local_has_ch1;
+                    state->spectral_source_single_capture = false;
+                    state->live_ch0_spectrum = ch0_spectrum;
+                    state->live_ch1_spectrum = ch1_spectrum;
+                    state->live_waterfall.copy_from(local_waterfall);
+                    state->live_visual_generation++;
+                    state->status = oss.str();
+                    if (local_debug.dpdk_drop_delta == 0u &&
+                        local_stats.seq_gap_events == 0u &&
+                        local_stats.vita_gap_events == 0u &&
+                        local_stats.channel_enable_stable) {
                         state->last_error.clear();
                     }
                 }
-                capture_index++;
-            } catch (const std::exception& ex) {
-                if (_stop_requested.load()) {
-                    break;
-                }
-                std::lock_guard<std::mutex> lock(state->mutex);
-                state->status = "Stream failed";
-                state->last_error = ex.what();
-                break;
+                last_publish = now;
             }
         }
     });
@@ -351,7 +433,7 @@ void stream_worker::stop(
             refresh_mode_debug(&state->debug, *device);
         }
         state->debug.last_quiesce_summary = format_quiesce_summary(quiesce);
-        if (state->status.rfind("Streaming (4MB capture-once loop", 0) == 0) {
+        if (state->status.rfind("Streaming (", 0) == 0) {
             std::ostringstream oss;
             oss << "Streaming stopped (drained " << quiesce.drained_total
                 << " pending packets, dpdk_drop_delta=" << state->debug.dpdk_drop_delta << ")";

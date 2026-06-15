@@ -29,8 +29,12 @@ static void deserialize_header(const uint32_t *words, struct app_rfdc_remote_pac
 	packet->magic_type = (uint16_t)(words[1] >> 16);
 	packet->seq = (uint16_t)(words[1] & 0xffffU);
 	packet->timestamp = ((uint64_t)words[3] << 32) | (uint64_t)words[2];
-	packet->data = words[4];
-	packet->addr = words[5];
+	packet->cmd_id = (uint16_t)(words[4] & 0xffffU);
+	packet->flags = (uint8_t)((words[4] >> 16) & 0xffU);
+	packet->target = (uint8_t)((words[4] >> 24) & 0xffU);
+	packet->arg0 = words[5];
+	packet->arg1 = words[6];
+	packet->arg2 = words[7];
 }
 
 static void cache_peer(uint16_t port, const struct sockaddr_in *peer)
@@ -119,7 +123,7 @@ int app_rfdc_remote_recv(struct app_rfdc_remote_endpoint *endpoint, struct app_r
 {
 	struct sockaddr_in peer;
 	socklen_t peer_len = sizeof(peer);
-	uint32_t words[6] = {0};
+	uint32_t words[APP_RFDC_REMOTE_PACKET_BYTES / sizeof(uint32_t)] = {0};
 	ssize_t len;
 
 	if (endpoint == NULL || packet == NULL || endpoint->fd < 0)
@@ -143,11 +147,14 @@ int app_rfdc_remote_recv(struct app_rfdc_remote_endpoint *endpoint, struct app_r
 }
 
 int app_rfdc_remote_send_response(
-	struct app_rfdc_remote_endpoint *endpoint, const struct app_rfdc_remote_packet *request, uint64_t value)
+	struct app_rfdc_remote_endpoint *endpoint,
+	const struct app_rfdc_remote_packet *request,
+	uint16_t status,
+	uint64_t value)
 {
 	struct app_rfdc_remote_packet response;
 	struct sockaddr_in peer;
-	uint32_t words[6] = {0};
+	uint32_t words[APP_RFDC_REMOTE_PACKET_BYTES / sizeof(uint32_t)] = {0};
 	ssize_t len;
 
 	if (endpoint == NULL || request == NULL || endpoint->fd < 0)
@@ -161,13 +168,14 @@ int app_rfdc_remote_send_response(
 	response.seq = request->seq;
 	response.sid = request->sid;
 	response.packet_len = sizeof(words);
-	response.timestamp = 0;
-	response.data = (uint32_t)(value & 0xffffffffU);
-	response.addr = (uint32_t)(value >> 32);
+	response.timestamp = request->timestamp;
+	response.cmd_id = request->cmd_id;
 
 	serialize_header(words, &response);
-	words[4] = response.data;
-	words[5] = response.addr;
+	words[4] = ((uint32_t)status << 16) | response.cmd_id;
+	words[5] = (uint32_t)(value & 0xffffffffU);
+	words[6] = (uint32_t)(value >> 32);
+	words[7] = 0;
 
 	len = sendto(endpoint->fd, words, sizeof(words), 0, (const struct sockaddr *)&peer, sizeof(peer));
 	if (len < 0)

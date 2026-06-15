@@ -386,6 +386,9 @@ static void board_calibration_table_updated(const char *path, void *ctx)
 #define  RECORD_MIN_STEP_MB   4u
 #define  RECORD_NO_SSD_MAX_MB 1024u
 #define  RECORD_SSD_MAX_MB    (1024u * 1024u)
+#define  RECORD_DONE_STATUS_MASK 0x1u
+#define  RECORD_DONE_SETTLE_US 1000u
+#define  RECORD_DONE_POLL_US 1000u
 // global struct
 struct ad9361_rf_phy *ad9361_phy[4];
 int16_t phase_switch0[7] = {0};
@@ -583,6 +586,22 @@ static int dfone_record_validate(state_t *state, uint32_t record_mb)
 	return 0;
 }
 
+static int dfone_record_wait_done(state_t *state)
+{
+	usleep(RECORD_DONE_SETTLE_US);
+
+	while (keep_running) {
+		uint32_t status = axi_center_ctrl_get_record_status(state->ctrl_dev);
+
+		if ((status & RECORD_DONE_STATUS_MASK) != 0)
+			return 0;
+
+		usleep(RECORD_DONE_POLL_US);
+	}
+
+	return -1;
+}
+
 static int dfone_record_send_chunk(state_t *state, uint64_t offset_bytes, size_t chunk_bytes)
 {
 	dfone_header_t pkt = {0};
@@ -615,6 +634,11 @@ static int dfone_record_and_stream_iq(state_t *state, uint32_t record_mb)
 	axi_center_ctrl_set_record_dma_block_size(state->ctrl_dev, BLOCK_SIZE_ONE_BURST);
 	// axi_dma_control_reset(state->record_dma_dev);
 	axi_center_ctrl_set_record_start(state->ctrl_dev, record_bytes);
+
+	if (dfone_record_wait_done(state) < 0) {
+		fprintf(stderr, "record wait done failed\r\n");
+		return -1;
+	}
 
 	while (sent_bytes < record_bytes) {
 		uint64_t remaining = record_bytes - sent_bytes;

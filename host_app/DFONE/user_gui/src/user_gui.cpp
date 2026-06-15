@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <ctime>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -39,7 +40,12 @@ constexpr std::size_t kPreviewSamples = 2048;
 constexpr std::size_t kPreviewPhaseBlocks = 256;
 constexpr std::size_t kPreviewPhaseBlockFrames = 2048;
 constexpr std::size_t kChannelCount = dfone::kDfOneApiChannelCount;
+constexpr int kSpectrumMinFftSize = 128;
+constexpr int kSpectrumMaxFftSize = 8192;
 constexpr double kPi = 3.14159265358979323846;
+constexpr const char *kDefaultRecordOutputPath = "dfone_record.cs16";
+constexpr const char *kDefaultBasebandOutputPath = "dfone_baseband_8ch.cs16";
+constexpr std::size_t kBasebandSaveMaxChunkFrames = 262144;
 
 namespace fs = std::filesystem;
 
@@ -81,11 +87,23 @@ struct AppState {
     int record_length_mb = 4;
     bool record_has_ssd = false;
     char record_output_path[kTextBufLen] = "dfone_record.cs16";
+    std::string record_auto_output_template = kDefaultRecordOutputPath;
+    std::string record_auto_output_path;
     bool record_running = false;
     double record_progress = 0.0;
     std::uint64_t record_written_bytes = 0;
     std::uint64_t record_total_bytes = 0;
     std::string record_stage;
+    int baseband_save_length_mb = 64;
+    char baseband_save_output_path[kTextBufLen] = "dfone_baseband_8ch.cs16";
+    std::string baseband_save_auto_output_template = kDefaultBasebandOutputPath;
+    std::string baseband_save_auto_output_path;
+    bool baseband_save_running = false;
+    bool baseband_save_cancel = false;
+    double baseband_save_progress = 0.0;
+    std::uint64_t baseband_save_written_bytes = 0;
+    std::uint64_t baseband_save_total_bytes = 0;
+    std::string baseband_save_stage;
     int firmware_update_port = dfone::kDfOneFirmwareUpdatePort;
     int board_network_mode = 0;
     char board_network_mac[kTextBufLen] = "";
@@ -155,6 +173,12 @@ struct AppState {
     std::array<std::array<float, kPreviewPhaseBlocks>, kChannelCount> phase_deg{};
     std::size_t preview_count = 0;
     std::size_t phase_count = 0;
+    int spectrum_channel_index = 0;
+    int spectrum_fft_size = 2048;
+    std::vector<float> spectrum_freq_mhz;
+    std::vector<float> spectrum_db;
+    std::uint32_t spectrum_sample_rate_hz = 0;
+    std::uint64_t spectrum_rx_lo_hz = 0;
     dfone::DfOneSession session;
     std::thread worker;
     std::mutex mutex;
@@ -176,6 +200,8 @@ struct AppSnapshot {
     int record_length_mb = 4;
     bool record_has_ssd = false;
     std::string record_output_path;
+    int baseband_save_length_mb = 64;
+    std::string baseband_save_output_path;
     int firmware_update_port = dfone::kDfOneFirmwareUpdatePort;
     int board_network_mode = 0;
     std::string board_network_mac;
@@ -217,11 +243,20 @@ struct AppUiSnapshot {
     std::array<std::array<float, kPreviewPhaseBlocks>, kChannelCount> phase_deg{};
     std::size_t preview_count = 0;
     std::size_t phase_count = 0;
+    std::vector<float> spectrum_freq_mhz;
+    std::vector<float> spectrum_db;
+    std::uint32_t spectrum_sample_rate_hz = 0;
+    std::uint64_t spectrum_rx_lo_hz = 0;
     bool record_running = false;
     double record_progress = 0.0;
     std::uint64_t record_written_bytes = 0;
     std::uint64_t record_total_bytes = 0;
     std::string record_stage;
+    bool baseband_save_running = false;
+    double baseband_save_progress = 0.0;
+    std::uint64_t baseband_save_written_bytes = 0;
+    std::uint64_t baseband_save_total_bytes = 0;
+    std::string baseband_save_stage;
     bool firmware_update_running = false;
     double firmware_update_progress = 0.0;
     std::string firmware_update_stage;
@@ -264,6 +299,8 @@ std::int16_t read_i16_le(const std::uint8_t *p)
     return static_cast<std::int16_t>(value);
 }
 
+using ComplexSample = std::complex<double>;
+
 double wrap_degrees(double degrees)
 {
     while (degrees > 180.0) {
@@ -275,11 +312,132 @@ double wrap_degrees(double degrees)
     return degrees;
 }
 
+int normalize_spectrum_fft_size(int value)
+{
+    value = std::max(kSpectrumMinFftSize, std::min(kSpectrumMaxFftSize, value));
+    int fft_size = kSpectrumMinFftSize;
+    while (fft_size < value && fft_size < kSpectrumMaxFftSize) {
+        fft_size *= 2;
+    }
+    return fft_size;
+}
+
+void fft_in_place(std::vector<ComplexSample> &data)
+{
+    const std::size_t n = data.size();
+    if (n < 2) {
+        return;
+    }
+
+    for (std::size_t i = 1, j = 0; i < n; ++i) {
+        std::size_t bit = n >> 1U;
+        for (; (j & bit) != 0; bit >>= 1U) {
+            j ^= bit;
+        }
+        j ^= bit;
+        if (i < j) {
+            std::swap(data[i], data[j]);
+        }
+    }
+
+    for (std::size_t len = 2; len <= n; len <<= 1U) {
+        const double angle = -2.0 * kPi / static_cast<double>(len);
+        const ComplexSample wlen(std::cos(angle), std::sin(angle));
+        for (std::size_t i = 0; i < n; i += len) {
+            ComplexSample w(1.0, 0.0);
+            for (std::size_t j = 0; j < len / 2; ++j) {
+                const ComplexSample u = data[i + j];
+                const ComplexSample v = data[i + j + len / 2] * w;
+                data[i + j] = u + v;
+                data[i + j + len / 2] = u - v;
+                w *= wlen;
+            }
+        }
+    }
+}
+
+void update_spectrum_locked(AppState &app)
+{
+    app.spectrum_freq_mhz.clear();
+    app.spectrum_db.clear();
+    app.spectrum_sample_rate_hz = app.last_capture.sample_rate_hz;
+    app.spectrum_rx_lo_hz = app.last_capture.rx_lo_hz;
+    app.spectrum_fft_size = normalize_spectrum_fft_size(app.spectrum_fft_size);
+
+    const auto &capture = app.last_capture;
+    const auto &payload = capture.payload;
+    const std::size_t channel_count =
+        std::min<std::size_t>(capture.channel_count, kChannelCount);
+    const std::size_t frame_bytes = capture.bytes_per_frame;
+    const std::size_t frames =
+        std::min(capture.frames, frame_bytes > 0 ? payload.size() / frame_bytes : 0);
+    if (channel_count == 0 || frame_bytes < channel_count * 4 || frames < 2 ||
+        capture.sample_rate_hz == 0 || payload.size() < frame_bytes) {
+        return;
+    }
+
+    const std::size_t channel =
+        static_cast<std::size_t>(std::max(0, std::min<int>(
+            static_cast<int>(channel_count) - 1, app.spectrum_channel_index)));
+    app.spectrum_channel_index = static_cast<int>(channel);
+
+    const std::size_t fft_size = static_cast<std::size_t>(app.spectrum_fft_size);
+    const std::size_t used_frames = std::min(frames, fft_size);
+    if (used_frames < 2) {
+        return;
+    }
+
+    ComplexSample mean{};
+    for (std::size_t frame = 0; frame < used_frames; ++frame) {
+        const std::uint8_t *base = payload.data() + frame * frame_bytes + channel * 4;
+        mean += ComplexSample(static_cast<double>(read_i16_le(base)),
+                              static_cast<double>(read_i16_le(base + 2)));
+    }
+    mean /= static_cast<double>(used_frames);
+
+    std::vector<ComplexSample> spectrum(fft_size);
+    double coherent_gain = 0.0;
+    for (std::size_t frame = 0; frame < used_frames; ++frame) {
+        const double window =
+            used_frames > 1
+                ? 0.5 - 0.5 * std::cos(2.0 * kPi * static_cast<double>(frame) /
+                                        static_cast<double>(used_frames - 1))
+                : 1.0;
+        const std::uint8_t *base = payload.data() + frame * frame_bytes + channel * 4;
+        const ComplexSample sample(static_cast<double>(read_i16_le(base)),
+                                   static_cast<double>(read_i16_le(base + 2)));
+        spectrum[frame] = (sample - mean) * window;
+        coherent_gain += window;
+    }
+
+    fft_in_place(spectrum);
+
+    app.spectrum_freq_mhz.resize(fft_size);
+    app.spectrum_db.resize(fft_size);
+    const double sample_rate_hz = static_cast<double>(capture.sample_rate_hz);
+    const double center_hz = static_cast<double>(capture.rx_lo_hz);
+    const double amplitude_scale = std::max(1.0, coherent_gain * 32768.0);
+    for (std::size_t i = 0; i < fft_size; ++i) {
+        const std::size_t bin = (i + fft_size / 2) % fft_size;
+        const double offset_hz =
+            (static_cast<double>(i) - static_cast<double>(fft_size) / 2.0) *
+            sample_rate_hz / static_cast<double>(fft_size);
+        const double magnitude =
+            std::abs(spectrum[bin]) / amplitude_scale;
+        app.spectrum_freq_mhz[i] =
+            static_cast<float>((center_hz + offset_hz) / 1.0e6);
+        app.spectrum_db[i] =
+            static_cast<float>(20.0 * std::log10(std::max(magnitude, 1.0e-12)));
+    }
+}
+
 void update_preview(AppState &app)
 {
     std::lock_guard<std::mutex> lock(app.mutex);
     app.preview_count = 0;
     app.phase_count = 0;
+    app.spectrum_freq_mhz.clear();
+    app.spectrum_db.clear();
     const auto &payload = app.last_capture.payload;
     const std::size_t frame_bytes = app.last_capture.bytes_per_frame;
     if (frame_bytes < dfone::kDfOneApiBytesPerFrame || payload.size() < frame_bytes) {
@@ -297,6 +455,7 @@ void update_preview(AppState &app)
         }
     }
     app.preview_count = preview_frames;
+    update_spectrum_locked(app);
 
     if (frames < 2) {
         return;
@@ -333,8 +492,6 @@ void update_preview(AppState &app)
 }
 
 #ifdef DFONE_USER_ENABLE_DOA
-using ComplexSample = std::complex<double>;
-
 struct Zc1DetectorConfig {
     bool enabled = false;
     std::size_t channel = 0;
@@ -617,6 +774,117 @@ void copy_path_to_buffer(const std::string &path, char *target, std::size_t targ
     std::snprintf(target, target_size, "%s", path.c_str());
 }
 
+std::string frequency_label_for_filename(double mhz)
+{
+    char text[64];
+    std::snprintf(text, sizeof(text), "lo%.3fMHz", std::max(0.0, mhz));
+    std::string out = text;
+    std::replace(out.begin(), out.end(), '.', 'p');
+    return out;
+}
+
+std::string timestamp_label_for_filename()
+{
+    const auto now = std::chrono::system_clock::now();
+    const auto seconds = std::chrono::time_point_cast<std::chrono::seconds>(now);
+    const auto milliseconds =
+        std::chrono::duration_cast<std::chrono::milliseconds>(now - seconds).count();
+    const std::time_t raw_time = std::chrono::system_clock::to_time_t(now);
+    std::tm local_time{};
+    if (const std::tm *tm = std::localtime(&raw_time)) {
+        local_time = *tm;
+    }
+
+    char date_time[32];
+    if (std::strftime(date_time, sizeof(date_time), "%Y%m%d_%H%M%S", &local_time) == 0) {
+        std::snprintf(date_time, sizeof(date_time), "00000000_000000");
+    }
+
+    char text[48];
+    std::snprintf(text,
+                  sizeof(text),
+                  "%s_%03lld",
+                  date_time,
+                  static_cast<long long>(milliseconds));
+    return text;
+}
+
+std::string make_timestamped_output_path(const std::string &template_path,
+                                         const char *default_path,
+                                         double rx_lo_mhz)
+{
+    const fs::path fallback(default_path && default_path[0] != '\0'
+                                ? default_path
+                                : kDefaultRecordOutputPath);
+    const fs::path input_path(template_path.empty() ? fallback : fs::path(template_path));
+    fs::path output_dir = input_path.parent_path();
+    std::string stem = input_path.stem().generic_string();
+    std::string extension = input_path.extension().generic_string();
+
+    if (input_path.filename().empty()) {
+        output_dir = input_path;
+        stem = fallback.stem().generic_string();
+        extension = fallback.extension().generic_string();
+    }
+    if (stem.empty()) {
+        stem = fallback.stem().generic_string();
+    }
+    if (extension.empty()) {
+        extension = fallback.extension().generic_string();
+    }
+
+    const std::string filename = stem + "_" +
+                                 frequency_label_for_filename(rx_lo_mhz) + "_" +
+                                 timestamp_label_for_filename() +
+                                 extension;
+    const fs::path output_path =
+        output_dir.empty() ? fs::path(filename) : output_dir / filename;
+    return output_path.generic_string();
+}
+
+void prepare_next_auto_output_path(std::string current_path,
+                                   const char *default_path,
+                                   double rx_lo_mhz,
+                                   std::string &auto_template,
+                                   std::string &last_auto_path,
+                                   char *target,
+                                   std::size_t target_size)
+{
+    if (current_path.empty()) {
+        auto_template = default_path;
+    } else if (current_path != last_auto_path) {
+        auto_template = std::move(current_path);
+    } else if (auto_template.empty()) {
+        auto_template = default_path;
+    }
+
+    last_auto_path =
+        make_timestamped_output_path(auto_template, default_path, rx_lo_mhz);
+    copy_path_to_buffer(last_auto_path, target, target_size);
+}
+
+void prepare_next_record_output_path(AppState &app)
+{
+    prepare_next_auto_output_path(app.record_output_path,
+                                  kDefaultRecordOutputPath,
+                                  app.rx_lo_mhz,
+                                  app.record_auto_output_template,
+                                  app.record_auto_output_path,
+                                  app.record_output_path,
+                                  sizeof(app.record_output_path));
+}
+
+void prepare_next_baseband_save_output_path(AppState &app)
+{
+    prepare_next_auto_output_path(app.baseband_save_output_path,
+                                  kDefaultBasebandOutputPath,
+                                  app.rx_lo_mhz,
+                                  app.baseband_save_auto_output_template,
+                                  app.baseband_save_auto_output_path,
+                                  app.baseband_save_output_path,
+                                  sizeof(app.baseband_save_output_path));
+}
+
 bool is_existing_directory(const fs::path &path)
 {
     std::error_code ec;
@@ -892,7 +1160,6 @@ void clamp_x_view(PlotView &view, std::size_t count)
     }
 }
 
-#ifdef DFONE_USER_ENABLE_DOA
 void clamp_x_view_range(PlotView &view, double data_min, double data_max)
 {
     if (data_max <= data_min) {
@@ -923,7 +1190,6 @@ void clamp_x_view_range(PlotView &view, double data_min, double data_max)
         view.x_max = data_max;
     }
 }
-#endif
 
 void clamp_y_view(PlotView &view, double data_min, double data_max)
 {
@@ -1171,7 +1437,6 @@ void update_plot_interaction(PlotView &view,
     }
 }
 
-#ifdef DFONE_USER_ENABLE_DOA
 void update_plot_interaction_range(PlotView &view,
                                    double min_x,
                                    double max_x,
@@ -1224,7 +1489,6 @@ void update_plot_interaction_range(PlotView &view,
         clamp_y_view(view, min_y, max_y);
     }
 }
-#endif
 
 void draw_channel_legend()
 {
@@ -1411,6 +1675,232 @@ void draw_phase_plot(const char *label,
     draw_hover_value(draw_list, origin, canvas_size, view, " deg", 1);
     ImGui::Dummy(ImVec2(0.0f, 10.0f));
     ImGui::PopID();
+}
+
+void refresh_spectrum(AppState &app)
+{
+    std::lock_guard<std::mutex> lock(app.mutex);
+    update_spectrum_locked(app);
+}
+
+void draw_spectrum_hover_value(ImDrawList *draw_list,
+                               const ImVec2 &origin,
+                               const ImVec2 &size,
+                               const PlotView &view)
+{
+    if (!ImGui::IsItemHovered()) {
+        return;
+    }
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    if (mouse.x < origin.x || mouse.x > origin.x + size.x ||
+        mouse.y < origin.y || mouse.y > origin.y + size.y) {
+        return;
+    }
+
+    const double fx = clamp01((mouse.x - origin.x) / size.x);
+    const double fy = clamp01((mouse.y - origin.y) / size.y);
+    const double x = view.x_min + fx * std::max(view.x_max - view.x_min, 1.0e-9);
+    const double y = view.y_max - fy * std::max(view.y_max - view.y_min, 1.0);
+    char text[128];
+    std::snprintf(text, sizeof(text), "f=%.6f MHz  %.1f dB", x, y);
+    const ImVec2 text_pos(mouse.x + 12.0f, mouse.y + 10.0f);
+    const ImVec2 text_size = ImGui::CalcTextSize(text);
+    draw_list->AddRectFilled(text_pos,
+                             ImVec2(text_pos.x + text_size.x + 8.0f,
+                                    text_pos.y + text_size.y + 6.0f),
+                             IM_COL32(7, 10, 11, 230),
+                             3.0f);
+    draw_list->AddText(ImVec2(text_pos.x + 4.0f, text_pos.y + 3.0f),
+                       IM_COL32(230, 240, 240, 255),
+                       text);
+}
+
+void draw_spectrum_plot(const AppUiSnapshot &ui,
+                        int channel_index,
+                        int fft_size,
+                        float height)
+{
+    ImGui::PushID("spectrum_plot");
+    if (ui.spectrum_freq_mhz.size() < 2 ||
+        ui.spectrum_freq_mhz.size() != ui.spectrum_db.size()) {
+        ImGui::TextDisabled("Capture IQ to show spectrum");
+        ImGui::PopID();
+        return;
+    }
+
+    double min_y = ui.spectrum_db.front();
+    double max_y = ui.spectrum_db.front();
+    for (const float value : ui.spectrum_db) {
+        min_y = std::min(min_y, static_cast<double>(value));
+        max_y = std::max(max_y, static_cast<double>(value));
+    }
+    min_y = std::max(-140.0, std::floor(min_y - 6.0));
+    max_y = std::min(10.0, std::ceil(max_y + 6.0));
+    if (max_y - min_y < 10.0) {
+        const double center = (min_y + max_y) * 0.5;
+        min_y = center - 5.0;
+        max_y = center + 5.0;
+    }
+
+    const double min_x = ui.spectrum_freq_mhz.front();
+    const double max_x = ui.spectrum_freq_mhz.back();
+    static std::unordered_map<std::string, PlotView> views;
+    PlotView &view = views["spectrum"];
+    if (!view.initialized ||
+        view.sample_count != ui.spectrum_db.size() ||
+        std::abs(view.data_min_x - min_x) > 1.0e-6 ||
+        std::abs(view.data_max_x - max_x) > 1.0e-6 ||
+        plot_data_bounds_changed(view, min_y, max_y)) {
+        view.initialized = true;
+        view.sample_count = ui.spectrum_db.size();
+        view.data_min_x = min_x;
+        view.data_max_x = max_x;
+        view.data_min_y = min_y;
+        view.data_max_y = max_y;
+        view.x_min = min_x;
+        view.x_max = max_x;
+        view.y_min = min_y;
+        view.y_max = max_y;
+    }
+
+    char title[128];
+    std::snprintf(title,
+                  sizeof(title),
+                  "CH%d Spectrum (%d-point FFT)",
+                  channel_index,
+                  fft_size);
+    if (draw_plot_header(title, view, " dB", 1)) {
+        view.x_min = min_x;
+        view.x_max = max_x;
+        view.y_min = min_y;
+        view.y_max = max_y;
+    }
+
+    const ImVec2 canvas_size(ImGui::GetContentRegionAvail().x, height);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    ImDrawList *draw_list = ImGui::GetWindowDrawList();
+    ImGui::InvisibleButton("spectrum_canvas", canvas_size);
+    update_plot_interaction_range(view,
+                                  min_x,
+                                  max_x,
+                                  origin,
+                                  canvas_size,
+                                  min_y,
+                                  max_y);
+
+    draw_list->AddRectFilled(origin,
+                             ImVec2(origin.x + canvas_size.x, origin.y + canvas_size.y),
+                             IM_COL32(16, 22, 23, 255));
+    draw_plot_grid(draw_list, origin, canvas_size);
+    draw_y_axis_labels(draw_list, origin, canvas_size, view, " dB", 0);
+
+    draw_list->PushClipRect(origin,
+                            ImVec2(origin.x + canvas_size.x, origin.y + canvas_size.y),
+                            true);
+    std::size_t first = 0;
+    while (first + 1 < ui.spectrum_freq_mhz.size() &&
+           ui.spectrum_freq_mhz[first] < view.x_min) {
+        ++first;
+    }
+    if (first > 0) {
+        --first;
+    }
+    std::size_t last = ui.spectrum_freq_mhz.size() - 1;
+    while (last > 0 && ui.spectrum_freq_mhz[last] > view.x_max) {
+        --last;
+    }
+    if (last + 1 < ui.spectrum_freq_mhz.size()) {
+        ++last;
+    }
+    if (last > first) {
+        const std::size_t visible_count = last - first + 1;
+        const std::size_t step = std::max<std::size_t>(1, visible_count / 2400U);
+        std::size_t prev = first;
+        for (std::size_t i = first + step; i <= last; i += step) {
+            draw_list->AddLine(
+                map_plot_point_view(origin,
+                                    canvas_size,
+                                    ui.spectrum_freq_mhz[prev],
+                                    ui.spectrum_db[prev],
+                                    view),
+                map_plot_point_view(origin,
+                                    canvas_size,
+                                    ui.spectrum_freq_mhz[i],
+                                    ui.spectrum_db[i],
+                                    view),
+                kChannelColors[static_cast<std::size_t>(std::max(
+                    0,
+                    std::min<int>(static_cast<int>(kChannelCount) - 1,
+                                  channel_index)))],
+                1.5f);
+            prev = i;
+        }
+        if (prev != last) {
+            draw_list->AddLine(
+                map_plot_point_view(origin,
+                                    canvas_size,
+                                    ui.spectrum_freq_mhz[prev],
+                                    ui.spectrum_db[prev],
+                                    view),
+                map_plot_point_view(origin,
+                                    canvas_size,
+                                    ui.spectrum_freq_mhz[last],
+                                    ui.spectrum_db[last],
+                                    view),
+                kChannelColors[static_cast<std::size_t>(std::max(
+                    0,
+                    std::min<int>(static_cast<int>(kChannelCount) - 1,
+                                  channel_index)))],
+                1.5f);
+        }
+    }
+    draw_list->PopClipRect();
+    draw_spectrum_hover_value(draw_list, origin, canvas_size, view);
+    ImGui::Dummy(ImVec2(0.0f, 10.0f));
+    ImGui::PopID();
+}
+
+void draw_spectrum_panel(AppState &app, const AppUiSnapshot &ui)
+{
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Channel");
+    ImGui::SameLine();
+    bool changed = false;
+    for (std::size_t ch = 0; ch < kChannelCount; ++ch) {
+        ImGui::PushID(static_cast<int>(ch));
+        if (ImGui::RadioButton((std::string("CH") + std::to_string(ch)).c_str(),
+                               app.spectrum_channel_index == static_cast<int>(ch))) {
+            app.spectrum_channel_index = static_cast<int>(ch);
+            changed = true;
+        }
+        ImGui::PopID();
+        if (ch + 1 < kChannelCount) {
+            ImGui::SameLine();
+        }
+    }
+
+    ImGui::PushItemWidth(150.0f);
+    ImGui::InputInt("FFT Size", &app.spectrum_fft_size, 0, 0);
+    ImGui::PopItemWidth();
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        app.spectrum_fft_size = normalize_spectrum_fft_size(app.spectrum_fft_size);
+        changed = true;
+    }
+    app.spectrum_channel_index =
+        std::max(0, std::min<int>(static_cast<int>(kChannelCount) - 1,
+                                  app.spectrum_channel_index));
+    app.spectrum_fft_size = normalize_spectrum_fft_size(app.spectrum_fft_size);
+    if (changed) {
+        refresh_spectrum(app);
+    }
+
+    ImGui::TextDisabled("sample_rate=%.6f MSPS  center=%.6f MHz",
+                        static_cast<double>(ui.spectrum_sample_rate_hz) / 1.0e6,
+                        static_cast<double>(ui.spectrum_rx_lo_hz) / 1.0e6);
+    draw_spectrum_plot(ui,
+                       app.spectrum_channel_index,
+                       app.spectrum_fft_size,
+                       360.0f);
 }
 
 #ifdef DFONE_USER_ENABLE_DOA
@@ -1769,6 +2259,8 @@ AppSnapshot snapshot_app(const AppState &app)
     snapshot.record_length_mb = app.record_length_mb;
     snapshot.record_has_ssd = app.record_has_ssd;
     snapshot.record_output_path = app.record_output_path;
+    snapshot.baseband_save_length_mb = app.baseband_save_length_mb;
+    snapshot.baseband_save_output_path = app.baseband_save_output_path;
     snapshot.firmware_update_port = app.firmware_update_port;
     snapshot.board_network_mode = app.board_network_mode;
     snapshot.board_network_mac = app.board_network_mac;
@@ -1814,11 +2306,20 @@ AppUiSnapshot snapshot_ui(AppState &app)
     snapshot.phase_deg = app.phase_deg;
     snapshot.preview_count = app.preview_count;
     snapshot.phase_count = app.phase_count;
+    snapshot.spectrum_freq_mhz = app.spectrum_freq_mhz;
+    snapshot.spectrum_db = app.spectrum_db;
+    snapshot.spectrum_sample_rate_hz = app.spectrum_sample_rate_hz;
+    snapshot.spectrum_rx_lo_hz = app.spectrum_rx_lo_hz;
     snapshot.record_running = app.record_running;
     snapshot.record_progress = app.record_progress;
     snapshot.record_written_bytes = app.record_written_bytes;
     snapshot.record_total_bytes = app.record_total_bytes;
     snapshot.record_stage = app.record_stage;
+    snapshot.baseband_save_running = app.baseband_save_running;
+    snapshot.baseband_save_progress = app.baseband_save_progress;
+    snapshot.baseband_save_written_bytes = app.baseband_save_written_bytes;
+    snapshot.baseband_save_total_bytes = app.baseband_save_total_bytes;
+    snapshot.baseband_save_stage = app.baseband_save_stage;
     snapshot.firmware_update_running = app.firmware_update_running;
     snapshot.firmware_update_progress = app.firmware_update_progress;
     snapshot.firmware_update_stage = app.firmware_update_stage;
@@ -2200,6 +2701,150 @@ void capture_iq(AppState &app, const AppSnapshot &snapshot, bool uncorrected)
 
         store_capture(app, std::move(capture));
         return true;
+    });
+}
+
+void save_baseband_iq(AppState &app, const AppSnapshot &snapshot)
+{
+    start_worker(app, "Saving 8CH baseband IQ", [snapshot, &app](std::string &error) {
+        const std::uint64_t total_bytes =
+            static_cast<std::uint64_t>(std::max(1, snapshot.baseband_save_length_mb)) *
+            1024ULL * 1024ULL;
+        {
+            std::lock_guard<std::mutex> lock(app.mutex);
+            if (!app.connected) {
+                error = "connect first";
+                return false;
+            }
+            app.baseband_save_running = true;
+            app.baseband_save_cancel = false;
+            app.baseband_save_progress = 0.0;
+            app.baseband_save_written_bytes = 0;
+            app.baseband_save_total_bytes = total_bytes;
+            app.baseband_save_stage = "Opening baseband output";
+        }
+
+        std::ofstream out(snapshot.baseband_save_output_path,
+                          std::ios::binary | std::ios::trunc);
+        if (!out) {
+            error = "open baseband output failed";
+            std::lock_guard<std::mutex> lock(app.mutex);
+            app.baseband_save_running = false;
+            app.baseband_save_stage = error;
+            return false;
+        }
+
+        if (!app.session.configure(make_config(snapshot))) {
+            error = app.session.last_error();
+            std::lock_guard<std::mutex> lock(app.mutex);
+            mark_disconnected_if_session_closed_locked(app);
+            app.baseband_save_running = false;
+            app.baseband_save_stage = error;
+            return false;
+        }
+
+        bool ok = true;
+        std::uint64_t written = 0;
+        while (written < total_bytes) {
+            {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                if (app.baseband_save_cancel) {
+                    ok = false;
+                    break;
+                }
+                app.baseband_save_stage = "Capturing 8CH baseband IQ";
+            }
+
+            const std::uint64_t remaining_bytes = total_bytes - written;
+            const std::uint64_t remaining_frames =
+                (remaining_bytes + dfone::kDfOneApiBytesPerFrame - 1) /
+                dfone::kDfOneApiBytesPerFrame;
+            const std::size_t frames =
+                static_cast<std::size_t>(std::max<std::uint64_t>(
+                    1,
+                    std::min<std::uint64_t>(remaining_frames,
+                                            kBasebandSaveMaxChunkFrames)));
+
+            AppState::PendingControlUpdate pending_update{};
+            if (take_pending_control_update(app, pending_update) &&
+                !apply_pending_control_update(app.session, pending_update, error)) {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                mark_disconnected_if_session_closed_locked(app);
+                app.baseband_save_running = false;
+                app.baseband_save_stage = error;
+                return false;
+            }
+
+            dfone::DfOneIqCapture capture;
+            if (!app.session.capture_iq(frames, capture)) {
+                error = app.session.last_error();
+                std::lock_guard<std::mutex> lock(app.mutex);
+                mark_disconnected_if_session_closed_locked(app);
+                app.baseband_save_running = false;
+                app.baseband_save_stage = error;
+                return false;
+            }
+            if (capture.payload.empty()) {
+                error = "baseband capture returned no data";
+                std::lock_guard<std::mutex> lock(app.mutex);
+                app.baseband_save_running = false;
+                app.baseband_save_stage = error;
+                return false;
+            }
+
+            const std::size_t bytes_to_write =
+                static_cast<std::size_t>(std::min<std::uint64_t>(
+                    remaining_bytes,
+                    static_cast<std::uint64_t>(capture.payload.size())));
+            out.write(reinterpret_cast<const char *>(capture.payload.data()),
+                      static_cast<std::streamsize>(bytes_to_write));
+            if (!out) {
+                error = "write baseband output failed";
+                std::lock_guard<std::mutex> lock(app.mutex);
+                app.baseband_save_running = false;
+                app.baseband_save_stage = error;
+                return false;
+            }
+
+            written += bytes_to_write;
+            {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                app.baseband_save_written_bytes = written;
+                app.baseband_save_progress =
+                    total_bytes == 0
+                        ? 0.0
+                        : static_cast<double>(written) /
+                              static_cast<double>(total_bytes);
+                app.baseband_save_stage = "Writing 8CH baseband IQ";
+            }
+            store_capture(app, std::move(capture));
+        }
+
+        out.close();
+        if (ok && !out) {
+            error = "close baseband output failed";
+            ok = false;
+        }
+
+        std::lock_guard<std::mutex> lock(app.mutex);
+        app.baseband_save_running = false;
+        app.baseband_save_cancel = false;
+        app.baseband_save_written_bytes = written;
+        app.baseband_save_progress =
+            total_bytes == 0 ? 0.0
+                             : static_cast<double>(written) /
+                                   static_cast<double>(total_bytes);
+        if (ok) {
+            app.baseband_save_progress = 1.0;
+            app.baseband_save_written_bytes = total_bytes;
+            app.baseband_save_stage = "8CH baseband save complete";
+        } else if (error.empty()) {
+            app.baseband_save_stage = "8CH baseband save stopped";
+            return true;
+        } else {
+            app.baseband_save_stage = error;
+        }
+        return ok;
     });
 }
 
@@ -2660,6 +3305,7 @@ void shutdown_app(AppState &app)
     {
         std::lock_guard<std::mutex> lock(app.mutex);
         app.capture_continuous_cancel = true;
+        app.baseband_save_cancel = true;
 #ifdef DFONE_USER_ENABLE_DOA
         app.doa_cancel = true;
 #endif
@@ -2776,7 +3422,7 @@ void draw_doa_panel(AppState &app, const AppUiSnapshot &ui)
     }
 
     const bool can_start_doa = ui.connected && !ui.busy && !ui.capture_continuous_running &&
-                               !ui.record_running;
+                               !ui.record_running && !ui.baseband_save_running;
 
     if (ui.doa_running) {
         if (ImGui::Button("Stop DOA", ImVec2(180, 0))) {
@@ -2882,9 +3528,10 @@ int main()
         const AppUiSnapshot ui = snapshot_ui(app);
 #ifdef DFONE_USER_ENABLE_DOA
         const bool live_acquisition_running =
-            ui.capture_continuous_running || ui.doa_running;
+            ui.capture_continuous_running || ui.doa_running || ui.baseband_save_running;
 #else
-        const bool live_acquisition_running = ui.capture_continuous_running;
+        const bool live_acquisition_running =
+            ui.capture_continuous_running || ui.baseband_save_running;
 #endif
         const bool iq_capture_busy = live_acquisition_running || ui.record_running;
         const bool can_capture_iq = ui.connected && !ui.busy && !iq_capture_busy;
@@ -3024,6 +3671,48 @@ int main()
         }
 
         ImGui::Spacing();
+        ImGui::SeparatorText("8CH Baseband Save");
+        ImGui::BeginDisabled(live_acquisition_running || ui.record_running || ui.busy);
+        ImGui::InputInt("Baseband Length MB", &app.baseband_save_length_mb);
+        app.baseband_save_length_mb =
+            std::max(1, std::min(1024 * 1024, app.baseband_save_length_mb));
+        ImGui::InputText("Baseband Output",
+                         app.baseband_save_output_path,
+                         sizeof(app.baseband_save_output_path));
+        ImGui::EndDisabled();
+        if (ui.baseband_save_running) {
+            if (ImGui::Button("Stop 8CH Baseband Save", ImVec2(210, 0))) {
+                std::lock_guard<std::mutex> lock(app.mutex);
+                app.baseband_save_cancel = true;
+            }
+        } else {
+            ImGui::BeginDisabled(!can_capture_iq);
+            if (ImGui::Button("Save 8CH Baseband", ImVec2(210, 0))) {
+                prepare_next_baseband_save_output_path(app);
+                save_baseband_iq(app, snapshot_app(app));
+            }
+            ImGui::EndDisabled();
+        }
+        if (ui.baseband_save_running || ui.baseband_save_progress > 0.0) {
+            const float fraction =
+                static_cast<float>(std::max(0.0, std::min(1.0, ui.baseband_save_progress)));
+            char overlay[160];
+            std::snprintf(overlay,
+                          sizeof(overlay),
+                          "%.1f%%  %s",
+                          ui.baseband_save_progress * 100.0,
+                          ui.baseband_save_stage.empty()
+                              ? "8CH baseband save"
+                              : ui.baseband_save_stage.c_str());
+            ImGui::ProgressBar(fraction, ImVec2(-1, 0), overlay);
+            ImGui::TextDisabled("Baseband data: %.2f / %.2f MB",
+                                static_cast<double>(ui.baseband_save_written_bytes) /
+                                    (1024.0 * 1024.0),
+                                static_cast<double>(ui.baseband_save_total_bytes) /
+                                    (1024.0 * 1024.0));
+        }
+
+        ImGui::Spacing();
         ImGui::Separator();
         ImGui::Text("IQ Record");
         ImGui::BeginDisabled(!can_use_record_controls);
@@ -3047,6 +3736,7 @@ int main()
         ImGui::EndDisabled();
         ImGui::BeginDisabled(!can_start_record);
         if (ImGui::Button("Start IQ Record", ImVec2(210, 0))) {
+            prepare_next_record_output_path(app);
             record_iq(app, snapshot_app(app));
         }
         ImGui::EndDisabled();
@@ -3164,6 +3854,10 @@ int main()
                 } else {
                     ImGui::TextDisabled("Capture IQ to show I/Q waveforms and phase");
                 }
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem("Spectrum")) {
+                draw_spectrum_panel(app, ui);
                 ImGui::EndTabItem();
             }
 #ifdef DFONE_USER_ENABLE_DOA

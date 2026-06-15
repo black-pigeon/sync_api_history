@@ -5,6 +5,10 @@
 当前主程序是：
 
 - `t510_ai_gui`
+- `t510_ai_factory_gui`
+
+其中 `t510_ai_factory_gui` 是内部工厂 EEPROM 授权工具，不交付给客户；
+说明见 [factory_gui/README.md](factory_gui/README.md)。
 
 已经移除的内容：
 
@@ -15,6 +19,8 @@
 
 - `gui/src/`
   - GUI 主程序
+- `factory_gui/src/`
+  - 内部工厂授权 GUI
 - `src/core/`, `src/device/`, `src/transport/`
   - GUI 依赖的底层库
 - `include/`

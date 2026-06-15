@@ -18,6 +18,7 @@ endif()
 
 find_package(Threads REQUIRED)
 find_package(OpenGL REQUIRED)
+find_package(OpenSSL REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(DPDK REQUIRED libdpdk)
 pkg_check_modules(GLFW3 REQUIRED glfw3)
@@ -90,4 +91,46 @@ target_compile_options(t510_ai_gui PRIVATE ${GLFW3_CFLAGS_OTHER} ${GLEW_CFLAGS_O
 if (T510_AI_SANITIZER_FLAGS)
     target_compile_options(t510_ai_gui PRIVATE ${T510_AI_SANITIZER_FLAGS})
     target_link_options(t510_ai_gui PRIVATE ${T510_AI_SANITIZER_FLAGS})
+endif()
+
+add_executable(t510_ai_factory_gui
+    factory_gui/src/t510_ai_factory_gui.cpp
+    ${IMGUI_DIR}/imgui.cpp
+    ${IMGUI_DIR}/imgui_draw.cpp
+    ${IMGUI_DIR}/imgui_tables.cpp
+    ${IMGUI_DIR}/imgui_widgets.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_glfw.cpp
+    ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+)
+
+target_include_directories(t510_ai_factory_gui PRIVATE
+    ${CMAKE_SOURCE_DIR}
+    ${IMGUI_DIR}
+    ${IMGUI_DIR}/backends
+    ${GLFW3_INCLUDE_DIRS}
+    ${GLEW_INCLUDE_DIRS}
+)
+
+target_link_directories(t510_ai_factory_gui PRIVATE
+    ${GLFW3_LIBRARY_DIRS}
+    ${GLEW_LIBRARY_DIRS}
+)
+
+target_link_libraries(t510_ai_factory_gui PRIVATE
+    OpenGL::GL
+    OpenSSL::Crypto
+    ${GLFW3_LIBRARIES}
+    ${GLEW_LIBRARIES}
+    ${CMAKE_DL_LIBS}
+)
+
+target_compile_definitions(t510_ai_factory_gui PRIVATE
+    IMGUI_IMPL_OPENGL_LOADER_GLEW
+    T510_AI_REPO_ROOT="${CMAKE_SOURCE_DIR}/../.."
+    T510_AI_AUTH_PUBLIC_OVERLAY="${CMAKE_SOURCE_DIR}/../../board/t510-ai/buildroot/rootfs-overlay/etc/t510-ai/auth-public.pem"
+)
+target_compile_options(t510_ai_factory_gui PRIVATE ${GLFW3_CFLAGS_OTHER} ${GLEW_CFLAGS_OTHER})
+if (T510_AI_SANITIZER_FLAGS)
+    target_compile_options(t510_ai_factory_gui PRIVATE ${T510_AI_SANITIZER_FLAGS})
+    target_link_options(t510_ai_factory_gui PRIVATE ${T510_AI_SANITIZER_FLAGS})
 endif()

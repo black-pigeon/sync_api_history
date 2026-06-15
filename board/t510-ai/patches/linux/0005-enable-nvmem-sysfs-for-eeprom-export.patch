@@ -1,0 +1,33 @@
+From: T510-AI Builder <builder@example.com>
+Date: 2026-06-12
+Subject: Enable nvmem sysfs for AT24 EEPROM export
+
+The T510-AI authorization EEPROM is handled by the at24 driver. The
+driver registers the EEPROM through nvmem and relies on CONFIG_NVMEM_SYSFS
+to expose userspace binary files, including the at24 compatibility file:
+
+  /sys/bus/nvmem/devices/*/nvmem
+  /sys/bus/i2c/devices/*/eeprom
+
+Without this option the at24 device can probe successfully while no EEPROM
+data file is exported to userspace.
+
+Signed-off-by: T510-AI Builder <builder@example.com>
+---
+ arch/arm64/configs/xilinx_zynqmp_defconfig | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/arch/arm64/configs/xilinx_zynqmp_defconfig b/arch/arm64/configs/xilinx_zynqmp_defconfig
+index xxxxxxx..xxxxxxx 100644
+--- a/arch/arm64/configs/xilinx_zynqmp_defconfig
++++ b/arch/arm64/configs/xilinx_zynqmp_defconfig
+@@ -527,6 +527,7 @@ CONFIG_RESET_CONTROLLER=y
+ CONFIG_ARM_CCI_PMU=y
+ CONFIG_RAS=y
+ CONFIG_ANDROID=y
++CONFIG_NVMEM_SYSFS=y
+ CONFIG_NVMEM_ZYNQMP=y
+ CONFIG_FPGA=y
+ CONFIG_XILINX_AFI_FPGA=y
+-- 
+2.xx.x

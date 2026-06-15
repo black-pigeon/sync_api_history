@@ -43,6 +43,9 @@ module t510_ai_100g_full_system_top #(
   input   wire            pl_sysref_in_p  ,
   input   wire            pl_sysref_in_n  , 
   output  wire            sysref_req      ,
+  inout   wire            i2c_scl_io      ,
+  inout   wire            i2c_sda_io      ,
+  output  wire            i2c_rst_n       ,
 
   input   wire            rx_ch0_v_n      ,
   input   wire            rx_ch0_v_p      ,
@@ -217,6 +220,7 @@ module t510_ai_100g_full_system_top #(
   wire axi_rst   = ctrl_rst;
   assign qsfp_link_up = link_up[0];
   assign qsfp_activity = activity[0];
+  assign i2c_rst_n = ~ctrl_rst;
 
 
   wire [15:0] m_adc_i0_tdata;
@@ -562,6 +566,8 @@ wire            user_sysref_adc     ;
     .gpio_i(gpio_i),
     .gpio_o(gpio_o),
     .gpio_t(gpio_t),
+    .i2c_scl_io(i2c_scl_io),
+    .i2c_sda_io(i2c_sda_io),
     .adc_clk_clk_n (adc_clk_clk_n),
     .adc_clk_clk_p (adc_clk_clk_p),
     .dac_clk_clk_n (dac_clk_clk_n),

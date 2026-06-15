@@ -263,6 +263,8 @@ proc create_root_design { parentCell } {
    CONFIG.FREQ_HZ {250000000.0} \
    ] $dac_clk
 
+  set i2c [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:iic_rtl:1.0 i2c ]
+
   set m_adc_i0 [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:axis_rtl:1.0 m_adc_i0 ]
   set_property -dict [ list \
    CONFIG.FREQ_HZ {245760000} \
@@ -654,6 +656,7 @@ Port;FD4A0000;FD4AFFFF;0|FPD;DPDMA;FD4C0000;FD4CFFFF;0|FPD;DDR_XMPU5_CFG;FD05000
   connect_bd_intf_net -intf_net axi_dma_0_M_AXI_S2MM [get_bd_intf_pins axi_dma_0/M_AXI_S2MM] [get_bd_intf_pins axi_smc/S01_AXI]
   connect_bd_intf_net -intf_net axi_smc_M00_AXI [get_bd_intf_pins axi_smc/M00_AXI] [get_bd_intf_pins ps/S_AXI_HPC1_FPD]
   connect_bd_intf_net -intf_net dac_clk_1 [get_bd_intf_ports dac_clk] [get_bd_intf_pins usp_rf_data_converter_0/dac0_clk]
+  connect_bd_intf_net -intf_net ps_IIC_0 [get_bd_intf_ports i2c] [get_bd_intf_pins ps/IIC_0]
   connect_bd_intf_net -intf_net ps_M_AXI_HPM0_FPD [get_bd_intf_pins ps/M_AXI_HPM0_FPD] [get_bd_intf_pins ps_axi_periph/S00_AXI]
   connect_bd_intf_net -intf_net ps_axi_periph_M00_AXI [get_bd_intf_pins axi_dma_0/S_AXI_LITE] [get_bd_intf_pins ps_axi_periph/M00_AXI]
   connect_bd_intf_net -intf_net ps_axi_periph_M01_AXI [get_bd_intf_ports axil] [get_bd_intf_pins ps_axi_periph/M01_AXI]

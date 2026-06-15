@@ -1,0 +1,28 @@
+#!/bin/sh
+
+DAEMON="/usr/sbin/t510-ai-factoryd"
+PIDFILE="/var/run/t510-ai-factoryd.pid"
+PORT="${T510_AI_FACTORY_PORT:-49312}"
+
+case "$1" in
+	start)
+		[ -x "${DAEMON}" ] || exit 0
+		echo "Starting T510-AI factory TCP service"
+		start-stop-daemon -S -b -m -p "${PIDFILE}" -x "${DAEMON}" -- -p "${PORT}"
+		;;
+	stop)
+		echo "Stopping T510-AI factory TCP service"
+		start-stop-daemon -K -p "${PIDFILE}" 2>/dev/null || true
+		rm -f "${PIDFILE}"
+		;;
+	restart)
+		"$0" stop
+		"$0" start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
+
+exit 0

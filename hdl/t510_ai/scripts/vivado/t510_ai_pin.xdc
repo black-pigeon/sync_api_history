@@ -43,12 +43,12 @@ set_property PACKAGE_PIN G31 [get_ports {tx_n[3]}]
 
 
 set_property  -dict {PACKAGE_PIN  A10   IOSTANDARD LVCMOS33} [get_ports qsfp_link_up]
-set_property  -dict {PACKAGE_PIN  A9   IOSTANDARD LVCMOS33} [get_ports qsfp_activity]   
-
-set_property  -dict {PACKAGE_PIN  C9   IOSTANDARD LVCMOS33} [get_ports sysref_req]  
-###############################################################################
-# CMAC placement
-###############################################################################
+set_property  -dict {PACKAGE_PIN  A9    IOSTANDARD LVCMOS33} [get_ports qsfp_activity]   
+set_property  -dict {PACKAGE_PIN  A10   IOSTANDARD LVCMOS33} [get_ports qsfp_link_up]
+set_property  -dict {PACKAGE_PIN  C9    IOSTANDARD LVCMOS33} [get_ports sysref_req]  
+set_property  -dict {PACKAGE_PIN  G12   IOSTANDARD LVCMOS33} [get_ports i2c_scl_io]   
+set_property  -dict {PACKAGE_PIN  F12   IOSTANDARD LVCMOS33} [get_ports i2c_sda_io]  
+set_property  -dict {PACKAGE_PIN  D9    IOSTANDARD LVCMOS33} [get_ports i2c_rst_n]  
 
 set_property -dict {PACKAGE_PIN AG17 IOSTANDARD DIFF_SSTL12} [get_ports user_clk_p]
 set_property -dict {PACKAGE_PIN AH17 IOSTANDARD DIFF_SSTL12} [get_ports user_clk_n]

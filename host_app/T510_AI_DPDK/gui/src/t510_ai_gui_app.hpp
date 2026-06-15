@@ -38,6 +38,10 @@ inline constexpr std::size_t ring_capacity = 131072u;
 inline constexpr const char* default_cjk_font = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
 inline constexpr std::size_t stream_display_buffer_limit = ring_capacity;
 inline constexpr std::size_t stream_display_samples_per_packet = 64u;
+inline constexpr const char* default_dpdk_pci_addr = "0000:01:00.0";
+inline constexpr const char* default_dpdk_local_ip = "192.168.10.10";
+inline constexpr const char* default_dpdk_corelist = "1-2";
+inline constexpr const char* default_dpdk_remote_mac = "";
 inline constexpr std::size_t stream_fft_packet_batch = 16u;
 inline constexpr auto stream_publish_interval = std::chrono::milliseconds(50);
 inline constexpr auto drain_publish_interval = std::chrono::milliseconds(200);
@@ -174,6 +178,18 @@ struct waterfall_history
     {
         const std::size_t newest = (_next_row + _rows - 1u) % _rows;
         return _data[(newest + _rows - (index % _rows)) % _rows];
+    }
+
+    void copy_from(const waterfall_history& other)
+    {
+        _rows = other._rows;
+        _bins = other._bins;
+        _data = other._data;
+        _next_row = other._next_row;
+        _filled = other._filled;
+        _scale_ready = other._scale_ready;
+        _floor_db = other._floor_db;
+        _ceil_db = other._ceil_db;
     }
 
 private:
@@ -551,6 +567,16 @@ private:
 struct app_model
 {
     char remote_ip[64] = {};
+    char dpdk_pci_addr[64] = {};
+    char dpdk_local_ip[64] = {};
+    char dpdk_corelist[64] = {};
+    char dpdk_remote_mac[64] = {};
+    uint32_t dpdk_hugepages = 1024u;
+    uint32_t dpdk_num_mbufs = 16384u;
+    uint32_t dpdk_mtu = 9000u;
+    int dpdk_iova_mode = 0;
+    bool dpdk_no_huge = false;
+    bool dpdk_auto_pci = true;
     char capture_output[256] = {};
     char record_output[256] = {};
     uint32_t channel_enable = 1u;
@@ -581,6 +607,10 @@ struct app_model
     app_model()
     {
         std::snprintf(remote_ip, sizeof(remote_ip), "%s", default_remote_ip);
+        std::snprintf(dpdk_pci_addr, sizeof(dpdk_pci_addr), "%s", default_dpdk_pci_addr);
+        std::snprintf(dpdk_local_ip, sizeof(dpdk_local_ip), "%s", default_dpdk_local_ip);
+        std::snprintf(dpdk_corelist, sizeof(dpdk_corelist), "%s", default_dpdk_corelist);
+        std::snprintf(dpdk_remote_mac, sizeof(dpdk_remote_mac), "%s", default_dpdk_remote_mac);
         std::snprintf(capture_output, sizeof(capture_output), "%s", "iq_once.cs16");
         std::snprintf(record_output, sizeof(record_output), "%s", "iq_record.cs16");
     }
