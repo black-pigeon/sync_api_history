@@ -1,0 +1,3 @@
+ M arch/arm/dts/Makefile
+?? arch/arm/dts/zynqmp-dfone.dts
+?? tools/boot/

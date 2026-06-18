@@ -24,24 +24,32 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--source", required=True)
     parser.add_argument("--output", required=True)
     parser.add_argument("--console-uart", type=int, choices=(0, 1), required=True)
+    parser.add_argument("--console-tty")
+    parser.add_argument("--console-uart-base")
     parser.add_argument("--post-build-script")
     return parser.parse_args()
 
 
-def console_settings(console_uart: int) -> dict[str, str]:
+def console_settings(
+    console_uart: int,
+    console_tty: str | None = None,
+    console_uart_base: str | None = None,
+) -> dict[str, str]:
     other_uart = 1 - console_uart
-    base = {
+    default_base = {
         0: "0xff000000",
         1: "0xff010000",
     }[console_uart]
+    base = console_uart_base or default_base
+    tty = console_tty or f"ttyPS{console_uart}"
     return {
         "uart": str(console_uart),
         "other_uart": str(other_uart),
-        "tty": "ttyPS0",
+        "tty": tty,
         "base": base,
         "earlycon": f"cdns,mmio,{base}",
         "default_bootargs": (
-            "console=ttyPS0,115200 "
+            f"console={tty},115200 "
             f"earlycon=cdns,mmio,{base} "
             "root=/dev/ram0 rw clk_ignore_unused"
         ),
@@ -200,7 +208,11 @@ def render_post_build(text: str, settings: dict[str, str]) -> str:
 
 def main() -> int:
     args = parse_args()
-    settings = console_settings(args.console_uart)
+    settings = console_settings(
+        args.console_uart,
+        args.console_tty,
+        args.console_uart_base,
+    )
     source = pathlib.Path(args.source)
     output = pathlib.Path(args.output)
 

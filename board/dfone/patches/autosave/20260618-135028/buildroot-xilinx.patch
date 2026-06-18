@@ -1,0 +1,29 @@
+diff --git a/Makefile b/Makefile
+index b4a11d7d..a2520ad0 100644
+--- a/Makefile
++++ b/Makefile
+@@ -759,6 +759,8 @@ ifneq ($(BR2_ENABLE_DEBUG):$(BR2_STRIP_strip),y:)
+ endif
+ 	$(STRIP_FIND_CMD) | xargs -0 $(STRIPCMD) 2>/dev/null || true
+ 	$(STRIP_FIND_SPECIAL_LIBS_CMD) | xargs -0 -r $(STRIPCMD) $(STRIP_STRIP_DEBUG) 2>/dev/null || true
++	rm -f $(TARGET_DIR)/etc/ld.so.conf
++	rm -rf $(TARGET_DIR)/etc/ld.so.conf.d
+ 
+ 	test -f $(TARGET_DIR)/etc/ld.so.conf && \
+ 		{ echo "ERROR: we shouldn't have a /etc/ld.so.conf file"; exit 1; } || true
+diff --git a/package/dropbear/dropbear.mk b/package/dropbear/dropbear.mk
+index 1cbe6368..60d64bbb 100644
+--- a/package/dropbear/dropbear.mk
++++ b/package/dropbear/dropbear.mk
+@@ -58,6 +58,11 @@ endef
+ DROPBEAR_POST_EXTRACT_HOOKS += DROPBEAR_SVR_PASSWORD_AUTH
+ endif
+ 
++ifeq ($(BR2_PACKAGE_LIBXCRYPT),y)
++DROPBEAR_DEPENDENCIES += libxcrypt
++DROPBEAR_CONF_ENV += LIBS="-lcrypt"
++endif
++
+ ifeq ($(BR2_PACKAGE_DROPBEAR_LEGACY_CRYPTO),y)
+ define DROPBEAR_ENABLE_LEGACY_CRYPTO
+ 	echo '#define DROPBEAR_3DES 1'                  >> $(@D)/localoptions.h

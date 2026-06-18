@@ -1,0 +1,5 @@
+config BR2_PACKAGE_E200_INIT_AD9361
+	bool "e200-init-ad9361"
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	help
+	  Userspace AD9361 initialization utility for ANTSDR E200.

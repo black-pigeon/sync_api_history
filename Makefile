@@ -65,7 +65,7 @@ UBOOT_ELF := $(BUILD_DIR)/u-boot.elf
 
 ROOTFS_CPIO := $(BUILDROOT_O)/images/rootfs.cpio.gz
 ROOTFS_EXT4 := $(BUILDROOT_O)/images/rootfs.ext4
-KERNEL_IMAGE := $(CURDIR)/linux-xlnx/arch/arm64/boot/Image
+KERNEL_IMAGE := $(CURDIR)/linux-xlnx/$(LINUX_IMAGE_PATH)
 DT_DIR := $(BUILD_DIR)/devicetree
 DT_SOURCE := $(DT_DIR)/system-top.dts
 DTB_FILE := $(BUILD_DIR)/system-top.dtb
@@ -256,19 +256,19 @@ $(CONSOLE_DIR):
 	mkdir -p $@
 
 $(RENDERED_SYSTEM_USER_DTSI): $(SYSTEM_USER_DTSI) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
-	python3 "$(CONSOLE_RENDER_SCRIPT)" linux-dtsi --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
+	python3 "$(CONSOLE_RENDER_SCRIPT)" linux-dtsi --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)" --console-tty "$(CONSOLE_TTY)" --console-uart-base "$(CONSOLE_UART_BASE)"
 
 $(RENDERED_UENV_FILE): $(UENV_FILE) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
-	python3 "$(CONSOLE_RENDER_SCRIPT)" uenv --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
+	python3 "$(CONSOLE_RENDER_SCRIPT)" uenv --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)" --console-tty "$(CONSOLE_TTY)" --console-uart-base "$(CONSOLE_UART_BASE)"
 
 $(RENDERED_EMMC_UENV_FILE): $(EMMC_UENV_FILE) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
-	python3 "$(CONSOLE_RENDER_SCRIPT)" uenv --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
+	python3 "$(CONSOLE_RENDER_SCRIPT)" uenv --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)" --console-tty "$(CONSOLE_TTY)" --console-uart-base "$(CONSOLE_UART_BASE)"
 
 $(RENDERED_UBOOT_CONFIG_FRAGMENT): $(UBOOT_CONFIG_FRAGMENT) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
-	python3 "$(CONSOLE_RENDER_SCRIPT)" uboot-fragment --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
+	python3 "$(CONSOLE_RENDER_SCRIPT)" uboot-fragment --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)" --console-tty "$(CONSOLE_TTY)" --console-uart-base "$(CONSOLE_UART_BASE)"
 
 $(RENDERED_BUILDROOT_POST_BUILD_SCRIPT): $(BOARD_BUILDROOT_DIR)/post-build.sh $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
-	python3 "$(CONSOLE_RENDER_SCRIPT)" post-build --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
+	python3 "$(CONSOLE_RENDER_SCRIPT)" post-build --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)" --console-tty "$(CONSOLE_TTY)" --console-uart-base "$(CONSOLE_UART_BASE)"
 	chmod +x "$@"
 
 $(RENDERED_BUILDROOT_DEFCONFIG_FILE): $(BUILDROOT_DEFCONFIG_FILE) $(RENDERED_BUILDROOT_POST_BUILD_SCRIPT) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
@@ -276,11 +276,13 @@ $(RENDERED_BUILDROOT_DEFCONFIG_FILE): $(BUILDROOT_DEFCONFIG_FILE) $(RENDERED_BUI
 		--source "$<" \
 		--output "$@" \
 		--console-uart "$(CONSOLE_UART)" \
+		--console-tty "$(CONSOLE_TTY)" \
+		--console-uart-base "$(CONSOLE_UART_BASE)" \
 		--post-build-script "$(abspath $(RENDERED_BUILDROOT_POST_BUILD_SCRIPT))"
 
 ifneq ($(strip $(RENDERED_UBOOT_DTS_SOURCE)),)
 $(RENDERED_UBOOT_DTS_SOURCE): $(UBOOT_DTS_SOURCE) $(CONSOLE_RENDER_SCRIPT) | $(CONSOLE_DIR)
-	python3 "$(CONSOLE_RENDER_SCRIPT)" uboot-dts --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)"
+	python3 "$(CONSOLE_RENDER_SCRIPT)" uboot-dts --source "$<" --output "$@" --console-uart "$(CONSOLE_UART)" --console-tty "$(CONSOLE_TTY)" --console-uart-base "$(CONSOLE_UART_BASE)"
 endif
 
 $(UBOOT_DTS_STAMP): $(UBOOT_FETCH_STAMP) $(ACTIVE_UBOOT_DTS_SOURCE) $(UBOOT_DTS_SYNC_SCRIPT) | check-source-board $(STAMP_DIR)
@@ -336,12 +338,18 @@ $(LINUX_CONFIG_STAMP): $(LINUX_FETCH_STAMP) $(DTC_COMPAT_STAMP) $(BUILDROOT_TOOL
 	if [ -f "$(BOARD_DIR)/apply-linux-patches.sh" ]; then \
 		bash "$(BOARD_DIR)/apply-linux-patches.sh" "$(CURDIR)/linux-xlnx"; \
 	fi
-	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C linux-xlnx ARCH=arm64 CROSS_COMPILE=$(CROSS_COMPILE) $(LINUX_DEFCONFIG)
+	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C linux-xlnx ARCH=$(LINUX_ARCH) CROSS_COMPILE=$(CROSS_COMPILE) $(LINUX_DEFCONFIG)
+	if [ -n "$(strip $(LINUX_CONFIG_ENABLES))" ]; then \
+		for cfg in $(LINUX_CONFIG_ENABLES); do \
+			"$(CURDIR)/linux-xlnx/scripts/config" --file "$(CURDIR)/linux-xlnx/.config" --enable "$$cfg"; \
+		done; \
+		$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C linux-xlnx ARCH=$(LINUX_ARCH) CROSS_COMPILE=$(CROSS_COMPILE) olddefconfig; \
+	fi
 
 	touch $@
 
 $(KERNEL_IMAGE): $(LINUX_CONFIG_STAMP)
-	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C linux-xlnx -j $(NPROC) ARCH=arm64 CROSS_COMPILE=$(CROSS_COMPILE) Image
+	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C linux-xlnx -j $(NPROC) ARCH=$(LINUX_ARCH) CROSS_COMPILE=$(CROSS_COMPILE) $(LINUX_IMAGE_TARGET)
 	touch $@
 
 $(U_BOOT_CONFIG_STAMP): $(UBOOT_FETCH_STAMP) $(DTC_COMPAT_STAMP) $(UBOOT_DTS_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(RENDERED_UBOOT_CONFIG_FRAGMENT) | $(STAMP_DIR)
@@ -356,6 +364,37 @@ $(U_BOOT_STAMP): $(U_BOOT_CONFIG_STAMP) | $(STAMP_DIR)
 
 $(UBOOT_ELF): $(U_BOOT_STAMP) | $(BUILD_DIR)
 	cp u-boot-xlnx/u-boot.elf $@
+
+ifeq ($(SOC_FAMILY),zynq)
+
+$(BL31_ELF):
+	@echo "Skipping BL31 for Zynq-7000 board $(BOARD)"
+
+$(PMUFW_ELF):
+	@echo "Skipping PMUFW for Zynq-7000 board $(BOARD)"
+
+$(BSP_STAMP): $(HARDWARE_FILE) $(EMBEDDEDSW_FETCH_STAMP) scripts/build_zynq_fsbl.tcl $(CONSOLE_STAMP) | $(STAMP_DIR)
+	test -n "$(VIVADO_SETTINGS)"
+	source "$(VIVADO_SETTINGS)" && command -v xsct >/dev/null && \
+		xsct scripts/build_zynq_fsbl.tcl "$(HARDWARE_FILE)" "$(BUILD_DIR)/sdk" "$(CURDIR)/embeddedsw" "$(FSBL_PROC)" "$(FSBL_STDIO)" "$(FSBL_DEBUG_LEVEL)"
+	touch $@
+
+$(FSBL_ELF): $(BSP_STAMP)
+	if [ ! -d "$(BUILD_DIR)/sdk/hw_0/zynq_fsbl" ]; then \
+		echo "missing generated Zynq FSBL directory: $(BUILD_DIR)/sdk/hw_0/zynq_fsbl" >&2; \
+		exit 1; \
+	fi
+	test -n "$(VIVADO_SETTINGS)"
+	source "$(VIVADO_SETTINGS)" && command -v arm-none-eabi-gcc >/dev/null && \
+		$(MAKE) -C "$(BUILD_DIR)/sdk/hw_0/zynq_fsbl" clean all
+	mkdir -p "$(dir $@)"
+	if [ -f "$(BUILD_DIR)/sdk/hw_0/zynq_fsbl/fsbl.elf" ]; then \
+		cp "$(BUILD_DIR)/sdk/hw_0/zynq_fsbl/fsbl.elf" "$@"; \
+	else \
+		cp "$(BUILD_DIR)/sdk/hw_0/zynq_fsbl/executable.elf" "$@"; \
+	fi
+
+else
 
 $(BL31_ELF): $(ATF_FETCH_STAMP) $(BUILDROOT_TOOLCHAIN_FIX_STAMP) $(CONSOLE_STAMP) | $(BUILD_DIR)
 	$(HOST_PATH) $(SUBMAKE_ENV) $(MAKE) MAKEOVERRIDES= -C arm-trusted-firmware -j $(NPROC) \
@@ -373,9 +412,8 @@ $(BSP_STAMP): $(HARDWARE_FILE) $(EMBEDDEDSW_FETCH_STAMP) scripts/build_zynqmp_bs
 
 $(FSBL_ELF): $(BSP_STAMP)
 	if [ ! -d "$(BUILD_DIR)/sdk/hw_0/zynqmp_fsbl" ]; then \
-		rm -f "$(BSP_STAMP)"; \
-		$(MAKE) BOARD="$(BOARD)" "$@"; \
-		exit $$?; \
+		echo "missing generated ZynqMP FSBL directory: $(BUILD_DIR)/sdk/hw_0/zynqmp_fsbl" >&2; \
+		exit 1; \
 	fi
 	test -n "$(VIVADO_SETTINGS)"
 	source "$(VIVADO_SETTINGS)" && command -v aarch64-none-elf-gcc >/dev/null && \
@@ -385,15 +423,16 @@ $(FSBL_ELF): $(BSP_STAMP)
 
 $(PMUFW_ELF): $(BSP_STAMP)
 	if [ ! -d "$(BUILD_DIR)/sdk/hw_0/zynqmp_pmufw" ]; then \
-		rm -f "$(BSP_STAMP)"; \
-		$(MAKE) BOARD="$(BOARD)" "$@"; \
-		exit $$?; \
+		echo "missing generated PMUFW directory: $(BUILD_DIR)/sdk/hw_0/zynqmp_pmufw" >&2; \
+		exit 1; \
 	fi
 	test -n "$(VIVADO_SETTINGS)"
 	source "$(VIVADO_SETTINGS)" && command -v mb-gcc >/dev/null && \
 		$(MAKE) -C "$(BUILD_DIR)/sdk/hw_0/zynqmp_pmufw" clean all
 	mkdir -p "$(dir $@)"
 	cp "$(BUILD_DIR)/sdk/hw_0/zynqmp_pmufw/executable.elf" "$@"
+
+endif
 
 $(DT_SOURCE): $(HARDWARE_FILE) $(DEVICE_TREE_FETCH_STAMP) scripts/gen_dt.tcl $(RENDERED_SYSTEM_USER_DTSI) | $(DT_DIR)
 	test -n "$(VIVADO_SETTINGS)"
@@ -405,8 +444,8 @@ $(DTB_FILE): $(DT_SOURCE) | $(BUILD_DIR)
 		-I $(DT_DIR) \
 		-I $(CURDIR)/linux-xlnx \
 		-I $(CURDIR)/linux-xlnx/include \
-		-I $(CURDIR)/linux-xlnx/arch/arm64/boot/dts \
-		-I $(CURDIR)/linux-xlnx/arch/arm64/boot/dts/xilinx \
+		-I $(CURDIR)/linux-xlnx/arch/$(LINUX_ARCH)/boot/dts \
+		-I $(CURDIR)/linux-xlnx/arch/$(LINUX_ARCH)/boot/dts/xilinx \
 		$(DT_SOURCE) > $(BUILD_DIR)/system-top.pp.dts
 	dtc -@ -I dts -O dtb -o $@ $(BUILD_DIR)/system-top.pp.dts
 
@@ -422,9 +461,33 @@ $(IMAGE_UB): $(FIT_ITS) $(U_BOOT_STAMP) $(KERNEL_IMAGE) $(DTB_FILE) $(ROOTFS_CPI
 		fdtget "$@" /images/kernel@1 type >/dev/null 2>&1; \
 	}
 
+ifeq ($(RAMDISK_WRAP_MKIMAGE),y)
 $(URAMDISK_FILE): $(ROOTFS_CPIO) $(U_BOOT_STAMP) | $(BUILD_DIR)
-	$(HOST_PATH) u-boot-xlnx/tools/mkimage -A arm64 -O linux -T ramdisk -C gzip -n "$(BOARD_DESC) initramfs" -d "$(ROOTFS_CPIO)" "$@"
+	$(HOST_PATH) u-boot-xlnx/tools/mkimage -A $(RAMDISK_IMAGE_ARCH) -O linux -T ramdisk -C gzip -n "$(BOARD_DESC) initramfs" -d "$(ROOTFS_CPIO)" "$@"
+else
+$(URAMDISK_FILE): $(ROOTFS_CPIO) | $(BUILD_DIR)
+	cp "$(ROOTFS_CPIO)" "$@"
+endif
 
+ifeq ($(SOC_FAMILY),zynq)
+$(BOOT_BIF): $(FSBL_ELF) $(UBOOT_ELF) $(if $(filter y,$(BOOT_BIN_INCLUDE_BITSTREAM)),$(BITSTREAM_FILE)) | $(BUILD_DIR)
+	{ \
+		echo 'the_ROM_image:'; \
+		echo '{'; \
+		echo '  [bootloader] $(FSBL_ELF)'; \
+		if [ "$(BOOT_BIN_INCLUDE_BITSTREAM)" = "y" ]; then \
+			echo '  $(BITSTREAM_FILE)'; \
+		fi; \
+		echo '  $(UBOOT_ELF)'; \
+		echo '}'; \
+	} > $@
+
+$(BOOT_BIN): $(BOOT_BIF) $(FSBL_ELF) $(UBOOT_ELF) $(if $(filter y,$(BOOT_BIN_INCLUDE_BITSTREAM)),$(BITSTREAM_FILE)) | $(BUILD_DIR)
+	test -n "$(VIVADO_SETTINGS)"
+	source "$(VIVADO_SETTINGS)" && command -v bootgen >/dev/null && \
+		bootgen -arch $(BOOTGEN_ARCH) -image "$(BOOT_BIF)" -o "$@" -w on
+	printf '%s\n' "$(FSBL_BOOT_PROFILE)|$(BOOT_BIN_INCLUDE_BITSTREAM)" > "$(BOOT_PROFILE_STAMP)"
+else
 $(BOOT_BIF): $(FSBL_ELF) $(PMUFW_ELF) $(BL31_ELF) $(UBOOT_ELF) $(if $(filter y,$(BOOT_BIN_INCLUDE_BITSTREAM)),$(BITSTREAM_FILE)) | $(BUILD_DIR)
 	{ \
 		echo 'the_ROM_image:'; \
@@ -444,6 +507,7 @@ $(BOOT_BIN): $(BOOT_BIF) $(FSBL_ELF) $(PMUFW_ELF) $(BL31_ELF) $(UBOOT_ELF) $(if 
 	source "$(VIVADO_SETTINGS)" && command -v bootgen >/dev/null && \
 		bootgen -arch $(BOOTGEN_ARCH) -image "$(BOOT_BIF)" -o "$@" -w on
 	printf '%s\n' "$(FSBL_BOOT_PROFILE)|$(BOOT_BIN_INCLUDE_BITSTREAM)" > "$(BOOT_PROFILE_STAMP)"
+endif
 
 $(SD_DIR)/$(SD_BOOT_IMAGE_NAME): $(BOOT_BIN) | $(SD_DIR)
 	cp $< $@
