@@ -58,12 +58,6 @@ module eth_radio_stream_control #(
     input   wire            e2v_tvalid  ,
     output  wire            e2v_tready  ,
 
-    // control stream
-    output  wire    [63:0]  ctrl_tdata  ,  
-    output  wire            ctrl_tlast  ,  
-    output  wire            ctrl_tvalid , 
-    input   wire            ctrl_tready , 
-
     // h2c data stream to deep_fifo
     output  wire    [63:0]  h2c_fifo_pre_tdata      ,
     output  wire            h2c_fifo_pre_tvalid     ,
@@ -96,11 +90,11 @@ module eth_radio_stream_control #(
     output  wire            tx_tvalid   , 
     input   wire            tx_tready   ,   
 
-    // resp stream from radio
-    input   wire    [63:0]  resp_tdata  ,  
-    input   wire            resp_tlast  ,  
-    input   wire            resp_tvalid , 
-    output  wire            resp_tready , 
+    // tx flow control stream from radio
+    input   wire    [63:0]  fc_ctrl_tdata   ,  
+    input   wire            fc_ctrl_tlast   ,  
+    input   wire            fc_ctrl_tvalid  , 
+    output  wire            fc_ctrl_tready  , 
 
     //rx data stream from radio
     input   wire    [63:0]  rx_tdata    ,  
@@ -122,8 +116,6 @@ module eth_radio_stream_control #(
     wire            v2d_tlast   ;
     wire            v2d_tvalid  ;
     wire            v2d_tready  ;
-
-
 
     wire    [63:0]  rx_buf_tdata    ;
     wire            rx_buf_tlast    ;
@@ -166,10 +158,10 @@ module eth_radio_stream_control #(
         .i_tvalid  ( v2d_tvalid     ),
         .i_tready  ( v2d_tready     ),
 
-        .o0_tdata  ( ctrl_tdata     ),
-        .o0_tlast  ( ctrl_tlast     ),
-        .o0_tvalid ( ctrl_tvalid    ),
-        .o0_tready ( ctrl_tready    ),
+        .o0_tdata  (                ),
+        .o0_tlast  (                ),
+        .o0_tvalid (                ),
+        .o0_tready ( 1'b1           ),
 
         .o1_tdata  ( h2c_fifo_pre_tdata       ),
         .o1_tlast  (                          ),
@@ -215,8 +207,8 @@ generate
             .c2h_fifo_post_tdata     ( c2h_fifo_post_tdata     ),
             .c2h_fifo_post_tvalid    ( c2h_fifo_post_tvalid    ),
             .c2h_fifo_post_tready    ( c2h_fifo_post_tready    ),
-            .c2h_fifo_post_rd_count  (   ),
-            .c2h_fifo_pre_wr_count   (   ),
+            .c2h_fifo_post_rd_count  ( c2h_fifo_post_rd_count  ),
+            .c2h_fifo_pre_wr_count   ( c2h_fifo_pre_wr_count   ),
             .tx_tdata                ( rx_buf_tdata            ),
             .tx_tlast                ( rx_buf_tlast            ),
             .tx_tvalid               ( rx_buf_tvalid           ),
@@ -234,10 +226,10 @@ endgenerate
         .clk       ( clk       ),
         .reset     ( rst      ),
         .clear     ( 1'b0     ),
-        .i0_tdata  ( resp_tdata  ),
-        .i0_tlast  ( resp_tlast  ),
-        .i0_tvalid ( resp_tvalid ),
-        .i0_tready ( resp_tready ),
+        .i0_tdata  ( fc_ctrl_tdata  ),
+        .i0_tlast  ( fc_ctrl_tlast  ),
+        .i0_tvalid ( fc_ctrl_tvalid ),
+        .i0_tready ( fc_ctrl_tready ),
         .i1_tdata  ( rx_buf_tdata  ),
         .i1_tlast  ( rx_buf_tlast  ),
         .i1_tvalid ( rx_buf_tvalid ),
@@ -252,10 +244,10 @@ endgenerate
 
     // wire [255:0] probe0;
     // assign probe0 = {
-    //     ctrl_tdata,
-    //     ctrl_tlast,
-    //     ctrl_tvalid,
-    //     ctrl_tready,
+    //     fc_ctrl_tdata,
+    //     fc_ctrl_tlast,
+    //     fc_ctrl_tvalid,
+    //     fc_ctrl_tready,
     //     c2h_fifo_pre_tvalid,
     //     c2h_fifo_pre_tready,
     //     c2h_fifo_post_tvalid,

@@ -321,48 +321,48 @@ module sfp_chdr_cpu_xport_axi_1g(
 
      
 
-    wire [255:0] probe0;
-    assign probe0 = {
-        m_eth_rx_tdata,
-        m_eth_rx_tkeep,
-        m_eth_rx_tlast,
-        m_eth_rx_tvalid,
-        m_eth_rx_tready,
-        rxc_e2x_tdata,
-        rxc_e2x_tkeep,
-        rxc_e2x_tlast,
-        rxc_e2x_tvalid,
-        rxc_e2x_tready,
-        x2c_tdata,
-        x2c_tkeep,
-        x2c_tlast,
-        x2c_tready,
-        x2c_tvalid,
-        rxc_x2c_tdata,
-        rxc_x2c_tkeep,
-        rxc_x2c_tlast,
-        rxc_x2c_tvalid,
-        rxc_x2c_tready,
+    // wire [255:0] probe0;
+    // assign probe0 = {
+    //     m_eth_rx_tdata,
+    //     m_eth_rx_tkeep,
+    //     m_eth_rx_tlast,
+    //     m_eth_rx_tvalid,
+    //     m_eth_rx_tready,
+    //     rxc_e2x_tdata,
+    //     rxc_e2x_tkeep,
+    //     rxc_e2x_tlast,
+    //     rxc_e2x_tvalid,
+    //     rxc_e2x_tready,
+    //     x2c_tdata,
+    //     x2c_tkeep,
+    //     x2c_tlast,
+    //     x2c_tready,
+    //     x2c_tvalid,
+    //     rxc_x2c_tdata,
+    //     rxc_x2c_tkeep,
+    //     rxc_x2c_tlast,
+    //     rxc_x2c_tvalid,
+    //     rxc_x2c_tready,
 
-        c2x_tdata,
-        c2x_tkeep,
-        c2x_tlast,
-        c2x_tready,
-        c2x_tvalid,
+    //     c2x_tdata,
+    //     c2x_tkeep,
+    //     c2x_tlast,
+    //     c2x_tready,
+    //     c2x_tvalid,
 
-        txc_c2x_tdata,
-        txc_c2x_tkeep,
-        txc_c2x_tlast,
-        txc_c2x_tvalid,
-        txc_c2x_tready
-
-
-    };
-    ila_eth u_ila_eth (
-        .clk(clk), // input wire clk
+    //     txc_c2x_tdata,
+    //     txc_c2x_tkeep,
+    //     txc_c2x_tlast,
+    //     txc_c2x_tvalid,
+    //     txc_c2x_tready
 
 
-        .probe0(probe0) // input wire [255:0] probe0
-    );
+    // };
+    // ila_eth u_ila_eth (
+    //     .clk(clk), // input wire clk
+
+
+    //     .probe0(probe0) // input wire [255:0] probe0
+    // );
 endmodule
 `default_nettype wire

@@ -1,0 +1,55 @@
+id: iqtaxi_tx_sink
+label: IQTAXI TX Sink
+category: '[IQTAXI]'
+flags: throttle
+
+parameters:
+- id: device
+  label: Device
+  dtype: string
+  default: '"E100"'
+- id: addr
+  label: Address
+  dtype: string
+  default: '"192.168.1.10"'
+- id: sample_rate
+  label: Sample Rate
+  dtype: real
+  default: samp_rate
+- id: center_freq
+  label: Center Frequency
+  dtype: real
+  default: 100e6
+- id: attenuation
+  label: TX Attenuation
+  dtype: real
+  default: 0
+- id: samples_per_packet
+  label: Packet Samples
+  dtype: int
+  default: 1024
+- id: timed
+  label: Timed TX
+  dtype: enum
+  default: 'False'
+  options: ['False', 'True']
+  option_labels: [No, Yes]
+- id: start_delay_ms
+  label: Start Delay ms
+  dtype: real
+  default: 0
+  hide: ${ 'none' if timed == 'True' else 'part' }
+
+inputs:
+- domain: stream
+  dtype: complex
+
+templates:
+  imports: from gnuradio import iqtaxi
+  make: iqtaxi.tx_sink(${device}, ${addr}, ${sample_rate}, ${center_freq}, ${attenuation}, ${samples_per_packet}, ${timed}, ${start_delay_ms})
+  callbacks:
+  - set_sample_rate(${sample_rate})
+  - set_center_freq(${center_freq})
+  - set_attenuation(${attenuation})
+
+file_format: 1

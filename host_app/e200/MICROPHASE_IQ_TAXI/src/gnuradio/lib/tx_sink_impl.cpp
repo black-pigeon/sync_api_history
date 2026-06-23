@@ -1,0 +1,292 @@
+/* -*- c++ -*- */
+#include "tx_sink_impl.h"
+
+#include "src/driver/transport/super_send_packet_handler.hpp"
+#include <gnuradio/io_signature.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <stdexcept>
+#include <thread>
+#include <vector>
+
+namespace {
+constexpr auto kSettingsFailureRetryDelay = std::chrono::milliseconds(250);
+} // namespace
+
+namespace gr {
+namespace iqtaxi {
+
+tx_sink::sptr tx_sink::make(const std::string& device,
+                            const std::string& addr,
+                            double sample_rate,
+                            double center_freq,
+                            double attenuation,
+                            std::size_t samples_per_packet,
+                            bool timed,
+                            double start_delay_ms)
+{
+    return gnuradio::get_initial_sptr(new tx_sink_impl(device,
+                                                       addr,
+                                                       sample_rate,
+                                                       center_freq,
+                                                       attenuation,
+                                                       samples_per_packet,
+                                                       timed,
+                                                       start_delay_ms));
+}
+
+tx_sink_impl::tx_sink_impl(const std::string& device,
+                           const std::string& addr,
+                           double sample_rate,
+                           double center_freq,
+                           double attenuation,
+                           std::size_t samples_per_packet,
+                           bool timed,
+                           double start_delay_ms)
+    : gr::sync_block("iqtaxi_tx_sink",
+                     gr::io_signature::make(1, 1, sizeof(gr_complex)),
+                     gr::io_signature::make(0, 0, 0))
+    , d_device_name(device)
+    , d_addr(addr)
+    , d_samples_per_packet(std::max<std::size_t>(samples_per_packet, 1u))
+    , d_timed(timed)
+    , d_start_delay_ms(start_delay_ms)
+    , d_sample_rate(sample_rate)
+    , d_center_freq(center_freq)
+    , d_attenuation(attenuation)
+{
+    set_output_multiple(static_cast<int>(std::min<std::size_t>(d_samples_per_packet, 32768u)));
+    d_context = acquire_device_context(d_device_name, d_addr);
+}
+
+tx_sink_impl::~tx_sink_impl()
+{
+    std::lock_guard<std::mutex> lock(d_mutex);
+    try {
+        stop_stream_locked();
+    } catch (...) {
+    }
+}
+
+void tx_sink_impl::ensure_device()
+{
+    if (d_context && d_tx_stream) {
+        return;
+    }
+
+    d_context = acquire_device_context(d_device_name, d_addr);
+    std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
+    d_context->ensure_open();
+    if (!d_context->tx_stream) {
+        d_context->tx_stream = d_context->device->get_tx_stream();
+    }
+    d_tx_stream = d_context->tx_stream;
+    if (!d_tx_stream) {
+        throw std::runtime_error("failed to create IQTAXI TX stream");
+    }
+}
+
+void tx_sink_impl::apply_settings_locked()
+{
+    ensure_device();
+    std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
+    d_context->configure_tx_locked(
+        d_sample_rate, d_center_freq, d_attenuation, d_samples_per_packet, d_timed);
+    d_settings_dirty = false;
+    d_next_settings_retry = std::chrono::steady_clock::time_point{};
+}
+
+void tx_sink_impl::apply_pending_settings()
+{
+    double sample_rate = 0.0;
+    double center_freq = 0.0;
+    double attenuation = 0.0;
+
+    {
+        std::lock_guard<std::mutex> lock(d_mutex);
+        if (!d_streaming || !d_context || !d_settings_dirty) {
+            return;
+        }
+        if (d_next_settings_retry.time_since_epoch().count() != 0 &&
+            std::chrono::steady_clock::now() < d_next_settings_retry) {
+            return;
+        }
+
+        sample_rate = d_sample_rate;
+        center_freq = d_center_freq;
+        attenuation = d_attenuation;
+    }
+
+    try {
+        std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
+        d_context->configure_tx_locked(
+            sample_rate, center_freq, attenuation, d_samples_per_packet, d_timed);
+        std::lock_guard<std::mutex> lock(d_mutex);
+        if (std::llround(d_sample_rate) == std::llround(sample_rate) &&
+            std::llround(d_center_freq) == std::llround(center_freq) &&
+            std::llround(d_attenuation) == std::llround(attenuation)) {
+            d_settings_dirty = false;
+            d_next_settings_retry = std::chrono::steady_clock::time_point{};
+        }
+    } catch (const std::exception& ex) {
+        std::lock_guard<std::mutex> lock(d_mutex);
+        d_next_settings_retry = std::chrono::steady_clock::now() + kSettingsFailureRetryDelay;
+        std::cerr << "iqtaxi_tx_sink: settings update failed, retrying: "
+                  << ex.what() << std::endl;
+    }
+}
+
+bool tx_sink_impl::start()
+{
+    std::lock_guard<std::mutex> lock(d_mutex);
+    ensure_device();
+    apply_settings_locked();
+
+    {
+        std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
+        d_tx_stream->set_tx_source(1u);
+        d_timestamp = d_context->device->getTimeTicks();
+        if (d_timed && d_start_delay_ms > 0.0) {
+            d_timestamp += static_cast<uint64_t>(
+                (d_sample_rate * d_start_delay_ms) / 1000.0);
+        }
+        if (auto packet_stream = std::dynamic_pointer_cast<send_packet_streamer>(d_tx_stream)) {
+            packet_stream->begin_tx_flow_control_monitoring();
+        }
+        d_tx_stream->set_stream_tx_start();
+    }
+    d_streaming = true;
+    return true;
+}
+
+void tx_sink_impl::stop_stream_locked()
+{
+    if (!d_tx_stream || !d_streaming) {
+        return;
+    }
+
+    d_streaming = false;
+    std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
+    if (auto packet_stream = std::dynamic_pointer_cast<send_packet_streamer>(d_tx_stream)) {
+        packet_stream->request_send_abort();
+        packet_stream->end_tx_flow_control_monitoring();
+    }
+
+    d_tx_stream->set_stream_tx_stop();
+}
+
+bool tx_sink_impl::stop()
+{
+    std::lock_guard<std::mutex> lock(d_mutex);
+    try {
+        stop_stream_locked();
+    } catch (...) {
+        d_streaming = false;
+    }
+    return true;
+}
+
+int tx_sink_impl::work(int noutput_items,
+                       gr_vector_const_void_star& input_items,
+                       gr_vector_void_star&)
+{
+    if (noutput_items <= 0) {
+        return 0;
+    }
+
+    apply_pending_settings();
+
+    const gr_complex* in = static_cast<const gr_complex*>(input_items[0]);
+    size_t total_sent = 0;
+    sdr::api::tx_streamer::sptr tx_stream;
+    uint64_t timestamp = 0;
+
+    {
+        std::lock_guard<std::mutex> lock(d_mutex);
+        if (!d_streaming || !d_tx_stream) {
+            return 0;
+        }
+        tx_stream = d_tx_stream;
+        timestamp = d_timestamp;
+    }
+
+    const size_t to_send = std::min<std::size_t>(
+        d_samples_per_packet, static_cast<std::size_t>(noutput_items));
+    const void* ptr = in;
+    std::vector<const void*> buffs{ptr};
+
+    if (auto packet_stream = std::dynamic_pointer_cast<send_packet_streamer>(tx_stream)) {
+        if (!packet_stream->get_tx_flow_control_stats().ready_to_send) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            std::lock_guard<std::mutex> lock(d_mutex);
+            if (d_streaming && tx_stream == d_tx_stream) {
+                d_timestamp += to_send;
+            }
+            return static_cast<int>(to_send);
+        }
+    }
+
+    total_sent = tx_stream->send_nonblocking(buffs, to_send, timestamp, MICRORF_FORMAT_FLOAT32);
+
+    if (total_sent > 0) {
+        std::lock_guard<std::mutex> lock(d_mutex);
+        if (d_streaming && tx_stream == d_tx_stream) {
+            d_timestamp = timestamp;
+        }
+    }
+
+    if (total_sent == 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        std::lock_guard<std::mutex> lock(d_mutex);
+        if (d_streaming && tx_stream == d_tx_stream) {
+            d_timestamp += to_send;
+        }
+        return static_cast<int>(to_send);
+    }
+    return static_cast<int>(total_sent);
+}
+
+void tx_sink_impl::set_sample_rate(double sample_rate)
+{
+    std::lock_guard<std::mutex> lock(d_mutex);
+    d_sample_rate = sample_rate;
+    d_settings_dirty = true;
+    d_next_settings_retry = std::chrono::steady_clock::time_point{};
+    if (d_context && !d_streaming) {
+        std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
+        d_context->configure_common_locked(d_sample_rate);
+        d_settings_dirty = false;
+    }
+}
+
+void tx_sink_impl::set_center_freq(double center_freq)
+{
+    std::lock_guard<std::mutex> lock(d_mutex);
+    d_center_freq = center_freq;
+    d_settings_dirty = true;
+    d_next_settings_retry = std::chrono::steady_clock::time_point{};
+    if (d_context && !d_streaming) {
+        std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
+        d_context->configure_tx_locked(
+            d_sample_rate, d_center_freq, d_attenuation, d_samples_per_packet, d_timed);
+        d_settings_dirty = false;
+    }
+}
+
+void tx_sink_impl::set_attenuation(double attenuation)
+{
+    std::lock_guard<std::mutex> lock(d_mutex);
+    d_attenuation = attenuation;
+    d_settings_dirty = true;
+    d_next_settings_retry = std::chrono::steady_clock::time_point{};
+    if (d_context && !d_streaming) {
+        std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
+        d_context->configure_tx_locked(
+            d_sample_rate, d_center_freq, d_attenuation, d_samples_per_packet, d_timed);
+        d_settings_dirty = false;
+    }
+}
+
+} // namespace iqtaxi
+} // namespace gr

@@ -214,12 +214,11 @@ module eth_ipv4_chdr64_dispatch_axi_1g_32bit (
 				// ------------------------------------
 				ST_IDLE_ETH_L2 : begin
 					if(!in_tlast) begin
-						// 接收到不是本地MAC地址， forward to cpu 
-						if (eth_dst_addr_cached != my_eth_addr) begin
-							state <= ST_FWD_CPU;
-						end else begin
-							state <= ST_ETH_IPV4;
-						end
+						// E200 shares the physical Ethernet path with the PS/Linux
+						// stack. The host often addresses packets to the PS MAC, so
+						// let the IP/UDP filter decide whether this is an offload
+						// packet instead of requiring the hard-coded PL MAC here.
+						state <= ST_ETH_IPV4;
 					end else begin
 						state <= ST_IDLE_ETH_L0;
 					end
@@ -397,7 +396,7 @@ module eth_ipv4_chdr64_dispatch_axi_1g_32bit (
 		if (rst==1'b1) begin
 			udp_src_port_cached <= 'd0;
 		end else if (state == ST_IPV4_UDP) begin
-			udp_src_port_cached <= bswap16(in_tdata[31:15]);
+			udp_src_port_cached <= bswap16(in_tdata[31:16]);
 		end
 	end
 

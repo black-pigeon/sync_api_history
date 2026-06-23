@@ -9,6 +9,7 @@ mapping self-contained in this directory.
 - SPI: `/dev/spidev0.0`, from Zynq-7000 PS SPI0 through EMIO.
 - AXI_AD9361 base: `0x43c00000`.
 - AXI_AD9361 TX sub-core base: `0x43c04000`.
+- AXI SDR control center base: `0x43c20000`.
 - Zynq-7000 EMIO GPIO base: `54`.
 - GPIO mapping:
   - `status[7:0]`: GPIO `54..61`
@@ -26,20 +27,25 @@ cmake -S board/e200/init_ad9361_e200 -B build/e200/init_ad9361_e200
 cmake --build build/e200/init_ad9361_e200
 ```
 
-The image build also installs the same program through the Buildroot package
-`e200-init-ad9361`.
+The image build installs both `init_ad9361` and `e200_v25_server` through the
+Buildroot package `e200-init-ad9361`.
 
 ## Runtime
 
-The init script starts:
+During bring-up, no AD9361 userspace program is started automatically. Launch
+the E100-compatible command server manually when needed:
 
 ```sh
-NO_OS_GPIOCHIP=/dev/gpiochip0 /usr/sbin/init_ad9361 --keep-running
+NO_OS_GPIOCHIP=/dev/gpiochip0 /usr/sbin/e200_v25_server
 ```
+
+`e200_v25_server` initializes the E200 AD9361, binds the E100-compatible UDP
+command port `49208`, and programs the FPGA IQ transport defaults for the
+shared TX IQ / TX flow-control UDP path.
 
 Manual examples:
 
 ```sh
-init_ad9361 --rx-lo 2400000000 --sample-rate 30720000 --bandwidth 18000000
-init_ad9361 --rx-lo 915000000 --tx-lo 915000000 --rx-gain 25 --tx-atten 20000
+NO_OS_GPIOCHIP=/dev/gpiochip0 /usr/sbin/init_ad9361 --rx-lo 2400000000 --sample-rate 30720000 --bandwidth 18000000
+NO_OS_GPIOCHIP=/dev/gpiochip0 /usr/sbin/init_ad9361 --rx-lo 915000000 --tx-lo 915000000 --rx-gain 25 --tx-atten 20000
 ```

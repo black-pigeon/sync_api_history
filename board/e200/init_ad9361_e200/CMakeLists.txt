@@ -44,19 +44,42 @@ set(NO_OS_SRC
     lib/no_os/no_os_util.c
 )
 
-add_executable(init_ad9361
-    main.c
+set(E200_COMMON_SRC
     e200_ad9361_config.c
     lib/platform/e200_ad9361_defaults.c
     ${AD9361_SRC}
     ${NO_OS_SRC}
 )
 
-target_include_directories(init_ad9361 PRIVATE
+set(E200_COMMON_INCLUDE_DIRS
     include
     lib/ad9361
     lib/linux_platform
     lib/no_os
 )
 
+add_executable(init_ad9361
+    main.c
+    ${E200_COMMON_SRC}
+)
+
+target_include_directories(init_ad9361 PRIVATE
+    ${E200_COMMON_INCLUDE_DIRS}
+)
+
 target_link_libraries(init_ad9361 PRIVATE m)
+
+add_executable(e200_v25_server
+    e200_v25_server.c
+    lib/platform/axi_sdr_ctrl.c
+    lib/platform/e100_manager.c
+    lib/platform/epoll_loop.c
+    lib/chdr/seq_fifo.c
+    ${E200_COMMON_SRC}
+)
+
+target_include_directories(e200_v25_server PRIVATE
+    ${E200_COMMON_INCLUDE_DIRS}
+)
+
+target_link_libraries(e200_v25_server PRIVATE m)

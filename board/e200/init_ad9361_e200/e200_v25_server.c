@@ -1,0 +1,958 @@
+#include <fcntl.h>
+#include <signal.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <errno.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/epoll.h>
+#include <unistd.h>
+
+#include "ad9361_api.h"
+#include "axi_dac_core.h"
+#include "axi_sdr_ctrl.h"
+#include "e100_manager.h"
+#include "e200_ad9361_config.h"
+#include "epoll_loop.h"
+#include "linux_gpio.h"
+#include "no_os_delay.h"
+#include "no_os_gpio.h"
+
+#define CMD_PORT 49208
+#define DISCOVERY_PORT 49100
+#define DISCOVERY_CHECK "MicroPhase"
+#define DISCOVERY_REQUEST_NAME "e100"
+#define DISCOVERY_RESPONSE_NAME "E200"
+#define DEFAULT_IP_ADDRESS ((192u << 24) | (168u << 16) | (1u << 8) | 10u)
+#define DEFAULT_MAC_ADDRESS 0xE078A3000011ULL
+#define DEFAULT_RX_LO_HZ 2400000000ULL
+#define DEFAULT_TX_LO_HZ 2400000000ULL
+#define DEFAULT_SAMPLE_RATE_HZ 30720000u
+#define DEFAULT_BANDWIDTH_HZ 18000000u
+#define DEFAULT_RX_GAIN_DB 20u
+#define DEFAULT_TX_ATTEN_DB 10u
+#define E200_MAX_SAMPLE_BYTES_PER_PACKET 1456u
+#define DEFAULT_MAX_SAMPLE_BYTES_PER_PACKET E200_MAX_SAMPLE_BYTES_PER_PACKET
+#define E200_READY_FILE "/var/run/e200-v25-server.ready"
+
+typedef struct e200_rf {
+	struct ad9361_rf_phy *phy;
+	struct axi_dac *tx_dac;
+	uint64_t rx_lo_freq;
+	uint64_t tx_lo_freq;
+	uint32_t sample_rate;
+	uint32_t bandwidth;
+	uint32_t rx_gain;
+	uint32_t tx_atten;
+	short agc_mode;
+} e200_rf_t;
+
+typedef struct server_state {
+	e100_manager *e100_dev;
+	axi_sdr_ctrl *sdr_ctrl;
+	e200_rf_t *rf;
+
+	bool set_tx_lo_low_flag;
+	bool set_rx_lo_low_flag;
+	uint32_t pending_rx_lo_low;
+	uint32_t pending_tx_lo_low;
+
+	uint32_t rx_lo_low;
+	uint32_t rx_lo_high;
+	uint64_t rx_lo_freq;
+	uint32_t tx_lo_low;
+	uint32_t tx_lo_high;
+	uint64_t tx_lo_freq;
+
+	uint32_t tx_atten;
+	uint32_t rx_gain;
+	uint32_t sample_rate;
+	uint32_t sample_rate_dy;
+	uint32_t enabled_channel;
+	uint32_t rx1_rssi;
+	uint64_t vita_time;
+	uint64_t vita_time_last_pps;
+	uint64_t hw_rx_timestamp;
+	uint64_t set_vita_time;
+	uint64_t set_vita_time_low;
+	uint64_t set_vita_time_high;
+	uint64_t set_tx_timestamp;
+	uint64_t set_tx_timestamp_low;
+	uint64_t set_tx_timestamp_high;
+	uint32_t time_mode;
+	uint32_t rx_mode;
+	uint32_t rx_sample_nums;
+	uint32_t max_sample_bytes_per_packet;
+	uint32_t rx_sample_bytes;
+	uint32_t tx_sample_nums;
+	uint32_t tx_sample_bytes;
+	short ch1_cfg_agc_mode;
+	int discovery_sock;
+} server_state_t;
+
+typedef struct discovery_packet {
+	char check[16];
+	char name[16];
+	uint8_t serial_number[32];
+	uint8_t board_version[8];
+} discovery_packet_t;
+
+static volatile sig_atomic_t keep_running = 1;
+
+static int handle_control(void *args);
+static int handle_discovery(void *args);
+static void signal_handler(int signum);
+
+static int check_step(const char *step, int ret)
+{
+	if (ret < 0) {
+		fprintf(stderr, "%s failed: %d\n", step, ret);
+		return -1;
+	}
+	return 0;
+}
+
+static int configure_gpio_outputs(void)
+{
+	struct no_os_gpio_desc *en_agc = NULL;
+	struct no_os_gpio_desc *ctl[4] = {0};
+	struct no_os_gpio_init_param en_agc_param = {
+		.number = E200_GPIO_EN_AGC,
+		.platform_ops = &linux_gpio_ops,
+		.extra = NULL,
+	};
+	int ret = 0;
+	int i;
+
+	ret = no_os_gpio_get(&en_agc, &en_agc_param);
+	if (ret < 0)
+		goto out;
+	ret = no_os_gpio_direction_output(en_agc, NO_OS_GPIO_HIGH);
+	if (ret < 0)
+		goto out;
+
+	for (i = 0; i < 4; i++) {
+		struct no_os_gpio_init_param param = {
+			.number = E200_GPIO_CTL_BASE + i,
+			.platform_ops = &linux_gpio_ops,
+			.extra = NULL,
+		};
+
+		ret = no_os_gpio_get(&ctl[i], &param);
+		if (ret < 0)
+			goto out;
+		ret = no_os_gpio_direction_output(ctl[i], NO_OS_GPIO_LOW);
+		if (ret < 0)
+			goto out;
+	}
+
+out:
+	for (i = 0; i < 4; i++)
+		no_os_gpio_remove(ctl[i]);
+	no_os_gpio_remove(en_agc);
+	return ret;
+}
+
+static uint32_t tx_atten_to_mdb(uint32_t atten_db)
+{
+	if (atten_db > 89u)
+		atten_db = 89u;
+	return atten_db * 1000u;
+}
+
+static void copy_padded_string(char *dst, size_t dst_size, const char *src)
+{
+	if (dst_size == 0)
+		return;
+	memset(dst, 0, dst_size);
+	strncpy(dst, src, dst_size - 1);
+}
+
+static int init_discovery_socket(void)
+{
+	struct sockaddr_in addr;
+	int sock;
+	int yes = 1;
+
+	sock = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK, 0);
+	if (sock < 0) {
+		perror("discovery socket");
+		return -1;
+	}
+
+	if (setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) < 0)
+		perror("discovery SO_REUSEADDR");
+	if (setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &yes, sizeof(yes)) < 0)
+		perror("discovery SO_BROADCAST");
+
+	memset(&addr, 0, sizeof(addr));
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_ANY);
+	addr.sin_port = htons(DISCOVERY_PORT);
+
+	if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+		perror("bind discovery socket");
+		close(sock);
+		return -1;
+	}
+
+	return sock;
+}
+
+static void fill_discovery_response(discovery_packet_t *response)
+{
+	static const uint8_t serial[8] = {2, 0, 2, 6, 0, 6, 2, 2};
+	static const uint8_t version[8] = {2, 0, 0, 0, 0, 0, 0, 1};
+
+	memset(response, 0, sizeof(*response));
+	copy_padded_string(response->check, sizeof(response->check), DISCOVERY_CHECK);
+	copy_padded_string(response->name, sizeof(response->name), DISCOVERY_RESPONSE_NAME);
+	memcpy(response->serial_number, serial, sizeof(serial));
+	memcpy(response->board_version, version, sizeof(version));
+}
+
+static int e200_rf_set_agc_mode(e200_rf_t *rf, short mode)
+{
+	enum rf_gain_ctrl_mode gain_mode = RF_GAIN_MGC;
+	int ret;
+
+	if (mode == 1)
+		gain_mode = RF_GAIN_SLOWATTACK_AGC;
+	else if (mode == 2)
+		gain_mode = RF_GAIN_FASTATTACK_AGC;
+
+	ret = ad9361_set_rx_gain_control_mode(rf->phy, RX1, gain_mode);
+	ret |= ad9361_set_rx_gain_control_mode(rf->phy, RX2, gain_mode);
+	if (ret == 0)
+		rf->agc_mode = mode;
+
+	return ret;
+}
+
+static int e200_rf_set_rx_gain(e200_rf_t *rf, uint32_t gain_db)
+{
+	int ret;
+
+	if (gain_db > 76u)
+		gain_db = 76u;
+
+	ret = e200_rf_set_agc_mode(rf, 0);
+	ret |= ad9361_set_rx_rf_gain(rf->phy, RX1, (int32_t)gain_db);
+	ret |= ad9361_set_rx_rf_gain(rf->phy, RX2, (int32_t)gain_db);
+	if (ret == 0)
+		rf->rx_gain = gain_db;
+
+	return ret;
+}
+
+static int e200_rf_set_tx_atten(e200_rf_t *rf, uint32_t atten_db)
+{
+	int ret;
+	uint32_t atten_mdb;
+
+	if (atten_db > 89u)
+		atten_db = 89u;
+	atten_mdb = tx_atten_to_mdb(atten_db);
+
+	ret = ad9361_set_tx_attenuation(rf->phy, TX1, atten_mdb);
+	ret |= ad9361_set_tx_attenuation(rf->phy, TX2, atten_mdb);
+	if (ret == 0)
+		rf->tx_atten = atten_db;
+
+	return ret;
+}
+
+static int e200_rf_set_rx_lo(e200_rf_t *rf, uint64_t freq_hz)
+{
+	int ret = ad9361_set_rx_lo_freq(rf->phy, freq_hz);
+
+	if (ret == 0)
+		rf->rx_lo_freq = freq_hz;
+	return ret;
+}
+
+static int e200_rf_set_tx_lo(e200_rf_t *rf, uint64_t freq_hz)
+{
+	int ret = ad9361_set_tx_lo_freq(rf->phy, freq_hz);
+
+	if (ret == 0)
+		rf->tx_lo_freq = freq_hz;
+	return ret;
+}
+
+static uint32_t bandwidth_for_sample_rate(uint32_t sample_rate)
+{
+	uint64_t bw = sample_rate;
+
+	if (bw < 2000000ULL)
+		bw = 2000000ULL;
+	if (bw > 56000000ULL)
+		bw = 56000000ULL;
+
+	return (uint32_t)bw;
+}
+
+static int e200_rf_set_sample_rate(e200_rf_t *rf, uint32_t sample_rate)
+{
+	int ret;
+	uint32_t bandwidth = bandwidth_for_sample_rate(sample_rate);
+
+	ret = ad9361_set_rx_sampling_freq(rf->phy, sample_rate);
+	ret |= ad9361_set_tx_sampling_freq(rf->phy, sample_rate);
+	ret |= ad9361_set_rx_rf_bandwidth(rf->phy, bandwidth);
+	ret |= ad9361_set_tx_rf_bandwidth(rf->phy, bandwidth);
+	if (ret == 0) {
+		rf->sample_rate = sample_rate;
+		rf->bandwidth = bandwidth;
+	}
+
+	return ret;
+}
+
+static int e200_rf_get_rssi(e200_rf_t *rf, uint32_t *rssi_out)
+{
+	struct rf_rssi rssi = {0};
+	int ret = ad9361_get_rx_rssi(rf->phy, RX1, &rssi);
+
+	if (ret == 0)
+		*rssi_out = (uint32_t)rssi.symbol;
+	return ret;
+}
+
+static int e200_rf_init(e200_rf_t *rf)
+{
+	memset(rf, 0, sizeof(*rf));
+
+	e200_ad9361_config_init();
+	e200_default_init_param.spi_param.device_id = E200_SPI_DEVICE_ID;
+	e200_default_init_param.spi_param.chip_select = E200_SPI_CS;
+	e200_default_init_param.gpio_resetb.number = E200_GPIO_RESETB;
+	e200_default_init_param.gpio_sync.number = E200_GPIO_SYNC;
+	e200_default_init_param.rx_synthesizer_frequency_hz = DEFAULT_RX_LO_HZ;
+	e200_default_init_param.tx_synthesizer_frequency_hz = DEFAULT_TX_LO_HZ;
+	e200_default_init_param.rf_rx_bandwidth_hz = DEFAULT_BANDWIDTH_HZ;
+	e200_default_init_param.rf_tx_bandwidth_hz = DEFAULT_BANDWIDTH_HZ;
+	e200_default_init_param.rx_adc_init = &e200_rx_adc_init;
+	e200_default_init_param.tx_dac_init = &e200_tx_dac_init;
+
+	if (check_step("E200 GPIO setup", configure_gpio_outputs()))
+		return -1;
+	if (check_step("AD9361 init", ad9361_init(&rf->phy, &e200_default_init_param)) || !rf->phy)
+		return -1;
+	if (check_step("E200 AXI DAC init", axi_dac_init(&rf->tx_dac, &e200_tx_dac_init)))
+		return -1;
+
+	rf->phy->tx_dac = rf->tx_dac;
+
+	if (check_step("AD9361 RX sample rate",
+		       ad9361_set_rx_sampling_freq(rf->phy, DEFAULT_SAMPLE_RATE_HZ)))
+		return -1;
+	if (check_step("AD9361 TX sample rate",
+		       ad9361_set_tx_sampling_freq(rf->phy, DEFAULT_SAMPLE_RATE_HZ)))
+		return -1;
+	if (check_step("AD9361 RX bandwidth",
+		       ad9361_set_rx_rf_bandwidth(rf->phy, DEFAULT_BANDWIDTH_HZ)))
+		return -1;
+	if (check_step("AD9361 TX bandwidth",
+		       ad9361_set_tx_rf_bandwidth(rf->phy, DEFAULT_BANDWIDTH_HZ)))
+		return -1;
+	if (check_step("AD9361 RX gain", e200_rf_set_rx_gain(rf, DEFAULT_RX_GAIN_DB)))
+		return -1;
+	if (check_step("AD9361 TX attenuation", e200_rf_set_tx_atten(rf, DEFAULT_TX_ATTEN_DB)))
+		return -1;
+	if (check_step("AD9361 RX LO", e200_rf_set_rx_lo(rf, DEFAULT_RX_LO_HZ)))
+		return -1;
+	if (check_step("AD9361 TX LO", e200_rf_set_tx_lo(rf, DEFAULT_TX_LO_HZ)))
+		return -1;
+	if (check_step("E200 AXI DAC data select",
+		       axi_dac_set_datasel(rf->tx_dac, -1, AXI_DAC_DATA_SEL_DMA)))
+		return -1;
+
+	rf->sample_rate = DEFAULT_SAMPLE_RATE_HZ;
+	rf->bandwidth = DEFAULT_BANDWIDTH_HZ;
+	return 0;
+}
+
+static void state_sync_rx_lo(server_state_t *state, uint64_t flo_hz)
+{
+	state->rx_lo_freq = flo_hz;
+	state->rx_lo_low = (uint32_t)(flo_hz & 0xFFFFFFFFu);
+	state->rx_lo_high = (uint32_t)(flo_hz >> 32);
+	state->pending_rx_lo_low = state->rx_lo_low;
+}
+
+static void state_sync_tx_lo(server_state_t *state, uint64_t flo_hz)
+{
+	state->tx_lo_freq = flo_hz;
+	state->tx_lo_low = (uint32_t)(flo_hz & 0xFFFFFFFFu);
+	state->tx_lo_high = (uint32_t)(flo_hz >> 32);
+	state->pending_tx_lo_low = state->tx_lo_low;
+}
+
+static void update_sample_bytes(server_state_t *state)
+{
+	state->rx_sample_bytes = state->rx_sample_nums * 4u;
+}
+
+static void update_tx_packet_bytes(server_state_t *state)
+{
+	state->tx_sample_bytes = state->tx_sample_nums * 4u + 8u;
+}
+
+static uint32_t clamp_rx_packet_sample_bytes(uint32_t bytes)
+{
+	if (bytes == 0u)
+		return 0u;
+	if (bytes > E200_MAX_SAMPLE_BYTES_PER_PACKET)
+		return E200_MAX_SAMPLE_BYTES_PER_PACKET;
+	return bytes;
+}
+
+static void mark_server_ready(void)
+{
+	int fd = open(E200_READY_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+
+	if (fd < 0) {
+		perror("open ready file");
+		return;
+	}
+	if (write(fd, "ready\n", 6) < 0)
+		perror("write ready file");
+	close(fd);
+}
+
+static void apply_fpga_static_defaults(axi_sdr_ctrl *sdr_ctrl)
+{
+	uint64_t dna = axi_sdr_ctrl_get_dna(sdr_ctrl);
+
+	axi_sdr_ctrl_set_swap_iq(sdr_ctrl, 1u, 1u);
+	axi_sdr_ctrl_set_channel_enable(sdr_ctrl, 1u);
+	axi_sdr_ctrl_set_tx_source_sel(sdr_ctrl, TX_SOURCE_IQ);
+	axi_sdr_ctrl_set_tx_ignore_timestamps(sdr_ctrl, 1u);
+	axi_sdr_ctrl_set_mac_address(sdr_ctrl, DEFAULT_MAC_ADDRESS);
+	axi_sdr_ctrl_set_ip_address(sdr_ctrl, DEFAULT_IP_ADDRESS);
+	axi_sdr_ctrl_set_dma_mode(sdr_ctrl, 0u);
+	axi_sdr_ctrl_set_max_sample_bytes_per_packet(sdr_ctrl, DEFAULT_MAX_SAMPLE_BYTES_PER_PACKET);
+	axi_sdr_ctrl_set_fc_window(sdr_ctrl, 32u);
+	axi_sdr_ctrl_set_rx_mode_exit(sdr_ctrl, 1u);
+	axi_sdr_ctrl_poke(sdr_ctrl, SET_RX_MODE_STROBE, 1u);
+
+	printf("FPGA DNA = 0x%016llX\n", (unsigned long long)dna);
+}
+
+static void server_state_init(server_state_t *state, e100_manager *e100_dev,
+			      axi_sdr_ctrl *sdr_ctrl, e200_rf_t *rf)
+{
+	memset(state, 0, sizeof(*state));
+	state->e100_dev = e100_dev;
+	state->sdr_ctrl = sdr_ctrl;
+	state->rf = rf;
+	state->discovery_sock = -1;
+	state->sample_rate = rf->sample_rate;
+	state->enabled_channel = 1u;
+	state->tx_atten = rf->tx_atten;
+	state->rx_gain = rf->rx_gain;
+	state->max_sample_bytes_per_packet = DEFAULT_MAX_SAMPLE_BYTES_PER_PACKET;
+	state->ch1_cfg_agc_mode = rf->agc_mode;
+	state_sync_rx_lo(state, rf->rx_lo_freq);
+	state_sync_tx_lo(state, rf->tx_lo_freq);
+}
+
+static int set_rx_freq(server_state_t *state, uint64_t flo_hz)
+{
+	int ret = e200_rf_set_rx_lo(state->rf, flo_hz);
+
+	if (ret == 0)
+		state_sync_rx_lo(state, flo_hz);
+	return ret;
+}
+
+static int set_tx_freq(server_state_t *state, uint64_t flo_hz)
+{
+	int ret = e200_rf_set_tx_lo(state->rf, flo_hz);
+
+	if (ret == 0)
+		state_sync_tx_lo(state, flo_hz);
+	return ret;
+}
+
+static int set_sample_rate(server_state_t *state, uint32_t sample_rate_hz)
+{
+	int ret = e200_rf_set_sample_rate(state->rf, sample_rate_hz);
+
+	if (ret == 0) {
+		state->sample_rate = sample_rate_hz;
+		axi_sdr_ctrl_set_sample_rate_hb_enable(state->sdr_ctrl, 0u);
+		printf("sample rate configured: %u\n", sample_rate_hz);
+	}
+	return ret;
+}
+
+static uint64_t command_status_to_response(int status_code)
+{
+	if (status_code == 0)
+		return 0u;
+	return (uint64_t)(uint32_t)(int32_t)status_code;
+}
+
+static int handle_rx_lo_high_write(server_state_t *state, uint32_t high_word)
+{
+	uint32_t target_low = state->set_rx_lo_low_flag ? state->pending_rx_lo_low : state->rx_lo_low;
+	uint64_t target_freq = (((uint64_t)high_word) << 32) | target_low;
+	int ret = set_rx_freq(state, target_freq);
+
+	state->set_rx_lo_low_flag = false;
+	return ret;
+}
+
+static int handle_tx_lo_high_write(server_state_t *state, uint32_t high_word)
+{
+	uint32_t target_low = state->set_tx_lo_low_flag ? state->pending_tx_lo_low : state->tx_lo_low;
+	uint64_t target_freq = (((uint64_t)high_word) << 32) | target_low;
+	int ret = set_tx_freq(state, target_freq);
+
+	state->set_tx_lo_low_flag = false;
+	return ret;
+}
+
+int main(void)
+{
+	struct epoll_event epoll_event;
+	server_state_t state;
+	e200_rf_t rf;
+	axi_sdr_ctrl sdr_ctrl;
+	e100_manager e100_dev;
+	int epoll_fd;
+	int ret;
+
+	signal(SIGINT, signal_handler);
+	signal(SIGTERM, signal_handler);
+
+	ret = e200_rf_init(&rf);
+	if (ret != 0) {
+		fprintf(stderr, "e200_rf_init failed: %d\n", ret);
+		return 1;
+	}
+
+	if (axi_sdr_ctrl_init(&sdr_ctrl, AXI_SDR_CTRL_BASE_ADDR, AXI_SDR_CTRL_RANGE) < 0) {
+		fprintf(stderr, "axi_sdr_ctrl_init failed\n");
+		return 1;
+	}
+
+	if (e100_manager_init_cmd_only(&e100_dev, CMD_PORT) < 0) {
+		fprintf(stderr, "e100_manager_init_cmd_only failed\n");
+		axi_sdr_ctrl_exit(&sdr_ctrl);
+		return 1;
+	}
+
+	int discovery_sock = init_discovery_socket();
+	if (discovery_sock < 0) {
+		fprintf(stderr, "E200 discovery socket disabled\n");
+	}
+
+	apply_fpga_static_defaults(&sdr_ctrl);
+	server_state_init(&state, &e100_dev, &sdr_ctrl, &rf);
+	state.discovery_sock = discovery_sock;
+
+	epoll_fd = epoll_create1(0);
+	if (epoll_fd < 0) {
+		perror("epoll_create1");
+		e100_exit(&e100_dev);
+		axi_sdr_ctrl_exit(&sdr_ctrl);
+		return 1;
+	}
+
+	epoll_event.events = EPOLLIN;
+	epoll_event.data.ptr = handle_control;
+	if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, e100_dev.sockfd_cmd, &epoll_event) < 0) {
+		perror("epoll_ctl");
+		close(epoll_fd);
+		e100_exit(&e100_dev);
+		axi_sdr_ctrl_exit(&sdr_ctrl);
+		return 1;
+	}
+
+	if (state.discovery_sock >= 0) {
+		epoll_event.events = EPOLLIN;
+		epoll_event.data.ptr = handle_discovery;
+		if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, state.discovery_sock, &epoll_event) < 0) {
+			perror("epoll_ctl discovery");
+			close(epoll_fd);
+			close(state.discovery_sock);
+			e100_exit(&e100_dev);
+			axi_sdr_ctrl_exit(&sdr_ctrl);
+			return 1;
+		}
+	}
+
+	mark_server_ready();
+	printf("e200_v25_server ready on UDP port %u, discovery port %u\n",
+	       CMD_PORT, DISCOVERY_PORT);
+
+	while (keep_running) {
+		if (EPOLL_LOOP_Run(epoll_fd, 30000, &state) < 0)
+			break;
+	}
+
+	close(epoll_fd);
+	if (state.discovery_sock >= 0)
+		close(state.discovery_sock);
+	e100_exit(&e100_dev);
+	axi_sdr_ctrl_exit(&sdr_ctrl);
+	unlink(E200_READY_FILE);
+	return 0;
+}
+
+static int handle_discovery(void *args)
+{
+	server_state_t *state = (server_state_t *)args;
+	discovery_packet_t request;
+	discovery_packet_t response;
+	struct sockaddr_in peer;
+	socklen_t peer_len = sizeof(peer);
+	ssize_t len;
+
+	if (state->discovery_sock < 0)
+		return 0;
+
+	for (;;) {
+		memset(&peer, 0, sizeof(peer));
+		peer_len = sizeof(peer);
+		len = recvfrom(state->discovery_sock, &request, sizeof(request), 0,
+			       (struct sockaddr *)&peer, &peer_len);
+		if (len < 0) {
+			if (errno == EAGAIN || errno == EWOULDBLOCK)
+				return 0;
+			perror("recvfrom discovery");
+			return 0;
+		}
+		if (len != (ssize_t)sizeof(request))
+			continue;
+		if (strncmp(request.check, DISCOVERY_CHECK, sizeof(request.check)) != 0)
+			continue;
+		if (strncmp(request.name, DISCOVERY_REQUEST_NAME, sizeof(request.name)) != 0)
+			continue;
+
+		fill_discovery_response(&response);
+		if (sendto(state->discovery_sock, &response, sizeof(response), 0,
+			   (struct sockaddr *)&peer, peer_len) < 0) {
+			perror("sendto discovery");
+		}
+	}
+}
+
+static int handle_control(void *args)
+{
+	server_state_t *state = (server_state_t *)args;
+	commad_config_t command;
+	int ret;
+
+	ret = e100_cmd_wait_for_command(state->e100_dev, &command);
+	if (ret < 0)
+		return 0;
+
+	switch (command.addr) {
+	case CUSTOM_SET_CMD_PORT:
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_RB_ADDR:
+		switch (command.data) {
+		case CUSTOM_RB_GET_RX_CH1_GAIN_ADDR:
+			e100_cmd_send_response(state->e100_dev, state->rx_gain);
+			break;
+		case CUSTOM_RB_GET_TX_CH1_ATTEN_ADDR:
+			e100_cmd_send_response(state->e100_dev, state->tx_atten);
+			break;
+		case CUSTOM_RB_GET_RX_CH1_AGC_MODE_ADDR:
+			e100_cmd_send_response(state->e100_dev, (uint64_t)state->ch1_cfg_agc_mode);
+			break;
+		case CUSTOM_RB_GET_SAMPLE_CLOCK_RATE_ADDR:
+			e100_cmd_send_response(state->e100_dev, state->sample_rate);
+			break;
+		case CUSTOM_RB_GET_ACTIVE_CHANNEL_ADDR:
+			e100_cmd_send_response(state->e100_dev, state->enabled_channel);
+			break;
+		case CUSTOM_RB_GET_TIMING_MODE_ADDR:
+			e100_cmd_send_response(state->e100_dev, state->time_mode);
+			break;
+		case CUSTOM_RB_GET_RX_CH1_LO_FREQ_LOW_ADDR:
+			e100_cmd_send_response(state->e100_dev, state->rx_lo_low);
+			break;
+		case CUSTOM_RB_GET_RX_CH1_LO_FREQ_HIGH_ADDR:
+			e100_cmd_send_response(state->e100_dev, state->rx_lo_high);
+			break;
+		case CUSTOM_RB_GET_TX_CH1_LO_FREQ_LOW_ADDR:
+			e100_cmd_send_response(state->e100_dev, state->tx_lo_low);
+			break;
+		case CUSTOM_RB_GET_TX_CH1_LO_FREQ_HIGH_ADDR:
+			e100_cmd_send_response(state->e100_dev, state->tx_lo_high);
+			break;
+		case CUSTOM_RB_GET_RX_CH1_RSSI_ADDR:
+			(void)e200_rf_get_rssi(state->rf, &state->rx1_rssi);
+			e100_cmd_send_response(state->e100_dev, state->rx1_rssi);
+			break;
+		case CUSTOM_RB_GET_VITA_TIME_ADDR:
+			state->vita_time = axi_sdr_ctrl_get_vita_time(state->sdr_ctrl);
+			e100_cmd_send_response(state->e100_dev, state->vita_time);
+			break;
+		case CUSTOM_RB_GET_VITA_TIME_LAST_PPS_ADDR:
+			state->vita_time_last_pps = axi_sdr_ctrl_get_vita_time_last_pps(state->sdr_ctrl);
+			e100_cmd_send_response(state->e100_dev, state->vita_time_last_pps);
+			break;
+		case CUSTOM_RB_GET_RX_PACKET:
+			e100_cmd_send_response(state->e100_dev, state->hw_rx_timestamp);
+			break;
+		default:
+			e100_cmd_send_response(state->e100_dev, 0u);
+			break;
+		}
+		break;
+
+	case CUSTOM_SET_RX_CH1_GAIN_ADDR:
+		ret = e200_rf_set_rx_gain(state->rf, command.data);
+		if (ret == 0) {
+			state->rx_gain = state->rf->rx_gain;
+			state->ch1_cfg_agc_mode = 0;
+		}
+		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_TX_CH1_ATTEN_ADDR:
+		ret = e200_rf_set_tx_atten(state->rf, command.data);
+		if (ret == 0)
+			state->tx_atten = state->rf->tx_atten;
+		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_RX_CH1_AGC_MODE_ADDR:
+		ret = e200_rf_set_agc_mode(state->rf, (short)command.data);
+		if (ret == 0)
+			state->ch1_cfg_agc_mode = (short)command.data;
+		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_SAMPLE_CLOCK_RATE_ADDR:
+	case CUSTOM_SET_SAMPLE_RATE_DY:
+		state->sample_rate_dy = command.data;
+		ret = set_sample_rate(state, command.data);
+		e100_cmd_send_response(state->e100_dev, ret == 0 ? state->sample_rate : command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_ACTIVE_CHANNEL_ADDR:
+	case CUSTOM_SET_CHANNEL_ENABLE_ADDR:
+		state->enabled_channel = 1u;
+		axi_sdr_ctrl_set_channel_enable(state->sdr_ctrl, 1u);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_TIMING_MODE_ADDR:
+		state->time_mode = command.data;
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_RX_CH1_LO_FREQ_LOW_ADDR:
+		state->set_rx_lo_low_flag = true;
+		state->pending_rx_lo_low = command.data;
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_RX_CH1_LO_FREQ_HIGH_ADDR:
+		ret = handle_rx_lo_high_write(state, command.data);
+		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_RX_CH1_LO_FREQ_ADDR:
+		ret = set_rx_freq(state, command.data64);
+		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_TX_CH1_LO_FREQ_LOW_ADDR:
+		state->set_tx_lo_low_flag = true;
+		state->pending_tx_lo_low = command.data;
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_TX_CH1_LO_FREQ_HIGH_ADDR:
+		ret = handle_tx_lo_high_write(state, command.data);
+		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_TX_CH1_LO_FREQ_ADDR:
+		ret = set_tx_freq(state, command.data64);
+		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_VITA_TIMESTAMP_LOW_ADDR:
+		state->set_vita_time_low = command.data;
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_VITA_TIMESTAMP_HIGH_ADDR:
+		state->set_vita_time_high = command.data;
+		state->set_vita_time = (((uint64_t)state->set_vita_time_high) << 32) | state->set_vita_time_low;
+		axi_sdr_ctrl_set_vita_timestamp(state->sdr_ctrl, state->set_vita_time);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_VITA_TIMESTAMP_ADDR:
+		state->set_vita_time = command.data64;
+		state->set_vita_time_low = (uint32_t)(command.data64 & 0xFFFFFFFFu);
+		state->set_vita_time_high = (uint32_t)(command.data64 >> 32);
+		axi_sdr_ctrl_set_vita_timestamp(state->sdr_ctrl, state->set_vita_time);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_TIME_MODE_ADDR:
+		state->time_mode = command.data;
+		axi_sdr_ctrl_set_time_mode(state->sdr_ctrl, state->time_mode);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_TIME_SYNC:
+		axi_sdr_ctrl_set_time_sync(state->sdr_ctrl, command.data);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_TX_TIMESTAMP_LOW_ADDR:
+		state->set_tx_timestamp_low = command.data;
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_TX_TIMESTAMP_HIGH_ADDR:
+		state->set_tx_timestamp_high = command.data;
+		state->set_tx_timestamp = (((uint64_t)state->set_tx_timestamp_high) << 32) | state->set_tx_timestamp_low;
+		axi_sdr_ctrl_set_tx_timestamp(state->sdr_ctrl, state->set_tx_timestamp);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_TX_TIMESTAMP_ADDR:
+		state->set_tx_timestamp = command.data64;
+		axi_sdr_ctrl_set_tx_timestamp(state->sdr_ctrl, state->set_tx_timestamp);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_RX_MODE:
+		axi_sdr_ctrl_set_rx_mode_exit(state->sdr_ctrl, 1u);
+		axi_sdr_ctrl_set_dma_s2mm_pkt_per_burst(state->sdr_ctrl, 1u);
+		axi_sdr_ctrl_reset_pl(state->sdr_ctrl);
+		axi_sdr_ctrl_set_rx_mode(state->sdr_ctrl, command.data);
+		state->rx_mode = command.data;
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_RX_MODE_EXIT:
+	case CUSTOM_SET_STOP_RX:
+		axi_sdr_ctrl_set_rx_mode_exit(state->sdr_ctrl, 1u);
+		axi_sdr_ctrl_set_dma_s2mm_pkt_per_burst(state->sdr_ctrl, 1u);
+		usleep(100000u);
+		axi_sdr_ctrl_reset_pl(state->sdr_ctrl);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_RX_STREAM_START:
+	case CUSTOM_SET_START_RX:
+		axi_sdr_ctrl_set_rx_stream_start(state->sdr_ctrl, 1u);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_RX_MAX_PACKET_BYTES:
+		state->max_sample_bytes_per_packet = clamp_rx_packet_sample_bytes(command.data);
+		axi_sdr_ctrl_set_max_sample_bytes_per_packet(state->sdr_ctrl,
+							      state->max_sample_bytes_per_packet);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_DMA_S2MM_PKT_PER_BURST:
+		axi_sdr_ctrl_set_dma_s2mm_pkt_per_burst(state->sdr_ctrl, 1u);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_RX_SAMPLE_NUMS_ADDR:
+		state->rx_sample_nums = command.data;
+		update_sample_bytes(state);
+		axi_sdr_ctrl_set_rx_sample_bytes(state->sdr_ctrl, state->rx_sample_bytes);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_CAPTURE_START_ADDR:
+		axi_sdr_ctrl_set_packet_capture_start(state->sdr_ctrl, 1u);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_SYNC_RX_TIMESTAMPS_HI:
+		state->hw_rx_timestamp = ((uint64_t)command.data << 32) | (state->hw_rx_timestamp & 0xFFFFFFFFu);
+		axi_sdr_ctrl_set_sync_rx_timestamps(state->sdr_ctrl, state->hw_rx_timestamp);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_SYNC_RX_TIMESTAMPS_LO:
+		state->hw_rx_timestamp = (state->hw_rx_timestamp & 0xFFFFFFFF00000000ULL) | command.data;
+		axi_sdr_ctrl_set_sync_rx_timestamps(state->sdr_ctrl, state->hw_rx_timestamp);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_TX_SAMPLES_PER_PACKET:
+		state->tx_sample_nums = command.data;
+		update_tx_packet_bytes(state);
+		axi_sdr_ctrl_set_tx_samples_per_packet(state->sdr_ctrl, state->tx_sample_bytes);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_TX_SOURCE_SEL:
+		axi_sdr_ctrl_set_tx_source_sel(state->sdr_ctrl, command.data);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_TX_IGNORE_TIMESTAMPS:
+		axi_sdr_ctrl_set_tx_ignore_timestamps(state->sdr_ctrl, command.data);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_TX_NOISE_CFG_START_IDX:
+	case CUSTOM_SET_TX_NOISE_CFG_STOP_IDX:
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_TX_DDS_CTRL_WORD:
+		axi_sdr_ctrl_set_tx_source_sel(state->sdr_ctrl, TX_SOURCE_DDS);
+		axi_sdr_ctrl_set_tx_dds_ctrl_word(state->sdr_ctrl, command.data);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_SWAP_IQ:
+		axi_sdr_ctrl_set_swap_iq(state->sdr_ctrl, command.data & 0x1u, (command.data >> 1) & 0x1u);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_START_TX:
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_STOP_TX:
+		axi_sdr_ctrl_set_tx_source_sel(state->sdr_ctrl, TX_SOURCE_IQ);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_DMA_MODE:
+		axi_sdr_ctrl_set_dma_mode(state->sdr_ctrl, command.data);
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	default:
+		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+	}
+
+	return 0;
+}
+
+static void signal_handler(int signum)
+{
+	(void)signum;
+	keep_running = 0;
+}

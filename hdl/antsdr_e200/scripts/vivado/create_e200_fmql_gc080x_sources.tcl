@@ -19,6 +19,11 @@ proc e200_add_rel_files {fileset root_dir relpaths args} {
 }
 
 set e200_source_rel_files [list \
+  "lib/axi_center_control/axi_center_control_v1_0_S00_AXI.v" \
+  "lib/axi_fifo_e100/axi_fifo/axi_mux.v" \
+  "lib/axi_vfifo/deep_fifo_core.v" \
+  "lib/axi_vfifo/deepfifo_module.v" \
+  "lib/axi_vfifo/defrmaer_from_vfifo.v" \
   "lib/external/lib/axi/axi_defs.v" \
   "lib/external/lib/axi/crc_xnor.v" \
   "lib/external/lib/control/ad5640_spi.v" \
@@ -341,6 +346,40 @@ set e200_source_rel_files [list \
   "lib/external/lib/xge/rtl/verilog/wishbone_if.v" \
   "lib/external/lib/xge/rtl/verilog/xge_mac.v" \
   "lib/external/lib/xge_interface/axi64_to_xge64.v" \
+  "lib/iq_framework/ad9361_iq_clock_convert.v" \
+  "lib/iq_framework/async_fifo/soft_fifo_2clk.v" \
+  "lib/iq_framework/axis_add_uoe_port.v" \
+  "lib/iq_framework/custom_rx_control.v" \
+  "lib/iq_framework/custom_rx_cpack.v" \
+  "lib/iq_framework/custom_timekeeper.v" \
+  "lib/iq_framework/custom_tx_control.v" \
+  "lib/iq_framework/custom_tx_deframer.v" \
+  "lib/iq_framework/custom_tx_frame_unpacke.v" \
+  "lib/iq_framework/custom_tx_upack.v" \
+  "lib/iq_framework/iq_framework_wrapper.v" \
+  "lib/iq_framework/refactor/ip/behavior/rx_framer_fifo64.v" \
+  "lib/iq_framework/refactor/ip/behavior/rx_framer_fifo66.v" \
+  "lib/iq_framework/refactor/ip/behavior/rx_framer_packet_gate.v" \
+  "lib/iq_framework/refactor/rx_axis_packet_assembler.v" \
+  "lib/iq_framework/refactor/rx_framer_v2.v" \
+  "lib/iq_framework/refactor/rx_header_gen.v" \
+  "lib/iq_framework/refactor/rx_mode_fsm.v" \
+  "lib/iq_framework/refactor/rx_packet_counter.v" \
+  "lib/iq_framework/refactor/rx_simple_fifo.v" \
+  "lib/iq_framework/time_compare.v" \
+  "lib/iq_framework/tx_fc_gen.v" \
+  "lib/iq_framework/tx_fc_monitor.v" \
+  "lib/iq_framework/tx_source/dds_source/dds_source.v" \
+  "lib/iq_framework/util_cpack2/util_cpack2.v" \
+  "lib/iq_framework/util_cpack2/util_cpack2_impl.v" \
+  "lib/iq_framework/util_pack_common/ad_perfect_shuffle.v" \
+  "lib/iq_framework/util_pack_common/pack_ctrl.v" \
+  "lib/iq_framework/util_pack_common/pack_interconnect.v" \
+  "lib/iq_framework/util_pack_common/pack_network.v" \
+  "lib/iq_framework/util_pack_common/pack_shell.v" \
+  "lib/iq_framework/util_upack2/util_upack2.v" \
+  "lib/iq_framework/util_upack2/util_upack2_impl.v" \
+  "lib/iq_framework/vfifo_monitor.v" \
   "src/ad9361_lvds.v" \
   "src/ad9361_lvds_rx.v" \
   "src/ad9361_lvds_tx.v" \
@@ -358,8 +397,9 @@ set e200_source_rel_files [list \
 ]
 
 set e200_ip_rel_files [list \
+  "ip_repo/fifo_2clk_for_vifo/fifo_2clk_for_vifo.xci" \
   "ip_repo/fifo_4k_2clk/fifo_4k_2clk.xci" \
-  "ip_repo/fifo_short_2clk/fifo_short_2clk.xci" \
+  "ip_repo/ila_0/ila_0.xci" \
   "ip_repo/ila_eth/ila_eth.xci" \
 ]
 

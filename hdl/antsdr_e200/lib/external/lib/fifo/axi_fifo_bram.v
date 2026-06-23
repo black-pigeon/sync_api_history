@@ -52,7 +52,7 @@ module axi_fifo_bram
      else if(write)
        wr_addr <= wr_addr + 1;
 
-   ram_2port #(.DWIDTH(WIDTH),.AWIDTH(SIZE))
+   ram_2port #(.DWIDTH(WIDTH),.AWIDTH(SIZE),.RAM_TYPE("BRAM"))
      ram (.clka(clk),
 	  .ena(1'b1),
 	  .wea(write),

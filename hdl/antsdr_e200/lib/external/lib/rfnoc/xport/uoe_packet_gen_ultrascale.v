@@ -33,6 +33,7 @@ module uoe_packet_gen_ultrascale (
 
 );
 
+    localparam [15:0] MAX_UDP_PAYLOAD_BYTES = 16'd1472;
 
     //-----------------------------------------------------------------------
     // Byte-swapping function
@@ -64,8 +65,8 @@ module uoe_packet_gen_ultrascale (
         end
     endfunction
 
-    function [15:0] chdr_get_length(input [63:0] header);
-        chdr_get_length = header[47:32];
+    function [24:0] chdr_get_length(input [63:0] header);
+        chdr_get_length = header[24:0];
     endfunction
 
     localparam [3:0] ST_IDLE           = 4'd0;
@@ -88,6 +89,12 @@ module uoe_packet_gen_ultrascale (
     reg [15:0]  cnt_chdr_bytes;
 
     wire        last_beat;
+    wire [24:0] requested_chdr_len;
+    wire [16:0] pad_bytes_left;
+
+    assign requested_chdr_len = chdr_get_length(x2e_tdata);
+    assign pad_bytes_left = ({1'b0, chdr_len} + 17'd8 > {1'b0, cnt_chdr_bytes}) ?
+                            ({1'b0, chdr_len} + 17'd8 - {1'b0, cnt_chdr_bytes}) : 17'd0;
 
     always @(posedge clk ) begin
         if (rst==1'b1) begin
@@ -101,20 +108,22 @@ module uoe_packet_gen_ultrascale (
         end
     end
 
+    wire [63:0] x2e_tdata_swap ;
+
     always @(posedge clk ) begin
         if (rst==1'b1) begin
             x2e_dly_tdata <= 'd0;
         end else if (x2e_tvalid & x2e_tready) begin
-            x2e_dly_tdata <= x2e_tdata;
+            x2e_dly_tdata <= x2e_tdata_swap;
         end else begin
             x2e_dly_tdata <=  x2e_dly_tdata;
         end
     end
+    
+    assign x2e_tdata_swap = {bswap32(x2e_tdata[31:0]), bswap32(x2e_tdata[63:32])};
+     
 
-    wire [63:0] x2e_tdata_only_valid;
-    assign x2e_tdata_only_valid = (x2e_tvalid) ? x2e_tdata : 64'd0;
-
-    assign x2e_cmb_data = {bswap16(x2e_dly_tdata[31:16]), bswap32(x2e_tdata_only_valid[63:32]), bswap16(x2e_tdata_only_valid[15:0])};
+    assign x2e_cmb_data = {x2e_dly_tdata[15:0], x2e_tdata_swap[63:16]};
 
     always @(posedge clk) begin
         if(rst) begin
@@ -125,7 +134,8 @@ module uoe_packet_gen_ultrascale (
             ST_IDLE: begin
                 if (x2e_tvalid) begin
                     frame_state <= ST_ETH_L0;
-                    chdr_len <= chdr_get_length(x2e_tdata); // the tuser has transport length, if udp transport_len = udp_head(8) + chdr_len
+                    chdr_len <= (requested_chdr_len > MAX_UDP_PAYLOAD_BYTES) ?
+                                MAX_UDP_PAYLOAD_BYTES : requested_chdr_len[15:0];
                 end
             end
             ST_CHDR_PAYLOAD: begin
@@ -140,7 +150,9 @@ module uoe_packet_gen_ultrascale (
 
             ST_CHDR_PAD : begin
                 if (x2e_framed_tready & x2e_framed_tvalid) begin
-                    frame_state <= ST_IDLE;
+                    if (pad_bytes_left <= 17'd8) begin
+                        frame_state <= ST_IDLE;
+                    end
                 end
             end
             default: begin
@@ -157,13 +169,13 @@ module uoe_packet_gen_ultrascale (
                                 (frame_state == ST_IDLE) ? 1'b0 : 1'b1;
     // assign x2e_framed_tlast = (frame_state == ST_CHDR_PAYLOAD) ? x2e_tlast : 1'b0;
     // assign x2e_framed_tuser = ((frame_state == ST_CHDR_PAYLOAD) & x2e_tlast) ? {1'b0, chdr_len[2:0]} : 4'b0000;
-    assign x2e_framed_tdata = x2e_framed_tvalid ? frame_tdata : 'd0;
+    assign x2e_framed_tdata = x2e_framed_tvalid ? bswap64(frame_tdata) : 'd0;
 
     always @(*) begin
         if ((frame_state == ST_CHDR_PAYLOAD) && (cnt_chdr_bytes >= chdr_len) && (x2e_tlast==1'b1)) begin
             x2e_framed_tlast = 1'b1;
         end else if ((frame_state == ST_CHDR_PAD)) begin
-            x2e_framed_tlast = 1'b1;
+            x2e_framed_tlast = (pad_bytes_left <= 17'd8);
         end else begin
             x2e_framed_tlast = 1'b0;
         end
@@ -199,17 +211,21 @@ module uoe_packet_gen_ultrascale (
                 end
             end
             ST_CHDR_PAD: begin
-                case (chdr_len + 'd8 - cnt_chdr_bytes)
-                    'd1: x2e_framed_tkeep = 8'h01;
-                    'd2: x2e_framed_tkeep = 8'h03;
-                    'd3: x2e_framed_tkeep = 8'h07;
-                    'd4: x2e_framed_tkeep = 8'h0F;
-                    'd5: x2e_framed_tkeep = 8'h1F;
-                    'd6: x2e_framed_tkeep = 8'h3F;
-                    'd7: x2e_framed_tkeep = 8'h7F;
-                    'd8: x2e_framed_tkeep = 8'hFF;
-                    default : x2e_framed_tkeep = 8'h00;
-                endcase
+                if (pad_bytes_left > 17'd8) begin
+                    x2e_framed_tkeep = 8'hFF;
+                end else begin
+                    case (pad_bytes_left[3:0])
+                        4'd1: x2e_framed_tkeep = 8'h01;
+                        4'd2: x2e_framed_tkeep = 8'h03;
+                        4'd3: x2e_framed_tkeep = 8'h07;
+                        4'd4: x2e_framed_tkeep = 8'h0F;
+                        4'd5: x2e_framed_tkeep = 8'h1F;
+                        4'd6: x2e_framed_tkeep = 8'h3F;
+                        4'd7: x2e_framed_tkeep = 8'h7F;
+                        4'd8: x2e_framed_tkeep = 8'hFF;
+                        default : x2e_framed_tkeep = 8'h00;
+                    endcase
+                end
             end
 
             default : x2e_framed_tkeep = 8'h00;
@@ -256,13 +272,14 @@ module uoe_packet_gen_ultrascale (
 
     always @(*) begin
     case(frame_state)
-        ST_ETH_L0         : frame_tdata <= bswap64({mac_dst[47:0], my_eth_addr[47:32]});
-        ST_ETH_L1         : frame_tdata <= bswap64({my_eth_addr[31:0], eth_type[15:0], misc_ip[15:0]});
-        ST_ETH_L2_IPV4_L0 : frame_tdata <= bswap64({ip_len[15:0], ident[15:0], flag_frag[15:0], ttl_prot[15:0]});
-        ST_IPV4_L1        : frame_tdata <= bswap64({iphdr_checksum[15:0], my_ipv4_addr[31:0], ip_dst[31:16]});
-        ST_IPV4_L2        : frame_tdata <= bswap64({ip_dst[15:0], udp_src[15:0], udp_dst[15:0], udp_len[15:0]});
-        ST_IPV4_UDP_HDR   : frame_tdata <= bswap64({udp_checksum[15:0], bswap32(x2e_tdata[63:32]), bswap16(x2e_tdata[15:0])});
-        default           : frame_tdata <= bswap64(x2e_cmb_data);
+        ST_ETH_L0         : frame_tdata = {mac_dst[47:0], my_eth_addr[47:32]};
+        ST_ETH_L1         : frame_tdata = {my_eth_addr[31:0], eth_type[15:0], misc_ip[15:0]};
+        ST_ETH_L2_IPV4_L0 : frame_tdata = {ip_len[15:0], ident[15:0], flag_frag[15:0], ttl_prot[15:0]};
+        ST_IPV4_L1        : frame_tdata = {iphdr_checksum[15:0], my_ipv4_addr[31:0], ip_dst[31:16]};
+        ST_IPV4_L2        : frame_tdata = {ip_dst[15:0], udp_src[15:0], udp_dst[15:0], udp_len[15:0]};
+        ST_IPV4_UDP_HDR   : frame_tdata = {udp_checksum[15:0], x2e_tdata_swap[63:16]};
+        ST_CHDR_PAD       : frame_tdata = 64'd0;
+        default           : frame_tdata = x2e_cmb_data;
     endcase
     end
 
@@ -276,8 +293,12 @@ module uoe_packet_gen_ultrascale (
                 cnt_chdr_bytes <= cnt_chdr_bytes + 'd8;
             end
             
-        end else if (frame_state == ST_CHDR_PAD) begin
-            cnt_chdr_bytes <= 'd6;
+        end else if ((frame_state == ST_CHDR_PAD) & x2e_framed_tvalid & x2e_framed_tready) begin
+            if (pad_bytes_left <= 17'd8) begin
+                cnt_chdr_bytes <= 'd6;
+            end else begin
+                cnt_chdr_bytes <= cnt_chdr_bytes + 'd8;
+            end
         end
     end
 

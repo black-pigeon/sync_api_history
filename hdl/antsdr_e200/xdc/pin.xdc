@@ -99,8 +99,6 @@ set_property  -dict {PACKAGE_PIN  U17  IOSTANDARD LVDS_25}     [get_ports tx_dat
 
 set_property BITSTREAM.GENERAL.COMPRESS TRUE [current_design]
 
-create_clock -period 4.000 -name CAT_DCLK_P [get_ports DATA_CLK_P]
 create_clock -period 25.000 -name CLK_40MHz_FPGA -waveform {0.000 12.500} [get_ports CLK_40MHz_FPGA]
 create_clock -period 8.000 -name rgmii_rxc -waveform {0.000 4.000} [get_ports rgmii_rxc]
-
 

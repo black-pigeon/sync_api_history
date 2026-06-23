@@ -54,7 +54,7 @@ hdl/antsdr_e200/vivado/project/e200_iqtaxi/e200_iqtaxi.xpr
 ## Build And Export Artifacts
 
 ```sh
-hdl/antsdr_e200/scripts/export_e200_fmql_gc080x_artifacts.sh
+hdl/antsdr_e200/scripts/export_e200_iqtaxi_artifacts.sh
 ```
 
 Outputs are copied to:
@@ -65,6 +65,9 @@ hdl/antsdr_e200/artifacts/e200_iqtaxi/
 
 The image builder should consume the exported `.bit` and `.xsa` from that
 artifact directory when a reproducible hardware handoff is needed.
+
+The artifact export script uses the existing `impl_1` bitstream by default. To
+force a fresh implementation run before exporting, pass `--rebuild`.
 
 ## Maintenance Notes
 

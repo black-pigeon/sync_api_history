@@ -523,6 +523,7 @@ $(SD_DIR)/$(SD_RAMDISK_NAME): $(URAMDISK_FILE) | $(SD_DIR)
 
 ifneq ($(strip $(SD_BITSTREAM_NAME)),)
 $(SD_BITSTREAM_FILE): $(BITSTREAM_FILE) | $(SD_DIR)
+	find "$(SD_DIR)" -maxdepth 1 -type f -name '*.bit' ! -name "$(SD_BITSTREAM_NAME)" -delete
 	cp $< $@
 endif
 
@@ -547,6 +548,7 @@ $(EMMC_DIR)/$(SD_DTB_NAME): $(DTB_FILE) | $(EMMC_DIR)
 
 ifneq ($(strip $(SD_BITSTREAM_NAME)),)
 $(EMMC_DIR)/$(SD_BITSTREAM_NAME): $(BITSTREAM_FILE) | $(EMMC_DIR)
+	find "$(EMMC_DIR)" -maxdepth 1 -type f -name '*.bit' ! -name "$(SD_BITSTREAM_NAME)" -delete
 	cp $< $@
 endif
 

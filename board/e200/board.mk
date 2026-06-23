@@ -4,9 +4,14 @@ BOARD_DESC := ANTSDR E200 Zynq-7000 firmware builder
 SOC_FAMILY := zynq
 BOOTGEN_ARCH := zynq
 
-HW_PROJECT_DIR := $(CURDIR)/hdl/antsdr_e200/fmql_gc080x
-HW_FILE := $(HW_PROJECT_DIR)/e200_iqtaxi.xsa
-HW_BIT := $(HW_PROJECT_DIR)/fmql_gc080x.runs/impl_1/e200_iqtaxi.bit
+HW_PROJECT_DIR := $(CURDIR)/hdl/antsdr_e200
+HW_ARTIFACT_DIR := $(HW_PROJECT_DIR)/artifacts/e200_iqtaxi
+HW_EXPORT_SCRIPT := $(HW_PROJECT_DIR)/scripts/export_e200_iqtaxi_artifacts.sh
+HW_FILE := $(HW_ARTIFACT_DIR)/e200_iqtaxi.xsa
+HW_BIT := $(HW_ARTIFACT_DIR)/e200_iqtaxi.bit
+
+$(HW_FILE) $(HW_BIT): $(HW_EXPORT_SCRIPT)
+	$(HW_EXPORT_SCRIPT)
 
 FSBL_PROC := ps7_cortexa9_0
 DT_PROC := ps7_cortexa9_0

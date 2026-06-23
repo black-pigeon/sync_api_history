@@ -30,13 +30,37 @@ define E200_INIT_AD9361_BUILD_CMDS
 		$(@D)/lib/no_os/no_os_spi.c \
 		$(@D)/lib/no_os/no_os_util.c \
 		-o $(@D)/init_ad9361 -lm
+	$(TARGET_CC) $(TARGET_CFLAGS) -std=gnu11 -Wall -Wextra \
+		-I$(@D)/include \
+		-I$(@D)/lib/ad9361 \
+		-I$(@D)/lib/linux_platform \
+		-I$(@D)/lib/no_os \
+		$(@D)/e200_v25_server.c \
+		$(@D)/e200_ad9361_config.c \
+		$(@D)/lib/platform/e200_ad9361_defaults.c \
+		$(@D)/lib/platform/axi_sdr_ctrl.c \
+		$(@D)/lib/platform/e100_manager.c \
+		$(@D)/lib/platform/epoll_loop.c \
+		$(@D)/lib/chdr/seq_fifo.c \
+		$(@D)/lib/ad9361/ad9361.c \
+		$(@D)/lib/ad9361/ad9361_api.c \
+		$(@D)/lib/ad9361/ad9361_conv.c \
+		$(@D)/lib/ad9361/ad9361_util.c \
+		$(@D)/lib/ad9361/axi_adc_core.c \
+		$(@D)/lib/ad9361/axi_dac_core.c \
+		$(@D)/lib/ad9361/delay.c \
+		$(@D)/lib/linux_platform/linux_gpio.c \
+		$(@D)/lib/no_os/no_os_gpio.c \
+		$(@D)/lib/no_os/no_os_spi.c \
+		$(@D)/lib/no_os/no_os_util.c \
+		-o $(@D)/e200_v25_server -lm
 endef
 
 define E200_INIT_AD9361_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 $(@D)/init_ad9361 \
 		$(TARGET_DIR)/usr/sbin/init_ad9361
-	$(INSTALL) -D -m 0755 $(E200_INIT_AD9361_PKGDIR)/S46init-ad9361 \
-		$(TARGET_DIR)/etc/init.d/S46init-ad9361
+	$(INSTALL) -D -m 0755 $(@D)/e200_v25_server \
+		$(TARGET_DIR)/usr/sbin/e200_v25_server
 endef
 
 $(eval $(generic-package))

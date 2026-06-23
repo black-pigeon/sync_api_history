@@ -62,8 +62,8 @@ COMPONENT fifo_4k_2clk
     dout : OUT STD_LOGIC_VECTOR(71 DOWNTO 0);
     full : OUT STD_LOGIC;
     empty : OUT STD_LOGIC;
-    rd_data_count : OUT STD_LOGIC_VECTOR(9 DOWNTO 0);
-    wr_data_count : OUT STD_LOGIC_VECTOR(9 DOWNTO 0) 
+    rd_data_count : OUT STD_LOGIC_VECTOR(8 DOWNTO 0);
+    wr_data_count : OUT STD_LOGIC_VECTOR(8 DOWNTO 0) 
   );
 END COMPONENT;
 -- COMP_TAG_END ------ End COMPONENT Declaration ------------

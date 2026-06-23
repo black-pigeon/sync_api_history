@@ -31,3 +31,9 @@ Outputs:
 The E200 console path is kept consistent as PS UART0 / `ttyPS0` /
 `0xe0000000`. The board's Linux device tree still exposes the second PS UART
 as `serial1`, but it is not used as the boot console.
+
+The Buildroot image configures `eth0` as a static IPv4 interface by default:
+
+- address: `192.168.1.10`
+- netmask: `255.255.255.0`
+- gateway: `192.168.1.1`

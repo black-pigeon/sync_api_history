@@ -1,0 +1,44 @@
+id: iqtaxi_rx_source
+label: IQTAXI RX Source
+category: '[IQTAXI]'
+flags: throttle
+
+parameters:
+- id: device
+  label: Device
+  dtype: string
+  default: '"E100"'
+- id: addr
+  label: Address
+  dtype: string
+  default: '"192.168.1.10"'
+- id: sample_rate
+  label: Sample Rate
+  dtype: real
+  default: samp_rate
+- id: center_freq
+  label: Center Frequency
+  dtype: real
+  default: 100e6
+- id: gain
+  label: RX Gain
+  dtype: real
+  default: 10
+- id: samples_per_work
+  label: Work Samples
+  dtype: int
+  default: 4096
+
+outputs:
+- domain: stream
+  dtype: complex
+
+templates:
+  imports: from gnuradio import iqtaxi
+  make: iqtaxi.rx_source(${device}, ${addr}, ${sample_rate}, ${center_freq}, ${gain}, ${samples_per_work})
+  callbacks:
+  - set_sample_rate(${sample_rate})
+  - set_center_freq(${center_freq})
+  - set_gain(${gain})
+
+file_format: 1

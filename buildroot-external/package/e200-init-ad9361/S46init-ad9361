@@ -1,9 +1,9 @@
 #!/bin/sh
 
-DAEMON="/usr/sbin/init_ad9361"
-PIDFILE="/var/run/init_ad9361.pid"
-LOGFILE="${E200_INIT_AD9361_LOG:-/var/log/init_ad9361.log}"
-ARGS="${E200_INIT_AD9361_ARGS:---keep-running}"
+DAEMON="/usr/sbin/e200_v25_server"
+PIDFILE="/var/run/e200_v25_server.pid"
+LOGFILE="${E200_INIT_AD9361_LOG:-/var/log/e200_v25_server.log}"
+ARGS="${E200_INIT_AD9361_ARGS:-}"
 
 start() {
 	if [ ! -x "$DAEMON" ]; then
@@ -11,11 +11,11 @@ start() {
 		return 1
 	fi
 	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
-		echo "init_ad9361 already running"
+		echo "e200_v25_server already running"
 		return 0
 	fi
 
-	echo "Starting init_ad9361..."
+	echo "Starting e200_v25_server..."
 	mkdir -p "$(dirname "$PIDFILE")" "$(dirname "$LOGFILE")"
 	NO_OS_GPIOCHIP="${NO_OS_GPIOCHIP:-/dev/gpiochip0}" \
 	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- \
@@ -23,7 +23,7 @@ start() {
 }
 
 stop() {
-	echo "Stopping init_ad9361..."
+	echo "Stopping e200_v25_server..."
 	start-stop-daemon -K -p "$PIDFILE" -x "$DAEMON" 2>/dev/null || true
 	rm -f "$PIDFILE"
 }
@@ -41,10 +41,10 @@ case "$1" in
 		;;
 	status)
 		if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
-			echo "init_ad9361 running"
+			echo "e200_v25_server running"
 			exit 0
 		fi
-		echo "init_ad9361 stopped"
+		echo "e200_v25_server stopped"
 		exit 1
 		;;
 	*)

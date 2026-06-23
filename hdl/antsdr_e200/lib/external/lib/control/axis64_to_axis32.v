@@ -36,7 +36,7 @@ module axis64_to_axis32  (
             fetch_flag <= ~fetch_flag;
         end
     end
-    assign s_axis_tready = fetch_flag  | tail_flag;
+    assign s_axis_tready = (fetch_flag & tdata_treay) | tail_flag;
 
     assign tdata_tvalid = s_axis_tvalid;
 

@@ -1,10 +1,10 @@
 -- Copyright 1986-2022 Xilinx, Inc. All Rights Reserved.
 -- --------------------------------------------------------------------------------
 -- Tool Version: Vivado v.2022.2 (lin64) Build 3671981 Fri Oct 14 04:59:54 MDT 2022
--- Date        : Thu Jun 18 16:04:03 2026
+-- Date        : Tue Jun 23 14:26:22 2026
 -- Host        : wcc-B760 running 64-bit Ubuntu 22.04.5 LTS
 -- Command     : write_vhdl -force -mode synth_stub
---               /home/wcc/vm_box/xilinx_image_builder/hdl/antsdr_e200/fmql_gc080x/ip_repo/fifo_4k_2clk/fifo_4k_2clk_stub.vhdl
+--               /home/wcc/vm_box/xilinx_image_builder/hdl/antsdr_e200/ip_repo/fifo_4k_2clk/fifo_4k_2clk_stub.vhdl
 -- Design      : fifo_4k_2clk
 -- Purpose     : Stub declaration of top-level module interface
 -- Device      : xc7z020clg400-2
@@ -23,8 +23,8 @@ entity fifo_4k_2clk is
     dout : out STD_LOGIC_VECTOR ( 71 downto 0 );
     full : out STD_LOGIC;
     empty : out STD_LOGIC;
-    rd_data_count : out STD_LOGIC_VECTOR ( 9 downto 0 );
-    wr_data_count : out STD_LOGIC_VECTOR ( 9 downto 0 )
+    rd_data_count : out STD_LOGIC_VECTOR ( 8 downto 0 );
+    wr_data_count : out STD_LOGIC_VECTOR ( 8 downto 0 )
   );
 
 end fifo_4k_2clk;
@@ -33,7 +33,7 @@ architecture stub of fifo_4k_2clk is
 attribute syn_black_box : boolean;
 attribute black_box_pad_pin : string;
 attribute syn_black_box of stub : architecture is true;
-attribute black_box_pad_pin of stub : architecture is "rst,wr_clk,rd_clk,din[71:0],wr_en,rd_en,dout[71:0],full,empty,rd_data_count[9:0],wr_data_count[9:0]";
+attribute black_box_pad_pin of stub : architecture is "rst,wr_clk,rd_clk,din[71:0],wr_en,rd_en,dout[71:0],full,empty,rd_data_count[8:0],wr_data_count[8:0]";
 attribute x_core_info : string;
 attribute x_core_info of stub : architecture is "fifo_generator_v13_2_7,Vivado 2022.2";
 begin

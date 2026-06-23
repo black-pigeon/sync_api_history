@@ -1,10 +1,10 @@
 // Copyright 1986-2022 Xilinx, Inc. All Rights Reserved.
 // --------------------------------------------------------------------------------
 // Tool Version: Vivado v.2022.2 (lin64) Build 3671981 Fri Oct 14 04:59:54 MDT 2022
-// Date        : Thu Jun 18 16:04:02 2026
+// Date        : Tue Jun 23 14:26:22 2026
 // Host        : wcc-B760 running 64-bit Ubuntu 22.04.5 LTS
 // Command     : write_verilog -force -mode synth_stub
-//               /home/wcc/vm_box/xilinx_image_builder/hdl/antsdr_e200/fmql_gc080x/ip_repo/fifo_4k_2clk/fifo_4k_2clk_stub.v
+//               /home/wcc/vm_box/xilinx_image_builder/hdl/antsdr_e200/ip_repo/fifo_4k_2clk/fifo_4k_2clk_stub.v
 // Design      : fifo_4k_2clk
 // Purpose     : Stub declaration of top-level module interface
 // Device      : xc7z020clg400-2
@@ -16,7 +16,7 @@
 (* x_core_info = "fifo_generator_v13_2_7,Vivado 2022.2" *)
 module fifo_4k_2clk(rst, wr_clk, rd_clk, din, wr_en, rd_en, dout, full, 
   empty, rd_data_count, wr_data_count)
-/* synthesis syn_black_box black_box_pad_pin="rst,wr_clk,rd_clk,din[71:0],wr_en,rd_en,dout[71:0],full,empty,rd_data_count[9:0],wr_data_count[9:0]" */;
+/* synthesis syn_black_box black_box_pad_pin="rst,wr_clk,rd_clk,din[71:0],wr_en,rd_en,dout[71:0],full,empty,rd_data_count[8:0],wr_data_count[8:0]" */;
   input rst;
   input wr_clk;
   input rd_clk;
@@ -26,6 +26,6 @@ module fifo_4k_2clk(rst, wr_clk, rd_clk, din, wr_en, rd_en, dout, full,
   output [71:0]dout;
   output full;
   output empty;
-  output [9:0]rd_data_count;
-  output [9:0]wr_data_count;
+  output [8:0]rd_data_count;
+  output [8:0]wr_data_count;
 endmodule
