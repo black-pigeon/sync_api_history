@@ -12,6 +12,7 @@ module custom_tx_control(
     output  wire            ch0_dac_data_valid      ,/*synthesis keep*/
     output  wire    [15:0]  ch1_dac_i               ,
     output  wire    [15:0]  ch1_dac_q               ,
+    output  wire            ch1_dac_valid           ,
     input   wire            hb_filter_des_valid     ,/*synthesis keep*/
 
     input   wire    [63:0]  vita_time               ,
@@ -52,6 +53,8 @@ module custom_tx_control(
     wire            iq_tx_valid  ;/*synthesis keep*/
     wire    [15:0]  iq_tx_i ;/*synthesis keep*/
     wire    [15:0]  iq_tx_q ;/*synthesis keep*/
+    wire    [15:0]  iq_tx_i1;
+    wire    [15:0]  iq_tx_q1;
 
     wire            tx_unpack_tvalid               ;
     wire    [63:0]  tx_unpack_tdata                ;
@@ -68,6 +71,12 @@ module custom_tx_control(
 
     assign ch0_dac_valid = source_dac_valid;
     assign ch0_dac_data_valid = source_dac_valid;
+    assign ch1_dac_valid = source_dac_valid;
+
+    assign {ch1_dac_q, ch1_dac_i} =
+        (tx_source_sel == TX_SOURCE_IQ)  ? (iq_tx_valid ? {iq_tx_q1, iq_tx_i1} : 32'd0) :
+        (tx_source_sel == TX_SOURCE_DDS) ? {dds_tx_q, dds_tx_i} :
+                                           32'd0;
 
 
 
@@ -124,8 +133,8 @@ module custom_tx_control(
         .ch0_dac_data_valid                 (                          ),
         .ch0_dac_i                          (iq_tx_i                   ),
         .ch0_dac_q                          (iq_tx_q                   ),
-        .ch1_dac_i                          (                          ),
-        .ch1_dac_q                          (                          ),
+        .ch1_dac_i                          (iq_tx_i1                  ),
+        .ch1_dac_q                          (iq_tx_q1                  ),
         .upack_tdata                        (upack_tdata               ),
         .upack_tvalid                       (upack_tvalid              ),
         .upack_tready                       (upack_tready              ) 
@@ -140,38 +149,38 @@ module custom_tx_control(
         .tx_dds_imag                        (dds_tx_q                  ) 
     );
 
-`ifndef SIMULATION
-    wire [255:0] probe0;
-    // [66:0] TX FIFO stream, [149:67] frame unpack output,
-    // [215:150] sample unpack input, [247:216] unpacked IQ,
-    // [255:248] DAC/flow-control status.
-    assign probe0 = {
-        iq_tx_valid,
-        ch0_dac_data_valid,
-        ch0_dac_ready,
-        ch0_dac_valid,
-        radio_rst,
-        iq_tx_q,
-        iq_tx_i,
-        upack_tready,
-        upack_tvalid,
-        upack_tdata,
-        tx_unpack_tready,
-        tx_unpack_tlast,
-        tx_unpack_tvalid,
-        tx_unpack_tuser[15:0],
-        tx_unpack_tdata,
-        tx_tlast,
-        tx_tready,
-        tx_tvalid,
-        tx_tdata
-    };
+// `ifndef SIMULATION
+//     wire [255:0] probe0;
+//     // [66:0] TX FIFO stream, [149:67] frame unpack output,
+//     // [215:150] sample unpack input, [247:216] unpacked IQ,
+//     // [255:248] DAC/flow-control status.
+//     assign probe0 = {
+//         iq_tx_valid,
+//         ch0_dac_data_valid,
+//         ch0_dac_ready,
+//         ch0_dac_valid,
+//         radio_rst,
+//         iq_tx_q,
+//         iq_tx_i,
+//         upack_tready,
+//         upack_tvalid,
+//         upack_tdata,
+//         tx_unpack_tready,
+//         tx_unpack_tlast,
+//         tx_unpack_tvalid,
+//         tx_unpack_tuser[15:0],
+//         tx_unpack_tdata,
+//         tx_tlast,
+//         tx_tready,
+//         tx_tvalid,
+//         tx_tdata
+//     };
 
-    ila_0 u_ila_tx_radio (
-        .clk(radio_clk),
-        .probe0(probe0)
-    );
-`endif
+//     ila_0 u_ila_tx_radio (
+//         .clk(radio_clk),
+//         .probe0(probe0)
+//     );
+// `endif
 
     always @(*) begin
         case (tx_source_sel)

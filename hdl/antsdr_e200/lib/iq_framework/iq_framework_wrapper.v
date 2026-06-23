@@ -105,6 +105,14 @@ module iq_framework_wrapper(
     wire    [63:0]  rx_tdata                        ;
     wire            rx_tlast                        ;
     wire            rx_tready                       ;
+    wire    [63:0]  rx_cpack_data                   ;
+    wire            rx_cpack_valid                  ;
+    wire            rx_cpack_ready                  ;
+    wire    [63:0]  rx_cpack_time                   ;
+    wire    [127:0] rx_cpack_bus_data               ;
+    wire            rx_cpack_bus_valid              ;
+    wire            rx_cpack_bus_ready              ;
+    wire            rx_framer_cpack_ready           ;
 
     wire            rx_iq_tvalid                    ;
     wire    [63:0]  rx_iq_tdata                     ;
@@ -172,7 +180,7 @@ module iq_framework_wrapper(
 
     reg [1:0]       get_current_vita_time_b_dd;
     reg [1:0]       get_lastpps_vita_time_b_dd;
-    assign hb_filter_des_valid=1'b1;
+    assign hb_filter_des_valid = ch0_adc_valid;
     // delay 2 beats, to cross the clock domain
     // user bus clock to radio clock
     always @(posedge radio_clk ) begin
@@ -293,15 +301,47 @@ module iq_framework_wrapper(
         .sync_out           (                      )
     );
 
-    custom_rx_control u_custom_rx_control(
+    custom_rx_cpack#(
+        .MAX_CHAN        ( 2 ),
+        .SAMPLE_WIDTH    ( 32 )
+    )u_custom_rx_cpack(
         .radio_clk                      ( radio_clk                     ),
         .radio_rst                      ( radio_rst  |clear             ),
+        .channel_enable                 ( channel_enable                ),
         .ch0_adc_i                      ( ch0_adc_i                     ),
         .ch0_adc_q                      ( ch0_adc_q                     ),
         .ch0_adc_valid                  ( ch0_adc_valid                 ),
         .ch1_adc_i                      ( ch1_adc_i                     ),
         .ch1_adc_q                      ( ch1_adc_q                     ),
         .vita_time                      ( vita_time                     ),
+        .cpack_data                     ( rx_cpack_data                 ),
+        .cpack_valid                    ( rx_cpack_valid                ),
+        .vita_time_cpack                ( rx_cpack_time                 )
+    );
+
+    axi_fifo_2clk #(
+        .WIDTH                          ( 128                           ),
+        .SIZE                           ( 9                             ),
+        .PIPELINE                       ( "INOUT"                       )
+    ) u_rx_cpack_2clk (
+        .reset                          ( iq_fifo_rst                   ),
+        .i_aclk                         ( radio_clk                     ),
+        .i_tdata                        ( {rx_cpack_time, rx_cpack_data}),
+        .i_tvalid                       ( rx_cpack_valid                ),
+        .i_tready                       ( rx_cpack_ready                ),
+        .o_aclk                         ( user_bus_clk                  ),
+        .o_tdata                        ( rx_cpack_bus_data             ),
+        .o_tvalid                       ( rx_cpack_bus_valid            ),
+        .o_tready                       ( rx_cpack_bus_ready            )
+    );
+
+    rx_framer_v2 u_custom_rx_framer(
+        .clk                            ( user_bus_clk                  ),
+        .rst                            ( user_bus_rst | clear          ),
+        .vita_time_cpack                ( rx_cpack_bus_data[127:64]     ),
+        .cpack_data                     ( rx_cpack_bus_data[63:0]       ),
+        .cpack_valid                    ( rx_cpack_bus_valid            ),
+        .cpack_ready                    ( rx_framer_cpack_ready         ),
         .channel_enable                 ( channel_enable                ),
         .rx_mode                        ( rx_mode                       ),
         .rx_mode_strobe                 ( rx_mode_strobe                ),
@@ -318,47 +358,17 @@ module iq_framework_wrapper(
         .rx_tlast                       ( rx_tlast                      ),
         .rx_tready                      ( rx_tready                     )
     );
+    assign rx_cpack_bus_ready = rx_framer_cpack_ready;
 
 
     //====================================================
     // rx data cross clock domain
     //====================================================
-    wire    rx_fifo_2clk_full;
-    wire    rx_fifo_2clk_empty;
-    wire    rx_fifo_2clk_wr_rst_busy;
-    wire    rx_fifo_2clk_rd_rst_busy;
-    wire    rx_fifo_2clk_wr_en  ;
-    wire    rx_fifo_2clk_rd_en  ;
-    wire    rx_fifo_2clk_wr_rst_done;
-    wire [9:0] rx_fifo_wr_data_count;
-    wire [9:0] rx_fifo_rd_data_count;
-    wire [64:0] rx_fifo_2clk_dout;
-    assign rx_tready = ~rx_fifo_2clk_full;
-    assign rx_fifo_2clk_wr_en = rx_tvalid & rx_tready;
-    
-
-    soft_fifo_2clk rx_fifo_2clk(
-        .rst        ( iq_fifo_rst           ),
-        .clkw       ( radio_clk             ),
-        .clkr       ( user_bus_clk          ),
-        .we         ( rx_fifo_2clk_wr_en    ),
-        .di         ( {rx_tlast, rx_tdata}  ),
-        .re         ( rx_fifo_2clk_rd_en    ),
-        .dout       ( rx_fifo_2clk_dout     ),
-        .valid      (                       ),
-        .full_flag  ( rx_fifo_2clk_full     ),
-        .empty_flag ( rx_fifo_2clk_empty    ),
-        .afull      (                       ),
-        .aempty     (                       ),
-        .wrusedw    ( rx_fifo_wr_data_count ),
-        .rdusedw    ( rx_fifo_rd_data_count ),
-        .wr_rst_done( rx_fifo_2clk_wr_rst_done)
-    );
-
-    assign user_bus_rx_tvalid = ~rx_fifo_2clk_empty;
-    assign {user_bus_rx_tlast, user_bus_rx_tdata} = rx_fifo_2clk_dout;
-    assign rx_fifo_2clk_rd_en = user_bus_rx_tvalid & user_bus_rx_tready;
-    assign user_bus_rx_tkeep = user_bus_rx_tvalid ? 8'hFF : 8'd0;
+    assign rx_tready = user_bus_rx_tready;
+    assign user_bus_rx_tvalid = rx_tvalid;
+    assign user_bus_rx_tdata = rx_tdata;
+    assign user_bus_rx_tlast = rx_tlast;
+    assign user_bus_rx_tkeep = rx_tvalid ? 8'hFF : 8'd0;
 
 
 
@@ -410,8 +420,9 @@ module iq_framework_wrapper(
         .ch0_dac_q              ( ch0_dac_q              ),
         .ch0_dac_valid          ( ch0_dac_valid          ),           
         .ch0_dac_ready          ( ch0_dac_ready          ),
-        .ch1_dac_i              (                        ),
-        .ch1_dac_q              (                        ),
+        .ch1_dac_i              ( ch1_dac_i              ),
+        .ch1_dac_q              ( ch1_dac_q              ),
+        .ch1_dac_valid          ( ch1_dac_valid          ),
         .ch0_dac_data_valid     ( ch0_dac_data_valid     ),
         .hb_filter_des_valid    (hb_filter_des_valid     ),
         .vita_time              ( vita_time              ),

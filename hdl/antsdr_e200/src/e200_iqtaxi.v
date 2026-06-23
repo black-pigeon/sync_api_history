@@ -638,8 +638,8 @@ module e200_iqtaxi(
         .sample_rx_ext_valid(sample_ext_valid),
         .sample_tx_ext_i0(ch0_dac_i),
         .sample_tx_ext_q0(ch0_dac_q),
-        .sample_tx_ext_i1(16'd0),
-        .sample_tx_ext_q1(16'd0),
+        .sample_tx_ext_i1(ch1_dac_i),
+        .sample_tx_ext_q1(ch1_dac_q),
         .sample_tx_ext_valid(ch0_dac_valid)
     );
 
@@ -714,9 +714,9 @@ module e200_iqtaxi(
         .ch0_adc_q                          (sample_ext_q              ),
 
         .ch0_adc_valid                      (sample_ext_valid          ),
-        .ch1_adc_i                          (                          ),
-        .ch1_adc_q                          (                          ),
-        .ch1_adc_valid                      (                          ),
+        .ch1_adc_i                          (sample_ext_i1             ),
+        .ch1_adc_q                          (sample_ext_q1             ),
+        .ch1_adc_valid                      (sample_ext_valid          ),
         .ch0_dac_i                          (ch0_dac_i                 ),
         .ch0_dac_q                          (ch0_dac_q                 ),
         .ch0_dac_valid                      (ch0_dac_valid             ),
@@ -892,48 +892,48 @@ module e200_iqtaxi(
         .M_AXI_RREADY                       (m_axi_vfifo_us5_rready    ) 
     );
 
-`ifndef SIMULATION
-    wire [255:0] probe0;
-    // [63:0] tx2vfifo_tdata, [80:64] tx2vfifo control,
-    // [147:81] deepfifo output, [179:148] buffer_used,
-    // [191:180] AXI handshake, [255:192] AXI address/len/reset.
-    assign probe0 = {
-        12'd0,
-        bus_rst_n,
-        bus_rst,
-        m_axi_vfifo_us5_arlen,
-        m_axi_vfifo_us5_awlen,
-        m_axi_vfifo_us5_araddr[15:0],
-        m_axi_vfifo_us5_awaddr[15:0],
-        m_axi_vfifo_us5_rlast,
-        m_axi_vfifo_us5_rready,
-        m_axi_vfifo_us5_rvalid,
-        m_axi_vfifo_us5_arready,
-        m_axi_vfifo_us5_arvalid,
-        m_axi_vfifo_us5_bready,
-        m_axi_vfifo_us5_bvalid,
-        m_axi_vfifo_us5_wlast,
-        m_axi_vfifo_us5_wready,
-        m_axi_vfifo_us5_wvalid,
-        m_axi_vfifo_us5_awready,
-        m_axi_vfifo_us5_awvalid,
-        buffer_used,
-        tx_tready,
-        tx_tvalid,
-        tx_tlast,
-        tx_tdata,
-        tx2vfifo_tready,
-        tx2vfifo_tvalid,
-        tx2vfifo_tlast,
-        tx2vfifo_tuser,
-        tx2vfifo_tdata
-    };
+// `ifndef SIMULATION
+//     wire [255:0] probe0;
+//     // [63:0] tx2vfifo_tdata, [80:64] tx2vfifo control,
+//     // [147:81] deepfifo output, [179:148] buffer_used,
+//     // [191:180] AXI handshake, [255:192] AXI address/len/reset.
+//     assign probe0 = {
+//         12'd0,
+//         bus_rst_n,
+//         bus_rst,
+//         m_axi_vfifo_us5_arlen,
+//         m_axi_vfifo_us5_awlen,
+//         m_axi_vfifo_us5_araddr[15:0],
+//         m_axi_vfifo_us5_awaddr[15:0],
+//         m_axi_vfifo_us5_rlast,
+//         m_axi_vfifo_us5_rready,
+//         m_axi_vfifo_us5_rvalid,
+//         m_axi_vfifo_us5_arready,
+//         m_axi_vfifo_us5_arvalid,
+//         m_axi_vfifo_us5_bready,
+//         m_axi_vfifo_us5_bvalid,
+//         m_axi_vfifo_us5_wlast,
+//         m_axi_vfifo_us5_wready,
+//         m_axi_vfifo_us5_wvalid,
+//         m_axi_vfifo_us5_awready,
+//         m_axi_vfifo_us5_awvalid,
+//         buffer_used,
+//         tx_tready,
+//         tx_tvalid,
+//         tx_tlast,
+//         tx_tdata,
+//         tx2vfifo_tready,
+//         tx2vfifo_tvalid,
+//         tx2vfifo_tlast,
+//         tx2vfifo_tuser,
+//         tx2vfifo_tdata
+//     };
 
-    ila_0 u_ila_tx_bus (
-        .clk(bus_clk),
-        .probe0(probe0)
-    );
-`endif
+//     ila_0 u_ila_tx_bus (
+//         .clk(bus_clk),
+//         .probe0(probe0)
+//     );
+// `endif
 
 
 
@@ -998,31 +998,20 @@ module e200_iqtaxi(
     
 
 
-    // Clock crossing fifo from dma(clk40) to sfp(bus_clk)
-    axi_fifo_2clk #(.WIDTH(1+16+64), .SIZE(6)) x2v_fifo_2clk_i (
-        .reset(eth_rst),
-        .i_aclk(eth_clk),
-        .i_tdata({x2v_tlast_x, x2v_tuser_x, x2v_tdata_x}),
-        .i_tvalid(x2v_tvalid_x),
-        .i_tready(x2v_tready_x),
-        .o_aclk(bus_clk),
-        .o_tdata({tx2vfifo_tlast, tx2vfifo_tuser, tx2vfifo_tdata}),
-        .o_tvalid(tx2vfifo_tvalid),
-        .o_tready(tx2vfifo_tready)
-    );
+    // bus_clk is currently tied to eth_clk, so the UOE transport and packet
+    // processing path are in one clock domain. Keep this path direct and leave
+    // clock crossings only at the radio_clk/user_bus_clk boundary.
+    assign tx2vfifo_tdata  = x2v_tdata_x;
+    assign tx2vfifo_tuser  = x2v_tuser_x;
+    assign tx2vfifo_tlast  = x2v_tlast_x;
+    assign tx2vfifo_tvalid = x2v_tvalid_x;
+    assign x2v_tready_x    = tx2vfifo_tready;
 
-    // Clock crossing fifo from sfp(bus_clk) to dma(clk40)
-    axi_fifo_2clk #(.WIDTH(1+16+64), .SIZE(6)) v2x_fifo_2clk_i (
-        .reset(bus_rst),
-        .i_aclk(bus_clk),
-        .i_tdata({rx_v2x_tlast, rx_v2x_tuser, rx_v2x_tdata}),
-        .i_tvalid(rx_v2x_tvalid),
-        .i_tready(rx_v2x_tready),
-        .o_aclk(eth_clk),
-        .o_tdata({v2x_tlast_x, v2x_tuser_x, v2x_tdata_x}),
-        .o_tvalid(v2x_tvalid_x),
-        .o_tready(v2x_tready_x)
-    );
+    assign v2x_tdata_x     = rx_v2x_tdata;
+    assign v2x_tuser_x     = rx_v2x_tuser;
+    assign v2x_tlast_x     = rx_v2x_tlast;
+    assign v2x_tvalid_x    = rx_v2x_tvalid;
+    assign rx_v2x_tready   = v2x_tready_x;
 
     system_wrapper u_system_wrapper(
         .DDR_addr          ( DDR_addr          ),

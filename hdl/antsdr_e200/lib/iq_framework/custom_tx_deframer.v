@@ -180,33 +180,33 @@ module custom_tx_deframer(
     );
 
 
-    wire [255:0] probe0;
-    assign probe0 = {
-        state,
-        tx_tvalid,
-        tx_tdata,
-        tx_tlast,
-        tx_tready,
-        now,
-        early,
-        late,
-        ignore_tx_timestamps,
-        time_compare_enable,
-        triger_fc,
-        current_tx_seq,
-        cnt_tx_pkt,
-        fc_window_now,
-        upack_tdata,
-        upack_tvalid,
-        upack_tready
+    // wire [255:0] probe0;
+    // assign probe0 = {
+    //     state,
+    //     tx_tvalid,
+    //     tx_tdata,
+    //     tx_tlast,
+    //     tx_tready,
+    //     now,
+    //     early,
+    //     late,
+    //     ignore_tx_timestamps,
+    //     time_compare_enable,
+    //     triger_fc,
+    //     current_tx_seq,
+    //     cnt_tx_pkt,
+    //     fc_window_now,
+    //     upack_tdata,
+    //     upack_tvalid,
+    //     upack_tready
 
-    };
-    ila_0 u_ila_tx (
-        .clk(clk), // input wire clk
+    // };
+    // ila_0 u_ila_tx (
+    //     .clk(clk), // input wire clk
 
 
-        .probe0(probe0) // input wire [255:0] probe0
-    );
+    //     .probe0(probe0) // input wire [255:0] probe0
+    // );
 
 
 endmodule

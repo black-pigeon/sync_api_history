@@ -745,8 +745,10 @@ static int handle_control(void *args)
 
 	case CUSTOM_SET_ACTIVE_CHANNEL_ADDR:
 	case CUSTOM_SET_CHANNEL_ENABLE_ADDR:
-		state->enabled_channel = 1u;
-		axi_sdr_ctrl_set_channel_enable(state->sdr_ctrl, 1u);
+		state->enabled_channel = command.data & 0x3u;
+		if (state->enabled_channel == 0u)
+			state->enabled_channel = 1u;
+		axi_sdr_ctrl_set_channel_enable(state->sdr_ctrl, state->enabled_channel);
 		e100_cmd_send_response(state->e100_dev, 0u);
 		break;
 

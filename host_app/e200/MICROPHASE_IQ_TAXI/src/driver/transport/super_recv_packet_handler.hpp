@@ -13,6 +13,7 @@
 #include "vector"
 #include "cstring"
 #include <mutex>
+#include <algorithm>
 #include "./local_ctrl.hpp"
 #include "local_regs.hpp"
 #include "FIFO.hpp"
@@ -79,6 +80,7 @@ public:
     void set_rx_enable_chan(uint8_t chans) const override
     {
         _local_port->poke32(SET_CHANNEL_ENABLE_ADDR, chans);
+        _channel = count_enabled_channels(chans);
     }
 
     void set_max_sample_per_packet(uint32_t sample_nums){
@@ -318,7 +320,8 @@ private:
 
                 if (first_packet) {
                     first_packet = false;
-                    time_stamp = _pending_hdr.timestamp + _pending_sample_offset;
+                    time_stamp = _pending_hdr.timestamp +
+                                 (_pending_sample_offset / get_active_channel_count());
                 }
 
                 uint32_t* vrt_hdr = _pending_rx_buff->cast<uint32_t*>();
@@ -389,7 +392,8 @@ private:
             _continuity.last_seq = hdr.seq;
             _continuity.expected_seq = static_cast<uint16_t>(hdr.seq + 1u);
             _continuity.last_timestamp = hdr.timestamp;
-            _continuity.expected_timestamp = hdr.timestamp + packet_samples;
+            _continuity.expected_timestamp =
+                hdr.timestamp + packet_timestamp_step(packet_samples);
             _continuity.last_timestamp_delta = 0;
             _continuity.last_packet_samples = packet_samples;
             return;
@@ -400,6 +404,17 @@ private:
         }
 
         if (hdr.timestamp != _continuity.expected_timestamp) {
+            if (_continuity.timestamp_errors < 8) {
+                std::cerr << "RX TS mismatch:"
+                          << " seq=" << hdr.seq
+                          << " packet_samples=" << packet_samples
+                          << " chans=" << get_active_channel_count()
+                          << " prev_samples=" << _continuity.last_packet_samples
+                          << " expected=" << _continuity.expected_timestamp
+                          << " actual=" << hdr.timestamp
+                          << " step=" << packet_timestamp_step(packet_samples)
+                          << '\n';
+            }
             _continuity.timestamp_errors++;
             if (hdr.timestamp < _continuity.expected_timestamp) {
                 _continuity.timestamp_backwards++;
@@ -418,8 +433,29 @@ private:
         _continuity.last_seq = hdr.seq;
         _continuity.expected_seq = static_cast<uint16_t>(hdr.seq + 1u);
         _continuity.last_timestamp = hdr.timestamp;
-        _continuity.expected_timestamp = hdr.timestamp + packet_samples;
+        _continuity.expected_timestamp =
+            hdr.timestamp + packet_timestamp_step(packet_samples);
         _continuity.last_packet_samples = packet_samples;
+    }
+
+    size_t get_active_channel_count() const
+    {
+        return std::max<size_t>(_channel, 1u);
+    }
+
+    static size_t count_enabled_channels(uint8_t channel_mask)
+    {
+        size_t count = 0;
+        for (uint8_t mask = channel_mask; mask != 0; mask >>= 1) {
+            count += mask & 0x1u;
+        }
+        return std::max<size_t>(count, 1u);
+    }
+
+    uint32_t packet_timestamp_step(uint32_t packet_cs16_items) const
+    {
+        const size_t channels = get_active_channel_count();
+        return static_cast<uint32_t>((packet_cs16_items + channels - 1u) / channels);
     }
 
     void note_host_queue_drop()
@@ -442,7 +478,7 @@ private:
     const void * _copy_buff;
     uint32_t _max_sample_per_packet;
     size_t _request_num_samples;
-    size_t _channel;
+    mutable size_t _channel = 1;
     size_t seq = 0;
     local_ctrl::sptr _local_port,_stream_port;
 

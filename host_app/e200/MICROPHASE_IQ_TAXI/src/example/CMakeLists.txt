@@ -10,6 +10,12 @@ set_target_properties(e200_iq_example PROPERTIES
     BUILD_RPATH "$ORIGIN/../driver;$ORIGIN/../core"
 )
 
+add_executable(e200_dual_rx_capture e200_dual_rx_capture.cpp)
+target_link_libraries(e200_dual_rx_capture sdr_core sdr_driver)
+set_target_properties(e200_dual_rx_capture PROPERTIES
+    BUILD_RPATH "$ORIGIN/../driver;$ORIGIN/../core"
+)
+
 add_executable(e100_control_stress_test e100_control_stress_test.cpp)
 target_link_libraries(e100_control_stress_test sdr_core sdr_driver)
 

@@ -68,6 +68,7 @@ module custom_rx_control(
         .vita_time_cpack                ( vita_time_cpack               ),
         .cpack_data                     ( cpack_data                    ),
         .cpack_valid                    ( cpack_valid                   ),
+        .cpack_ready                    (                                ),
         .channel_enable                 ( channel_enable                ),
         .rx_mode                        ( rx_mode                       ),
         .rx_mode_strobe                 ( rx_mode_strobe                ),

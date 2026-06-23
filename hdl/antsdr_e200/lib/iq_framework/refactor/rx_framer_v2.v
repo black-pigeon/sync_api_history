@@ -7,6 +7,7 @@ module rx_framer_v2 (
     input   wire    [63:0]  vita_time_cpack,
     input   wire    [63:0]  cpack_data,
     input   wire            cpack_valid,
+    output  wire            cpack_ready,
     input   wire    [7:0]   channel_enable,
     input   wire    [1:0]   rx_mode,
     input   wire            rx_mode_strobe,
@@ -120,6 +121,8 @@ module rx_framer_v2 (
     assign stream_repeat = (current_mode == 2'd1);
     assign timestamp_step = (channel_enable == 8'd1) ? 64'd2 :
                             (channel_enable == 8'd3) ? 64'd1 : 64'd1;
+    assign cpack_ready = !request_active || payload_accept || packet_start_blocked ||
+                         mode_exit || request_abort_next;
 
     rx_mode_fsm u_mode_fsm (
         .clk(clk),
