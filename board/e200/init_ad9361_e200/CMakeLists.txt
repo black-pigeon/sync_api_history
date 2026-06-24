@@ -71,6 +71,7 @@ target_link_libraries(init_ad9361 PRIVATE m)
 
 add_executable(e200_v25_server
     e200_v25_server.c
+    lib/platform/axi_dma_control.c
     lib/platform/axi_sdr_ctrl.c
     lib/platform/e100_manager.c
     lib/platform/epoll_loop.c

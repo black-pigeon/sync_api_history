@@ -92,14 +92,19 @@ elseif(NOT ENABLE_WIN)
     endif()
 
 
-    find_package(IQ_TAXI REQUIRED)
+    if(TARGET sdr_driver)
+        message(STATUS "Using in-tree IQTAXI driver library for UHD module")
+        set(IQTAXI_UHD_DRIVER_LIBS sdr_driver)
+        target_include_directories(IQTaxiUHD PRIVATE ${SDR_INCLUDE_DIR})
+    else()
+        find_package(IQ_TAXI REQUIRED)
 
-    # target_include_directories(OpenAntSDR PRIVATE ${CMAKE_SOURCE_DIR}/include)
+        target_include_directories(IQTaxiUHD PRIVATE ${IQ_TAXI_INCLUDE_DIRS})
 
-    target_include_directories(IQTaxiUHD PRIVATE ${IQ_TAXI_INCLUDE_DIRS})
-
-    message(STATUS "IQ Taxi include directories: ${IQ_TAXI_INCLUDE_DIRS}")
-    message(STATUS "IQ Taxi libraries: ${IQ_TAXI_LIBRARIES}")
+        message(STATUS "IQ Taxi include directories: ${IQ_TAXI_INCLUDE_DIRS}")
+        message(STATUS "IQ Taxi libraries: ${IQ_TAXI_LIBRARIES}")
+        set(IQTAXI_UHD_DRIVER_LIBS ${IQ_TAXI_LIBRARIES})
+    endif()
 
     set(BOOST_REQUIRED_COMPONENTS
         thread
@@ -126,7 +131,7 @@ elseif(NOT ENABLE_WIN)
     target_link_libraries(IQTaxiUHD
         ${UHD_LIBRARIES}
         ${Boost_LIBRARIES}
-        ${IQ_TAXI_LIBRARIES}        
+        ${IQTAXI_UHD_DRIVER_LIBS}
     )
 
     install(TARGETS IQTaxiUHD

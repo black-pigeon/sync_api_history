@@ -116,14 +116,13 @@ module e200_iqtaxi(
 
 );
 
-    wire            clk200;
-    wire            clk200_bufg;
-
     //====================================================
     // UOE  related port
     //====================================================
     wire            eth_clk;
     wire            eth_rx_rst_n;
+    wire            record_replay_dma_rst_n_raw;
+    wire            record_replay_dma_rst_n;
     // ethernet to xport
     wire [31:0]     e2x_tdata;
     wire [3:0]      e2x_tkeep;
@@ -176,19 +175,6 @@ module e200_iqtaxi(
     wire            txc_c2x_tready;
     wire            txc_c2x_tvalid;
     
-
-    // xport to chdr vita
-    wire [63:0]     x2v_tdata;
-    wire            x2v_tlast;
-    wire [15:0]     x2v_tuser;
-    wire            x2v_tready;
-    wire            x2v_tvalid;
-    // chdr vita to xport
-    wire [63:0]     v2x_tdata;
-    wire            v2x_tlast;
-    wire [15:0]     v2x_tuser;
-    wire            v2x_tready;
-    wire            v2x_tvalid;
 
     // xport to chdr vita
     wire [63:0]     x2v_tdata_x;
@@ -263,21 +249,95 @@ module e200_iqtaxi(
     wire            m_axi_vfifo_us5_rlast   ;
     wire            m_axi_vfifo_us5_rvalid  ;
     wire            m_axi_vfifo_us5_rready  ;
+
+    wire [2:0]      m_axi_record_awid       ;
+    wire [31:0]     m_axi_record_awaddr     ;
+    wire [7:0]      m_axi_record_awlen      ;
+    wire [2:0]      m_axi_record_awsize     ;
+    wire [1:0]      m_axi_record_awburst    ;
+    wire [0:0]      m_axi_record_awlock     ;
+    wire [3:0]      m_axi_record_awcache    ;
+    wire [2:0]      m_axi_record_awprot     ;
+    wire [3:0]      m_axi_record_awqos      ;
+    wire            m_axi_record_awvalid    ;
+    wire            m_axi_record_awready    ;
+    wire [31:0]     m_axi_record_wdata      ;
+    wire [3:0]      m_axi_record_wstrb      ;
+    wire            m_axi_record_wlast      ;
+    wire            m_axi_record_wvalid     ;
+    wire            m_axi_record_wready     ;
+    wire [2:0]      m_axi_record_bid        ;
+    wire [1:0]      m_axi_record_bresp      ;
+    wire            m_axi_record_bvalid     ;
+    wire            m_axi_record_bready     ;
+    wire [2:0]      m_axi_record_arid       ;
+    wire [31:0]     m_axi_record_araddr     ;
+    wire [7:0]      m_axi_record_arlen      ;
+    wire [2:0]      m_axi_record_arsize     ;
+    wire [1:0]      m_axi_record_arburst    ;
+    wire [0:0]      m_axi_record_arlock     ;
+    wire [3:0]      m_axi_record_arcache    ;
+    wire [2:0]      m_axi_record_arprot     ;
+    wire [3:0]      m_axi_record_arqos      ;
+    wire            m_axi_record_arvalid    ;
+    wire            m_axi_record_arready    ;
+    wire [2:0]      m_axi_record_rid        ;
+    wire [31:0]     m_axi_record_rdata      ;
+    wire [1:0]      m_axi_record_rresp      ;
+    wire            m_axi_record_rlast      ;
+    wire            m_axi_record_rvalid     ;
+    wire            m_axi_record_rready     ;
+
+    wire [2:0]      m_axi_replay_awid       ;
+    wire [31:0]     m_axi_replay_awaddr     ;
+    wire [7:0]      m_axi_replay_awlen      ;
+    wire [2:0]      m_axi_replay_awsize     ;
+    wire [1:0]      m_axi_replay_awburst    ;
+    wire [0:0]      m_axi_replay_awlock     ;
+    wire [3:0]      m_axi_replay_awcache    ;
+    wire [2:0]      m_axi_replay_awprot     ;
+    wire [3:0]      m_axi_replay_awqos      ;
+    wire            m_axi_replay_awvalid    ;
+    wire            m_axi_replay_awready    ;
+    wire [31:0]     m_axi_replay_wdata      ;
+    wire [3:0]      m_axi_replay_wstrb      ;
+    wire            m_axi_replay_wlast      ;
+    wire            m_axi_replay_wvalid     ;
+    wire            m_axi_replay_wready     ;
+    wire [2:0]      m_axi_replay_bid        ;
+    wire [1:0]      m_axi_replay_bresp      ;
+    wire            m_axi_replay_bvalid     ;
+    wire            m_axi_replay_bready     ;
+    wire [2:0]      m_axi_replay_arid       ;
+    wire [31:0]     m_axi_replay_araddr     ;
+    wire [7:0]      m_axi_replay_arlen      ;
+    wire [2:0]      m_axi_replay_arsize     ;
+    wire [1:0]      m_axi_replay_arburst    ;
+    wire [0:0]      m_axi_replay_arlock     ;
+    wire [3:0]      m_axi_replay_arcache    ;
+    wire [2:0]      m_axi_replay_arprot     ;
+    wire [3:0]      m_axi_replay_arqos      ;
+    wire            m_axi_replay_arvalid    ;
+    wire            m_axi_replay_arready    ;
+    wire [2:0]      m_axi_replay_rid        ;
+    wire [31:0]     m_axi_replay_rdata      ;
+    wire [1:0]      m_axi_replay_rresp      ;
+    wire            m_axi_replay_rlast      ;
+    wire            m_axi_replay_rvalid     ;
+    wire            m_axi_replay_rready     ;
+
+    wire [31:0]     axis_record_rx_tdata    ;
+    wire [3:0]      axis_record_rx_tkeep    ;
+    wire            axis_record_rx_tlast    ;
+    wire            axis_record_rx_tready   ;
+    wire            axis_record_rx_tvalid   ;
+    wire [31:0]     axis_replay_tx_tdata    ;
+    wire [3:0]      axis_replay_tx_tkeep    ;
+    wire            axis_replay_tx_tlast    ;
+    wire            axis_replay_tx_tready   ;
+    wire            axis_replay_tx_tvalid   ;
+
     wire [31:0]     buffer_used             ;
-
-    wire [63:0]     h2c_fifo_post_tdata     ;
-    wire            h2c_fifo_post_tready    ;
-    wire            h2c_fifo_post_tvalid    ;
-    wire [63:0]     h2c_fifo_pre_tdata      ;
-    wire            h2c_fifo_pre_tready     ;
-    wire            h2c_fifo_pre_tvalid     ;
-
-    wire [63:0]     c2h_fifo_post_tdata     ;
-    wire            c2h_fifo_post_tready    ;
-    wire            c2h_fifo_post_tvalid    ;
-    wire [63:0]     c2h_fifo_pre_tdata      ;
-    wire            c2h_fifo_pre_tready     ;
-    wire            c2h_fifo_pre_tvalid     ;
 
     //====================================================
     //custom iq wrapper
@@ -289,13 +349,11 @@ module e200_iqtaxi(
     wire                                rx_tvalid                   ;
 
     wire               [  63: 0]        rx_iq_tdata                 ;
-    wire               [   7: 0]        rx_iq_tkeep                 ;
     wire                                rx_iq_tlast                 ;
     wire                                rx_iq_tready                ;
     wire                                rx_iq_tvalid                ;
 
     wire               [  63: 0]        fc_tdata                    ;
-    wire               [   7: 0]        fc_tkeep                    ;
     wire                                fc_tlast                    ;
     wire                                fc_tready                   ;
     wire                                fc_tvalid                   ;
@@ -308,8 +366,6 @@ module e200_iqtaxi(
     wire                                rx_v2x_tvalid               ;
 
     wire               [  63: 0]        tx_tdata                    ;
-    wire               [  15: 0]        tx_tuser                    ;
-    wire               [   7: 0]        tx_tkeep                    ;
     wire                                tx_tlast                    ;
     wire                                tx_tready                   ;
     wire                                tx_tvalid                   ;
@@ -317,19 +373,16 @@ module e200_iqtaxi(
 
     wire               [  63: 0]        tx2vfifo_tdata              ;
     wire               [  15: 0]        tx2vfifo_tuser              ;
-    wire               [   7: 0]        tx2vfifo_tkeep              ;
     wire                                tx2vfifo_tlast              ;
     wire                                tx2vfifo_tready             ;
     wire                                tx2vfifo_tvalid             ;
 
     wire               [  63: 0]        iq_frame_rx_tdata           ;
-    wire               [   7: 0]        iq_frame_rx_tkeep           ;
     wire                                iq_frame_rx_tlast           ;
     wire                                iq_frame_rx_tready          ;
     wire                                iq_frame_rx_tvalid          ;
 
     wire               [  63: 0]        iq_frame_tx_tdata           ;
-    wire               [   7: 0]        iq_frame_tx_tkeep           ;
     wire                                iq_frame_tx_tlast           ;
     wire                                iq_frame_tx_tready          ;
     wire                                iq_frame_tx_tvalid          ;
@@ -351,113 +404,30 @@ module e200_iqtaxi(
     wire                                rx_mode_strobe              ;
     wire                                mode_exit                   ;
     wire                                stream_start                ;
-    wire                                reset_pl_n                  ;
     wire               [   7: 0]        channel_enable              ;
     wire               [  15: 0]        dma_s2mm_pkt_per_burst      ;
     wire               [  31: 0]        tx_samples_per_packet       ;
     wire               [   2: 0]        tx_source_sel               ;
     wire                                ignore_tx_timestamps        ;
-    wire               [  15: 0]        noise_idx_start             ;
-    wire               [  15: 0]        noise_idx_end               ;
-    wire                                noise_cfg_update            ;
     wire               [  31: 0]        tx_dds_freq_ctrl_word       ;
     wire               [  31: 0]        fc_window                   ;
     wire                                sync_in                     ;
-    wire               [   1: 0]        pps_select                  ;
-    wire               [   1: 0]        switch_iq                   ;
-    wire               [  47: 0]        my_eth_addr                 ;
-    wire               [  31: 0]        my_ipv4_addr                ;
-	//====================================================
-    //custom iq wrapper
-    //====================================================
-    wire               [   7: 0]        hb_chain_sel                ;
-    wire               [   7: 0]        hb_fir_int_sel              ;
-    wire               [   7: 0]        hb_fir_dec_sel              ;
-    wire                                hb_enable                   ;
-    wire                                post_src_ready              ;
-    wire                                pre_src_valid               ;
-    wire               [  15: 0]        pre_src_i                   ;
-    wire               [  15: 0]        pre_src_q                   ;
-    wire               [  15: 0]        pre_dec_i                   ;
-    wire               [  15: 0]        pre_dec_q                   ;
-    wire                                pre_dec_valid               ;
-    wire                                post_src_valid              ;
-    wire               [  15: 0]        post_src_i                  ;
-    wire               [  15: 0]        post_src_q                  ;
-    wire               [  15: 0]        post_int_i                  ;
-    wire               [  15: 0]        post_int_q                  ;
-    wire                                post_int_valid              ;
-    //====================================================
-    //rf front control
-    //====================================================
-    wire                                clk_200M                    ;
-    wire               [   1: 0]        rx_band_sel                 ;
-    wire                                rx_lna_en                   ;
-    wire               [   6: 0]        rx_dsa_att                  ;
-    wire                                tx_band_sel                 ;
-    wire                                tx_pa_en                    ;
-    wire                                lmx2594_dynamic_en          ;
-    wire               [  31: 0]        lmx2594_dynamic_num         ;
-    wire               [  31: 0]        lmx2594_dynamic_n           ;
-    wire                                lmx2594_port_a_en           ;
-    wire                                lmx2594_port_b_en           ;
-    wire                                lmx2594_vco_ena             ;
-    wire                                lmx2594_vco_enb             ;
-    wire               [   0: 0]        vcxo_dac_mode               ;
-    wire               [  15: 0]        vcxo_dac_user_set_value     ;
-    wire               [   1: 0]        vcxo_dac_ref_sel            ;
-
-    //====================================================
-    //dma iq
-    //====================================================
-    wire                                mm2s_rstn                   ;/*synthesis keep*/
-    wire                                s2mm_rstn                   ;/*synthesis keep*/
-    wire                                s2mm_rstn_rs;
-    wire                                mm2s_rstn_rs;
-    wire                                AXIS_S2MM_IQ_tready         ;/*synthesis keep*/
-    wire               [   4: 0]        AXIS_S2MM_IQ_tid            ;
-    wire               [   4: 0]        AXIS_S2MM_IQ_tdest          ;
-    wire               [  63: 0]        AXIS_S2MM_IQ_tdata          ;/*synthesis keep*/
-    wire               [   7: 0]        AXIS_S2MM_IQ_tkeep          ;
-    wire                                AXIS_S2MM_IQ_tlast          ;/*synthesis keep*/
-    wire               [   3: 0]        AXIS_S2MM_IQ_tuser          ;
-    wire                                AXIS_S2MM_IQ_tvalid         ;/*synthesis keep*/
-    wire               [   4: 0]        AXIS_MM2S_IQ_tid            ;
-    wire               [   4: 0]        AXIS_MM2S_IQ_tdest          ;
-    wire               [  63: 0]        AXIS_MM2S_IQ_tdata          ;/*synthesis keep*/
-    wire               [   7: 0]        AXIS_MM2S_IQ_tkeep          ;/*synthesis keep*/
-    wire                                AXIS_MM2S_IQ_tlast          ;/*synthesis keep*/
-    wire               [   3: 0]        AXIS_MM2S_IQ_tuser          ;
-    wire                                AXIS_MM2S_IQ_tvalid         ;/*synthesis keep*/
-    wire                                AXIS_MM2S_IQ_tready         ;/*synthesis keep*/
-    wire                                AXIS_S2MM_IQ_transfer       ;/*synthesis keep*/
-    wire               [  31: 0]        AXIS_S2MM_IQ_len            ;/*synthesis keep*/
-
-    wire               [  31: 0]        capture_len                 ;/*synthesis keep*/
-    wire               [  31: 0]        dma_block_size              ;/*synthesis keep*/
-    wire                                capture_start               ;/*synthesis keep*/
-    wire                                dma_is_ready                ;/*synthesis keep*/
-    wire               [  31: 0]        transfered_len_samp         ;/*synthesis keep*/
-    wire               [  31: 0]        replay_len                  ;/*synthesis keep*/
-    wire                                replay_start                ;/*synthesis keep*/
-    wire                                replay_stop                 ;/*synthesis keep*/
-    wire               [  31: 0]        transfered_len_rply         ;/*synthesis keep*/
-    wire               [  15: 0]        replay_i                    ;
-    wire               [  15: 0]        replay_q                    ;
-    wire                                replay_valid                ;
-    wire               [  15: 0]        sample_i                    ;
-    wire               [  15: 0]        sample_q                    ;
-    wire                                sample_valid                ;
-    wire               [  63: 0]        dna                         ;
-    wire               [  31: 0]        iic_ctrl_reg_in             ;
-    wire               [  31: 0]        iic_ctrl_reg_out            ;
-    wire               [  15: 0]        iic_addr                    ;
-    wire                                CLKIN_10MHz_EN              ;
+    wire               [  31: 0]        replay_len                  ;
+    wire                                replay_start                ;
+    wire                                replay_stop                 ;
+    wire               [  31: 0]        transfered_len_rply         ;
+    wire               [  31: 0]        capture_len                 ;
+    wire               [  31: 0]        dma_block_size              ;
+    wire                                capture_start               ;
+    wire                                dma_is_ready                ;
+    wire               [  31: 0]        transfered_len_samp         ;
+    wire               [  15: 0]        replay_sample_i             ;
+    wire               [  15: 0]        replay_sample_q             ;
+    wire                                replay_sample_valid         ;
 
     wire                                bus_rst_n                   ;
     wire                                radio_clk                   ;
     wire                                radio_rst                   ;
-    wire                                gc080x_init_done            ;
     wire               [  15: 0]        sample_ext_i                ;
     wire               [  15: 0]        sample_ext_q                ;
     wire                                sample_ext_valid            ;
@@ -473,7 +443,6 @@ module e200_iqtaxi(
     wire                                ch1_dac_valid              ;
 
 
-    wire            FCLK_RESET1_N;
     wire    [63:0]  gpio_i;
     wire    [63:0]  gpio_o;
     wire    [63:0]  gpio_t;
@@ -516,7 +485,6 @@ module e200_iqtaxi(
     assign bus_rst = ~eth_rx_rst_n;
     assign eth_rst = ~eth_rx_rst_n;
 
-
     ///////////////////////////////////////////////////////////////////////
     // Create sync reset signals
     ///////////////////////////////////////////////////////////////////////
@@ -543,19 +511,19 @@ module e200_iqtaxi(
         .stream_start                       (stream_start              ),
         .channel_enable                     (channel_enable            ),
         .dma_s2mm_pkt_per_burst             (dma_s2mm_pkt_per_burst    ),
-        .axi_dma_rst_n                      (reset_pl_n                ),
+        .axi_dma_rst_n                      (                          ),
         .tx_samples_per_packet              (tx_samples_per_packet     ),
         .tx_source_sel                      (tx_source_sel             ),
         .ignore_tx_timestamps               (ignore_tx_timestamps      ),
         .tx_dds_freq_ctrl_word              (tx_dds_freq_ctrl_word     ),
         .fc_window                          (fc_window                 ),
         .sync_in                            (sync_in                   ),
-        .pps_select                         (pps_select                ),
-        .switch_iq                          (switch_iq                 ),
-        .my_ipv4_addr                       (my_ipv4_addr              ),
-        .my_eth_addr                        (my_eth_addr               ),
-        .dma_rx_bytes_len                   (AXIS_S2MM_IQ_len          ),
-        .dma_rx_start                       (AXIS_S2MM_IQ_transfer     ),
+        .pps_select                         (                          ),
+        .switch_iq                          (                          ),
+        .my_ipv4_addr                       (                          ),
+        .my_eth_addr                        (                          ),
+        .dma_rx_bytes_len                   (                          ),
+        .dma_rx_start                       (                          ),
         .iq_frame_sor_sel                   (                          ),
         .replay_len                         (replay_len                ),
         .replay_start                       (replay_start              ),
@@ -566,28 +534,6 @@ module e200_iqtaxi(
         .capture_start                      (capture_start             ),
         .dma_is_ready                       (dma_is_ready              ),
         .transfered_len_samp                (transfered_len_samp       ),
-        .dna                                (dna                       ),
-        .iic_ctrl_reg_set                   (iic_ctrl_reg_in           ),
-        .iic_ctrl_reg_get                   (iic_ctrl_reg_out          ),
-        .iic_addr                           (iic_addr                  ),
-        .hb_chain_sel                       (hb_chain_sel              ),
-            //rf_front_ctrl signals
-        .rx_band_sel                        (rx_band_sel               ),
-        .rx_lna_en                          (rx_lna_en                 ),
-        .rx_dsa_att                         (rx_dsa_att                ),
-        .tx_band_sel                        (tx_band_sel               ),
-        .tx_pa_en                           (tx_pa_en                  ),
-        .lmx2594_dynamic_en                 (lmx2594_dynamic_en        ),
-        .lmx2594_dynamic_num                (lmx2594_dynamic_num       ),
-        .lmx2594_dynamic_n                  (lmx2594_dynamic_n         ),
-        .lmx2594_port_a_en                  (lmx2594_port_a_en         ),
-        .lmx2594_port_b_en                  (lmx2594_port_b_en         ),
-        .lmx2594_vco_ena                    (lmx2594_vco_ena           ),
-        .lmx2594_vco_enb                    (lmx2594_vco_enb           ),
-        .vcxo_dac_mode                      (vcxo_dac_mode             ),
-        .vcxo_dac_user_set_value            (vcxo_dac_user_set_value   ),
-        .vcxo_dac_ref_sel                   (vcxo_dac_ref_sel          ),
-        .CLKIN_10MHZ_EN                     (CLKIN_10MHz_EN           ),
         .S_AXI_ACLK                         (eth_clk                   ),
         .S_AXI_ARESETN                      (eth_rx_rst_n             ),
         .S_AXI_AWADDR                       (axi_sdr_ctrl_awaddr[8:0]),
@@ -612,7 +558,14 @@ module e200_iqtaxi(
     );
     
     assign bus_rst_n = ~bus_rst;
-    assign gc080x_init_done = 1'b1;
+
+    resetn_sync_extend #(
+        .MIN_LOW_CYCLES                    ( 32                        )
+    ) u_record_replay_dma_rstn_sync (
+        .clk                               ( eth_clk                 ),
+        .arstn_in                          ( record_replay_dma_rst_n_raw),
+        .srstn_out                         ( record_replay_dma_rst_n   )
+    );
 
     ad9361_iq_clock_convert #(
         .RADIO_CLK_DIV4(1)
@@ -636,78 +589,221 @@ module e200_iqtaxi(
         .sample_rx_ext_i1(sample_ext_i1),
         .sample_rx_ext_q1(sample_ext_q1),
         .sample_rx_ext_valid(sample_ext_valid),
-        .sample_tx_ext_i0(ch0_dac_i),
-        .sample_tx_ext_q0(ch0_dac_q),
+        .sample_tx_ext_i0(replay_sample_i),
+        .sample_tx_ext_q0(replay_sample_q),
         .sample_tx_ext_i1(ch1_dac_i),
         .sample_tx_ext_q1(ch1_dac_q),
-        .sample_tx_ext_valid(ch0_dac_valid)
+        .sample_tx_ext_valid(replay_sample_valid)
     );
-
-    assign pre_src_i = sample_ext_i;
-    assign pre_src_q = sample_ext_q;
-    assign pre_src_valid = sample_ext_valid;
-
-    assign post_src_valid = ch0_dac_data_valid;
-    assign post_src_i = ch0_dac_i;
-    assign post_src_q = ch0_dac_q;
-
-    assign post_int_i = post_src_i;
-    assign post_int_q = post_src_q;
-    assign post_int_valid = post_src_valid;
-
-    assign pre_dec_i = pre_src_i;
-    assign pre_dec_q = pre_src_q;
-    assign pre_dec_valid = pre_src_valid;
-
-    assign sample_i = sample_ext_i;
-    assign sample_q = sample_ext_q;
-    assign sample_valid = sample_ext_valid;
-    assign replay_i = 16'd0;
-    assign replay_q = 16'd0;
-    assign replay_valid = 1'b0;
-    assign dma_is_ready = 1'b0;
-    assign transfered_len_samp = 32'd0;
-    assign transfered_len_rply = 32'd0;
 
     // ch0_dac_valid is produced by the TX deframer/upack chain, following the
     // E100 semantics: it marks valid IQ samples parsed from host packets.
     assign ch0_dac_ready = dac_valid_i0;
 
+    axi_sample_buffer_v1_0 #(
+        .C_M00_AXI_TARGET_SLAVE_BASE_ADDR   ( 32'h10000000                ),
+        .C_M00_AXI_BURST_LEN                ( 256                          ),
+        .C_M00_AXI_ID_WIDTH                 ( 3                           ),
+        .C_M00_AXI_ADDR_WIDTH               ( 32                          ),
+        .C_M00_AXI_DATA_WIDTH               ( 32                          ),
+        .C_M00_AXI_AWUSER_WIDTH             ( 1                           ),
+        .C_M00_AXI_ARUSER_WIDTH             ( 1                           ),
+        .C_M00_AXI_WUSER_WIDTH              ( 1                           ),
+        .C_M00_AXI_RUSER_WIDTH              ( 1                           ),
+        .C_M00_AXI_BUSER_WIDTH              ( 1                           )
+    ) u_axi_sample_buffer (
+        .radio_clk                          ( radio_clk                   ),
+        .radio_rst                          ( ~record_replay_dma_rst_n    ),
+        .sample_valid                       ( sample_ext_valid            ),
+        .sample_i                           ( sample_ext_i                ),
+        .sample_q                           ( sample_ext_q                ),
+        .capture_len                        ( capture_len                 ),
+        .dma_block_size                     ( dma_block_size              ),
+        .capture_start                      ( capture_start               ),
+        .dma_is_ready                       ( dma_is_ready                ),
+        .transfered_len                     ( transfered_len_samp         ),
+        .dma_clk                            ( bus_clk                     ),
+        .dma_rst_n                          ( record_replay_dma_rst_n     ),
+        .dma_tready                         ( axis_record_rx_tready       ),
+        .dma_tvalid                         ( axis_record_rx_tvalid       ),
+        .dma_tdata                          ( axis_record_rx_tdata        ),
+        .dma_tkeep                          ( axis_record_rx_tkeep        ),
+        .dma_tlast                          ( axis_record_rx_tlast        ),
+        .m00_axi_aclk                       ( bus_clk                     ),
+        .m00_axi_aresetn                    ( record_replay_dma_rst_n     ),
+        .m00_axi_awid                       ( m_axi_record_awid           ),
+        .m00_axi_awaddr                     ( m_axi_record_awaddr         ),
+        .m00_axi_awlen                      ( m_axi_record_awlen          ),
+        .m00_axi_awsize                     ( m_axi_record_awsize         ),
+        .m00_axi_awburst                    ( m_axi_record_awburst        ),
+        .m00_axi_awlock                     ( m_axi_record_awlock         ),
+        .m00_axi_awcache                    ( m_axi_record_awcache        ),
+        .m00_axi_awprot                     ( m_axi_record_awprot         ),
+        .m00_axi_awqos                      ( m_axi_record_awqos          ),
+        .m00_axi_awuser                     (                             ),
+        .m00_axi_awvalid                    ( m_axi_record_awvalid        ),
+        .m00_axi_awready                    ( m_axi_record_awready        ),
+        .m00_axi_wdata                      ( m_axi_record_wdata          ),
+        .m00_axi_wstrb                      ( m_axi_record_wstrb          ),
+        .m00_axi_wlast                      ( m_axi_record_wlast          ),
+        .m00_axi_wuser                      (                             ),
+        .m00_axi_wvalid                     ( m_axi_record_wvalid         ),
+        .m00_axi_wready                     ( m_axi_record_wready         ),
+        .m00_axi_bid                        ( m_axi_record_bid            ),
+        .m00_axi_bresp                      ( m_axi_record_bresp          ),
+        .m00_axi_buser                      ( 1'b0                        ),
+        .m00_axi_bvalid                     ( m_axi_record_bvalid         ),
+        .m00_axi_bready                     ( m_axi_record_bready         ),
+        .m00_axi_arid                       ( m_axi_record_arid           ),
+        .m00_axi_araddr                     ( m_axi_record_araddr         ),
+        .m00_axi_arlen                      ( m_axi_record_arlen          ),
+        .m00_axi_arsize                     ( m_axi_record_arsize         ),
+        .m00_axi_arburst                    ( m_axi_record_arburst        ),
+        .m00_axi_arlock                     ( m_axi_record_arlock         ),
+        .m00_axi_arcache                    ( m_axi_record_arcache        ),
+        .m00_axi_arprot                     ( m_axi_record_arprot         ),
+        .m00_axi_arqos                      ( m_axi_record_arqos          ),
+        .m00_axi_aruser                     (                             ),
+        .m00_axi_arvalid                    ( m_axi_record_arvalid        ),
+        .m00_axi_arready                    ( m_axi_record_arready        ),
+        .m00_axi_rid                        ( m_axi_record_rid            ),
+        .m00_axi_rdata                      ( m_axi_record_rdata          ),
+        .m00_axi_rresp                      ( m_axi_record_rresp          ),
+        .m00_axi_rlast                      ( m_axi_record_rlast          ),
+        .m00_axi_ruser                      ( 1'b0                        ),
+        .m00_axi_rvalid                     ( m_axi_record_rvalid         ),
+        .m00_axi_rready                     ( m_axi_record_rready         )
+    );
+
+// `ifndef SIMULATION
+//     wire [255:0] probe0;
+//     assign probe0 = {
+//         3'd0,
+//         radio_rst,
+//         bus_rst,
+//         m_axi_record_bready,
+//         m_axi_record_bvalid,
+//         m_axi_record_bresp,
+//         m_axi_record_wready,
+//         m_axi_record_wvalid,
+//         m_axi_record_wlast,
+//         m_axi_record_wdata,
+//         m_axi_record_awready,
+//         m_axi_record_awvalid,
+//         m_axi_record_awlen,
+//         m_axi_record_awaddr,
+//         axis_record_rx_tready,
+//         axis_record_rx_tvalid,
+//         axis_record_rx_tlast,
+//         axis_record_rx_tkeep,
+//         axis_record_rx_tdata,
+//         transfered_len_samp,
+//         dma_block_size,
+//         capture_len,
+//         dma_is_ready,
+//         capture_start,
+//         sample_ext_valid,
+//         sample_ext_q,
+//         sample_ext_i
+//     };
+
+//     ila_0 u_ila_record (
+//         .clk(bus_clk),
+//         .probe0(probe0)
+//     );
+// `endif
+
+    axi_replay_sample_v1_0 #(
+        .C_M00_AXI_TARGET_SLAVE_BASE_ADDR   ( 32'h10000000                ),
+        .C_M00_AXI_BURST_LEN                ( 256                          ),
+        .C_M00_AXI_ID_WIDTH                 ( 3                           ),
+        .C_M00_AXI_ADDR_WIDTH               ( 32                          ),
+        .C_M00_AXI_DATA_WIDTH               ( 32                          ),
+        .C_M00_AXI_AWUSER_WIDTH             ( 1                           ),
+        .C_M00_AXI_ARUSER_WIDTH             ( 1                           ),
+        .C_M00_AXI_WUSER_WIDTH              ( 1                           ),
+        .C_M00_AXI_RUSER_WIDTH              ( 1                           ),
+        .C_M00_AXI_BUSER_WIDTH              ( 1                           )
+    ) u_axi_replay_sample (
+        .dma_clk                            ( bus_clk                     ),
+        .dma_tready                         ( axis_replay_tx_tready       ),
+        .dma_tvalid                         ( axis_replay_tx_tvalid       ),
+        .dma_tlast                          ( axis_replay_tx_tlast        ),
+        .dma_tdata                          ( axis_replay_tx_tdata        ),
+        .dma_tkeep                          ( axis_replay_tx_tkeep        ),
+        .radio_clk                          ( radio_clk                   ),
+        .radio_rst                          ( ~record_replay_dma_rst_n    ),
+        .tx_i0                              ( replay_sample_i             ),
+        .tx_q0                              ( replay_sample_q             ),
+        .tx_valid                           ( replay_sample_valid         ),
+        .tx_iio_valid                       ( ch0_dac_data_valid          ),
+        .tx_iio_i0                          ( ch0_dac_i                   ),
+        .tx_iio_q0                          ( ch0_dac_q                   ),
+        .replay_len                         ( replay_len                  ),
+        .replay_start                       ( replay_start                ),
+        .replay_stop                        ( replay_stop                 ),
+        .transfered_len                     ( transfered_len_rply         ),
+        .m00_axi_aclk                       ( bus_clk                     ),
+        .m00_axi_aresetn                    ( record_replay_dma_rst_n     ),
+        .m00_axi_awid                       ( m_axi_replay_awid           ),
+        .m00_axi_awaddr                     ( m_axi_replay_awaddr         ),
+        .m00_axi_awlen                      ( m_axi_replay_awlen          ),
+        .m00_axi_awsize                     ( m_axi_replay_awsize         ),
+        .m00_axi_awburst                    ( m_axi_replay_awburst        ),
+        .m00_axi_awlock                     ( m_axi_replay_awlock         ),
+        .m00_axi_awcache                    ( m_axi_replay_awcache        ),
+        .m00_axi_awprot                     ( m_axi_replay_awprot         ),
+        .m00_axi_awqos                      ( m_axi_replay_awqos          ),
+        .m00_axi_awuser                     (                             ),
+        .m00_axi_awvalid                    ( m_axi_replay_awvalid        ),
+        .m00_axi_awready                    ( m_axi_replay_awready        ),
+        .m00_axi_wdata                      ( m_axi_replay_wdata          ),
+        .m00_axi_wstrb                      ( m_axi_replay_wstrb          ),
+        .m00_axi_wlast                      ( m_axi_replay_wlast          ),
+        .m00_axi_wuser                      (                             ),
+        .m00_axi_wvalid                     ( m_axi_replay_wvalid         ),
+        .m00_axi_wready                     ( m_axi_replay_wready         ),
+        .m00_axi_bid                        ( m_axi_replay_bid            ),
+        .m00_axi_bresp                      ( m_axi_replay_bresp          ),
+        .m00_axi_buser                      ( 1'b0                        ),
+        .m00_axi_bvalid                     ( m_axi_replay_bvalid         ),
+        .m00_axi_bready                     ( m_axi_replay_bready         ),
+        .m00_axi_arid                       ( m_axi_replay_arid           ),
+        .m00_axi_araddr                     ( m_axi_replay_araddr         ),
+        .m00_axi_arlen                      ( m_axi_replay_arlen          ),
+        .m00_axi_arsize                     ( m_axi_replay_arsize         ),
+        .m00_axi_arburst                    ( m_axi_replay_arburst        ),
+        .m00_axi_arlock                     ( m_axi_replay_arlock         ),
+        .m00_axi_arcache                    ( m_axi_replay_arcache        ),
+        .m00_axi_arprot                     ( m_axi_replay_arprot         ),
+        .m00_axi_arqos                      ( m_axi_replay_arqos          ),
+        .m00_axi_aruser                     (                             ),
+        .m00_axi_arvalid                    ( m_axi_replay_arvalid        ),
+        .m00_axi_arready                    ( m_axi_replay_arready        ),
+        .m00_axi_rid                        ( m_axi_replay_rid            ),
+        .m00_axi_rdata                      ( m_axi_replay_rdata          ),
+        .m00_axi_rresp                      ( m_axi_replay_rresp          ),
+        .m00_axi_rlast                      ( m_axi_replay_rlast          ),
+        .m00_axi_ruser                      ( 1'b0                        ),
+        .m00_axi_rvalid                     ( m_axi_replay_rvalid         ),
+        .m00_axi_rready                     ( m_axi_replay_rready         )
+    );
+
     // E200 IQTAXI uses only the UOE/Ethernet IQ path.
     assign iq_frame_tx_tdata = tx_tdata;
-    assign iq_frame_tx_tkeep = tx_tkeep;
     assign iq_frame_tx_tlast = tx_tlast;
     assign iq_frame_tx_tvalid = tx_tvalid;
     assign tx_tready = iq_frame_tx_tready;
-    assign tx_tkeep = tx_tvalid ? 8'hff : 8'h00;
 
     assign iq_frame_rx_tready = rx_iq_tready;
     assign rx_iq_tdata = iq_frame_rx_tdata;
-    assign rx_iq_tkeep = iq_frame_rx_tkeep;
     assign rx_iq_tlast = iq_frame_rx_tlast;
     assign rx_iq_tvalid = iq_frame_rx_tvalid;
-
-    // DMA IQ ports are not used in the E200 UOE build.
-    assign AXIS_MM2S_IQ_tdata = 64'd0;
-    assign AXIS_MM2S_IQ_tkeep = 8'd0;
-    assign AXIS_MM2S_IQ_tlast = 1'b0;
-    assign AXIS_MM2S_IQ_tvalid = 1'b0;
-    assign AXIS_MM2S_IQ_tready = 1'b0;
-    assign AXIS_MM2S_IQ_tid = 5'd0;
-    assign AXIS_MM2S_IQ_tdest = 5'd0;
-    assign AXIS_MM2S_IQ_tuser = 4'd0;
-    assign AXIS_S2MM_IQ_tready = 1'b0;
-    assign AXIS_S2MM_IQ_tdata = 64'd0;
-    assign AXIS_S2MM_IQ_tkeep = 8'd0;
-    assign AXIS_S2MM_IQ_tlast = 1'b0;
-    assign AXIS_S2MM_IQ_tvalid = 1'b0;
-
-	
 
     iq_framework_wrapper u_iq_framework_wrapper(
         .radio_clk                          (radio_clk                 ),
         .bus_clk                            (bus_clk                   ), 
-        .radio_rst                          (radio_rst  | (~gc080x_init_done)),
+        .radio_rst                          (radio_rst                 ),
         .clear                              (1'b0                      ),
         .pps                                (1'b0                      ),
         .ch0_adc_i                          (sample_ext_i              ),
@@ -755,12 +851,12 @@ module e200_iqtaxi(
         .user_bus_clk                       (bus_clk                   ),
         .user_bus_rst                       (bus_rst                   ),
         .user_bus_rx_tdata                  (iq_frame_rx_tdata         ),
-        .user_bus_rx_tkeep                  (iq_frame_rx_tkeep         ),//o
+        .user_bus_rx_tkeep                  (                          ),
         .user_bus_rx_tlast                  (iq_frame_rx_tlast         ),
         .user_bus_rx_tready                 (iq_frame_rx_tready        ),
         .user_bus_rx_tvalid                 (iq_frame_rx_tvalid        ),
         .user_bus_tx_tdata                  (iq_frame_tx_tdata         ),
-        .user_bus_tx_tkeep                  (iq_frame_tx_tkeep         ),
+        .user_bus_tx_tkeep                  (8'hff                     ),
         .user_bus_tx_tlast                  (iq_frame_tx_tlast         ),
         .user_bus_tx_tready                 (iq_frame_tx_tready        ),
         .user_bus_tx_tvalid                 (iq_frame_tx_tvalid        ) 
@@ -1036,7 +1132,8 @@ module e200_iqtaxi(
         .FIXED_IO_ps_porb  ( FIXED_IO_ps_porb  ),
         .FIXED_IO_ps_srstb ( FIXED_IO_ps_srstb ),
         .clk200            (             ),
-        .FCLK_RESET1_N     ( FCLK_RESET1_N     ),
+        .FCLK_RESET1_N     (                  ),
+        .record_replay_dma_rst_n (record_replay_dma_rst_n_raw),
         
         .gpio_i            ( gpio_i            ),
         .gpio_o            ( gpio_o            ),
@@ -1158,6 +1255,18 @@ module e200_iqtaxi(
         .axi_sdr_ctrl_wstrb     (axi_sdr_ctrl_wstrb     ),
         .axi_sdr_ctrl_wvalid    (axi_sdr_ctrl_wvalid    ),      
 
+        // PS DMA stream paths for record/replay IQ data
+        .axis_record_rx_tdata   (axis_record_rx_tdata   ),
+        .axis_record_rx_tkeep   (axis_record_rx_tkeep   ),
+        .axis_record_rx_tlast   (axis_record_rx_tlast   ),
+        .axis_record_rx_tready  (axis_record_rx_tready  ),
+        .axis_record_rx_tvalid  (axis_record_rx_tvalid  ),
+        .axis_replay_tx_tdata   (axis_replay_tx_tdata   ),
+        .axis_replay_tx_tkeep   (axis_replay_tx_tkeep   ),
+        .axis_replay_tx_tlast   (axis_replay_tx_tlast   ),
+        .axis_replay_tx_tready  (axis_replay_tx_tready  ),
+        .axis_replay_tx_tvalid  (axis_replay_tx_tvalid  ),
+
         // TX DDR-backed deep FIFO through PS HP AXI port
         .s_axi_vfifo_araddr     (m_axi_vfifo_us5_araddr  ),
         .s_axi_vfifo_arburst    (m_axi_vfifo_us5_arburst ),
@@ -1196,6 +1305,85 @@ module e200_iqtaxi(
         .s_axi_vfifo_wready     (m_axi_vfifo_us5_wready  ),
         .s_axi_vfifo_wstrb      (m_axi_vfifo_us5_wstrb   ),
         .s_axi_vfifo_wvalid     (m_axi_vfifo_us5_wvalid  ),
+
+        .s_record_araddr        (m_axi_record_araddr     ),
+        .s_record_arburst       (m_axi_record_arburst    ),
+        .s_record_arcache       (m_axi_record_arcache    ),
+        .s_record_arid          (m_axi_record_arid       ),
+        .s_record_arlen         (m_axi_record_arlen      ),
+        .s_record_arlock        (m_axi_record_arlock     ),
+        .s_record_arprot        (m_axi_record_arprot     ),
+        .s_record_arqos         (m_axi_record_arqos      ),
+        .s_record_arready       (m_axi_record_arready    ),
+        .s_record_arregion      (4'd0                    ),
+        .s_record_arsize        (m_axi_record_arsize     ),
+        .s_record_arvalid       (m_axi_record_arvalid    ),
+        .s_record_awaddr        (m_axi_record_awaddr     ),
+        .s_record_awburst       (m_axi_record_awburst    ),
+        .s_record_awcache       (m_axi_record_awcache    ),
+        .s_record_awid          (m_axi_record_awid       ),
+        .s_record_awlen         (m_axi_record_awlen      ),
+        .s_record_awlock        (m_axi_record_awlock     ),
+        .s_record_awprot        (m_axi_record_awprot     ),
+        .s_record_awqos         (m_axi_record_awqos      ),
+        .s_record_awready       (m_axi_record_awready    ),
+        .s_record_awregion      (4'd0                    ),
+        .s_record_awsize        (m_axi_record_awsize     ),
+        .s_record_awvalid       (m_axi_record_awvalid    ),
+        .s_record_bid           (m_axi_record_bid        ),
+        .s_record_bready        (m_axi_record_bready     ),
+        .s_record_bresp         (m_axi_record_bresp      ),
+        .s_record_bvalid        (m_axi_record_bvalid     ),
+        .s_record_rdata         (m_axi_record_rdata      ),
+        .s_record_rid           (m_axi_record_rid        ),
+        .s_record_rlast         (m_axi_record_rlast      ),
+        .s_record_rready        (m_axi_record_rready     ),
+        .s_record_rresp         (m_axi_record_rresp      ),
+        .s_record_rvalid        (m_axi_record_rvalid     ),
+        .s_record_wdata         (m_axi_record_wdata      ),
+        .s_record_wlast         (m_axi_record_wlast      ),
+        .s_record_wready        (m_axi_record_wready     ),
+        .s_record_wstrb         (m_axi_record_wstrb      ),
+        .s_record_wvalid        (m_axi_record_wvalid     ),
+        .s_replay_araddr        (m_axi_replay_araddr     ),
+        .s_replay_arburst       (m_axi_replay_arburst    ),
+        .s_replay_arcache       (m_axi_replay_arcache    ),
+        .s_replay_arid          (m_axi_replay_arid       ),
+        .s_replay_arlen         (m_axi_replay_arlen      ),
+        .s_replay_arlock        (m_axi_replay_arlock     ),
+        .s_replay_arprot        (m_axi_replay_arprot     ),
+        .s_replay_arqos         (m_axi_replay_arqos      ),
+        .s_replay_arready       (m_axi_replay_arready    ),
+        .s_replay_arregion      (4'd0                    ),
+        .s_replay_arsize        (m_axi_replay_arsize     ),
+        .s_replay_arvalid       (m_axi_replay_arvalid    ),
+        .s_replay_awaddr        (m_axi_replay_awaddr     ),
+        .s_replay_awburst       (m_axi_replay_awburst    ),
+        .s_replay_awcache       (m_axi_replay_awcache    ),
+        .s_replay_awid          (m_axi_replay_awid       ),
+        .s_replay_awlen         (m_axi_replay_awlen      ),
+        .s_replay_awlock        (m_axi_replay_awlock     ),
+        .s_replay_awprot        (m_axi_replay_awprot     ),
+        .s_replay_awqos         (m_axi_replay_awqos      ),
+        .s_replay_awready       (m_axi_replay_awready    ),
+        .s_replay_awregion      (4'd0                    ),
+        .s_replay_awsize        (m_axi_replay_awsize     ),
+        .s_replay_awvalid       (m_axi_replay_awvalid    ),
+        .s_replay_bid           (m_axi_replay_bid        ),
+        .s_replay_bready        (m_axi_replay_bready     ),
+        .s_replay_bresp         (m_axi_replay_bresp      ),
+        .s_replay_bvalid        (m_axi_replay_bvalid     ),
+        .s_replay_rdata         (m_axi_replay_rdata      ),
+        .s_replay_rid           (m_axi_replay_rid        ),
+        .s_replay_rlast         (m_axi_replay_rlast      ),
+        .s_replay_rready        (m_axi_replay_rready     ),
+        .s_replay_rresp         (m_axi_replay_rresp      ),
+        .s_replay_rvalid        (m_axi_replay_rvalid     ),
+        .s_replay_wdata         (m_axi_replay_wdata      ),
+        .s_replay_wlast         (m_axi_replay_wlast      ),
+        .s_replay_wready        (m_axi_replay_wready     ),
+        .s_replay_wstrb         (m_axi_replay_wstrb      ),
+        .s_replay_wvalid        (m_axi_replay_wvalid     ),
 
         .spi0_clk_i         ( 1'b0             ),
         .spi0_clk_o         ( spi_clk      ),

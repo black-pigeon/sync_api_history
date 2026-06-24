@@ -43,7 +43,7 @@ inline const DeviceProfile& e200_udp_profile()
         "AD9361",
         {70e6, 6e9, 1.0},
         {70e6, 6e9, 1.0},
-        {0.0, 76.0, 1.0},
+        {0.0, 75.0, 1.0},
         {0.0, 89.0, 1.0},
     };
     return profile;

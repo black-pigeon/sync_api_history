@@ -114,11 +114,6 @@ module iq_framework_wrapper(
     wire            rx_cpack_bus_ready              ;
     wire            rx_framer_cpack_ready           ;
 
-    wire            rx_iq_tvalid                    ;
-    wire    [63:0]  rx_iq_tdata                     ;
-    wire            rx_iq_tlast                     ;
-    wire            rx_iq_tready                    ;
-
     wire            tx_tvalid                       ;
     wire    [63:0]  tx_tdata                        ;
     wire            tx_tlast                        ;
@@ -379,12 +374,8 @@ module iq_framework_wrapper(
 
     wire    tx_fifo_2clk_full;
     wire    tx_fifo_2clk_empty;
-    wire    tx_fifo_2clk_wr_rst_busy;
-    wire    tx_fifo_2clk_rd_rst_busy;
     wire    tx_fifo_2clk_wr_en  ;
     wire    tx_fifo_2clk_rd_en  ;
-    wire    tx_fifo_2clk_afull;
-    wire [8:0]  tx_fifo_wr_data_count;
     wire [64:0] tx_fifo_2clk_dout;
     assign user_bus_tx_tready = (~tx_fifo_2clk_full);
     assign tx_fifo_2clk_wr_en = user_bus_tx_tvalid & user_bus_tx_tready;
@@ -400,9 +391,9 @@ module iq_framework_wrapper(
         .valid      (                       ),
         .full_flag  ( tx_fifo_2clk_full     ),
         .empty_flag ( tx_fifo_2clk_empty    ),
-        .afull      ( tx_fifo_2clk_afull    ),
+        .afull      (                       ),
         .aempty     (                       ),
-        .wrusedw    ( tx_fifo_wr_data_count ),
+        .wrusedw    (                       ),
         .rdusedw    (                       ),
         .wr_rst_done(                       )
     );

@@ -75,6 +75,61 @@ static bool hint_accepts_microphase_device(
     return true;
 }
 
+static std::string get_explicit_product_from_hint(const uhd::device_addr_t& hint)
+{
+    if (hint.has_key("type")) {
+        const std::string type = hint["type"];
+        if (type == "E200" || type == "e200") {
+            return MICROPHASE_NAME_E200;
+        }
+        if (type == "E100" || type == "e100") {
+            return MICROPHASE_NAME_E100;
+        }
+    }
+
+    if (hint.has_key("product")) {
+        const std::string product = hint["product"];
+        if (product == MICROPHASE_NAME_E200 || product == "ANTSDR-E200") {
+            return MICROPHASE_NAME_E200;
+        }
+        if (product == MICROPHASE_NAME_E100 || product == "ANTSDR-E100") {
+            return MICROPHASE_NAME_E100;
+        }
+    }
+
+    if (hint.has_key("name")) {
+        const std::string name = hint["name"];
+        if (name == MICROPHASE_NAME_E200 || name == "ANTSDR-E200") {
+            return MICROPHASE_NAME_E200;
+        }
+        if (name == MICROPHASE_NAME_E100 || name == "ANTSDR-E100") {
+            return MICROPHASE_NAME_E100;
+        }
+    }
+
+    if (hint.has_key("device")) {
+        const std::string device = hint["device"];
+        if (device == MICROPHASE_NAME_E200) {
+            return MICROPHASE_NAME_E200;
+        }
+        if (device == MICROPHASE_NAME_E100) {
+            return MICROPHASE_NAME_E100;
+        }
+    }
+
+    if (hint.has_key("driver")) {
+        const std::string driver = hint["driver"];
+        if (driver == "E200_UDP") {
+            return MICROPHASE_NAME_E200;
+        }
+        if (driver == "E100_UDP") {
+            return MICROPHASE_NAME_E100;
+        }
+    }
+
+    return "";
+}
+
 //这里的hint是应用传下来的“设备查找条件”，类似于uhd_find_device --args "type=ant"
 static device_addrs_t iqtaxi_find(const device_addr_t& hint)
 {
@@ -169,7 +224,7 @@ static device_addrs_t iqtaxi_find(const device_addr_t& hint)
     udp_simple::sptr udp_transport;
     try {
         udp_transport = udp_simple::make_broadcast(
-                hint_["addr"], BOOST_STRINGIZE(MICROPHASE_e100_UDP_FIND_PORT));
+                hint_["addr"], BOOST_STRINGIZE(MICROPHASE_IQTAXI_UDP_FIND_PORT));
     } catch (const std::exception &e) {
         UHD_LOGGER_ERROR("Microphase")
                 << "Cannot open UDP transport on " << hint_["addr"] << ":" << e.what();
@@ -207,7 +262,7 @@ static device_addrs_t iqtaxi_find(const device_addr_t& hint)
             mp_addr["addr"] = udp_transport->get_recv_addr();
 
             udp_simple::sptr ctrl_xport = udp_simple::make_connected(
-                    mp_addr["addr"], BOOST_STRINGIZE(MICROPHASE_e100_UDP_FIND_PORT)
+                    mp_addr["addr"], BOOST_STRINGIZE(MICROPHASE_IQTAXI_UDP_FIND_PORT)
             );
             udp_transport->send(boost::asio::buffer(&ctrl_data_out, sizeof(ctrl_data_out)));
             size_t len = udp_transport->recv(boost::asio::buffer(microphase_e100_ctrl_data_in_mem));
@@ -234,6 +289,24 @@ static device_addrs_t iqtaxi_find(const device_addr_t& hint)
         if (len == 0)
             break;
     }
+
+    const std::string explicit_product = get_explicit_product_from_hint(hint_);
+    if (e100_addrs.empty() && !explicit_product.empty()) {
+        device_addr_t mp_addr;
+        mp_addr["type"] = "iqtaxi";
+        mp_addr["legacy_type"] = "ant";
+        mp_addr["addr"] = hint_["addr"];
+        mp_addr["product"] = explicit_product;
+        mp_addr["name"] = "ANTSDR-" + explicit_product;
+        if (hint_.has_key("serial")) {
+            mp_addr["serial"] = hint_["serial"];
+        }
+        UHD_LOGGER_WARNING("Microphase")
+            << "No discovery response from " << hint_["addr"]
+            << "; using explicit " << explicit_product << " device hint";
+        e100_addrs.push_back(mp_addr);
+    }
+
     return e100_addrs;
 }
 
@@ -308,18 +381,23 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
         * */
         device_addr_t filtered_hints = device_addr;
 
-        if (use_e200_backend) {
-            e100_device = std::make_shared<E200Impl>(addr);
-        } else {
-            e100_device = std::make_shared<E100Impl>(addr);
+        auto device = sdr::api::Device::makeDevice(
+            use_e200_backend ? MICROPHASE_NAME_E200 : MICROPHASE_NAME_E100,
+            addr);
+        iqtaxi_device = std::dynamic_pointer_cast<IqtaxiUdpImpl>(device);
+        if (!iqtaxi_device) {
+            throw uhd::runtime_error(
+                str(boost::format("failed to create IQTAXI %s backend at %s") %
+                    (use_e200_backend ? MICROPHASE_NAME_E200 : MICROPHASE_NAME_E100) %
+                    addr));
         }
-        _profile = &e100_device->get_profile();
+        _profile = &iqtaxi_device->get_profile();
         //uoe
-        e100_device->set_dma_mode(0);
+        iqtaxi_device->set_dma_mode(0);
         
-        _local_bus = e100_device->get_local_bus();
-        _rx_stream_bus = e100_device->get_rx_stream_bus();
-        _tx_stream_bus = e100_device->get_tx_stream_bus();
+        _local_bus = iqtaxi_device->get_local_bus();
+        _rx_stream_bus = iqtaxi_device->get_rx_stream_bus();
+        _tx_stream_bus = iqtaxi_device->get_tx_stream_bus();
         ////////////////////////////////////////////////////////////////////
         // Initialize the properties tree
         ////////////////////////////////////////////////////////////////////
@@ -722,23 +800,23 @@ double iqtaxi_impl::getSampleRate(const uhd::direction_t dir, const size_t chann
 
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
 
-    return (double)e100_device->getSampleRate();
+    return (double)iqtaxi_device->getSampleRate();
 }
 
 void iqtaxi_impl::setSampleRate(const uhd::direction_t dir, const size_t channel, const double rate){
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
 
-    e100_device->setSampleRate(uint32_t(rate));
+    iqtaxi_device->setSampleRate(uint32_t(rate));
     _tick_rate = rate;
 }
 
 double iqtaxi_impl::getGain(const uhd::direction_t dir, const size_t channel){
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
     if (dir== TX_DIRECTION){
-		return (double)e100_device->get_tx_atten(channel);
+		return (double)iqtaxi_device->get_tx_atten(channel);
 	} else
 	{
-		return (double)e100_device->get_rx_gain(channel);
+		return (double)iqtaxi_device->get_rx_gain(channel);
 	}
 }
 
@@ -747,10 +825,10 @@ void iqtaxi_impl::setGain(const uhd::direction_t dir, const size_t channel, cons
     uint32_t gain_value = 0;
     gain_value = uint32_t(gain);
     if (dir== TX_DIRECTION){
-		e100_device->set_tx_atten((uint32_t)gain,channel);
+		iqtaxi_device->set_tx_atten((uint32_t)gain,channel);
 	} else
 	{
-		e100_device->set_rx_gain((uint32_t)gain,channel);
+		iqtaxi_device->set_rx_gain((uint32_t)gain,channel);
 	}
 }
 uhd::meta_range_t iqtaxi_impl::getGainRange(const uhd::direction_t dir, const size_t chan, const std::string &name){
@@ -774,9 +852,9 @@ double iqtaxi_impl::getFrequency(const uhd::direction_t dir, const size_t channe
     if (name == "RF")
         {
         if (dir == RX_DIRECTION) {
-            return (double) e100_device->get_rx_freq(channel);
+            return (double) iqtaxi_device->get_rx_freq(channel);
         } else {
-            return (double) e100_device->get_tx_freq(channel);
+            return (double) iqtaxi_device->get_tx_freq(channel);
         }
     } else {
         return 0.0;
@@ -790,9 +868,9 @@ void iqtaxi_impl::set_frequency(const uhd::direction_t dir, const std::string &n
     if (name == "RF")
 	{
         if (dir == RX_DIRECTION) {
-            e100_device->set_rx_freq((uint64_t)frequency,0);
+            iqtaxi_device->set_rx_freq((uint64_t)frequency,0);
         } else {
-            e100_device->set_tx_freq((uint64_t)frequency,0);
+            iqtaxi_device->set_tx_freq((uint64_t)frequency,0);
         }
     }
 }
@@ -884,7 +962,7 @@ uhd::time_spec_t iqtaxi_impl::get_time_now(void)
 {
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
 
-    const uint64_t ticks = e100_device->getTimeTicks();
+    const uint64_t ticks = iqtaxi_device->getTimeTicks();
     return uhd::time_spec_t::from_ticks(ticks, _tick_rate);
 }
 
@@ -901,7 +979,7 @@ void iqtaxi_impl::set_time_now(const uhd::time_spec_t& time)
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
 
     const uint64_t ticks = time.to_ticks(_tick_rate);
-    e100_device->setTimestamp(ticks,E100_CTRL_LATCH_TIME_NOW);
+    iqtaxi_device->setTimestamp(ticks,E100_CTRL_LATCH_TIME_NOW);
 }
 
 void iqtaxi_impl::set_time_sync(const uhd::time_spec_t& time)
@@ -909,7 +987,7 @@ void iqtaxi_impl::set_time_sync(const uhd::time_spec_t& time)
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
 
     const uint64_t ticks = time.to_ticks(_tick_rate);
-    e100_device->setTimestamp(ticks,E100_CTRL_LATCH_TIME_SYNC);
+    iqtaxi_device->setTimestamp(ticks,E100_CTRL_LATCH_TIME_SYNC);
 }
 
 void iqtaxi_impl::set_time_next_pps(const uhd::time_spec_t& time)
@@ -917,7 +995,7 @@ void iqtaxi_impl::set_time_next_pps(const uhd::time_spec_t& time)
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
     
     const uint64_t ticks = time.to_ticks(_tick_rate);
-    e100_device->setTimestamp(ticks, E100_CTRL_LATCH_TIME_PPS);
+    iqtaxi_device->setTimestamp(ticks, E100_CTRL_LATCH_TIME_PPS);
 }
 
 void iqtaxi_impl::update_time_source(const std::string& source)
@@ -965,8 +1043,8 @@ double iqtaxi_impl::set_tick_rate(const double new_tick_rate)
     // }
     _tick_rate = new_tick_rate;
 
-    e100_device->setSampleRate((uint32_t)_tick_rate);
-    _tick_rate = e100_device->getSampleRate();
+    iqtaxi_device->setSampleRate((uint32_t)_tick_rate);
+    _tick_rate = iqtaxi_device->getSampleRate();
     UHD_LOGGER_INFO("ANT") << (boost::format("Actually got clock rate %.6f MHz.")
                                 % (_tick_rate / 1e6));
 

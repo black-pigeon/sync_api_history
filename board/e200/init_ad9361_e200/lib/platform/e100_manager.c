@@ -24,12 +24,13 @@
 #include "e100_manager.h"
 // #include "chdr_header.h"
 
-#define E100_CTRL_BYTES 32u
-#define E100_RESP_BYTES 32u
+#define E100_CTRL_BYTES E100_CONTROL_FRAME_BYTES
+#define E100_RESP_BYTES E100_CONTROL_FRAME_BYTES
 #define E100_CMD_WRITE_REG 0x0002u
 #define E100_CMD_READ_REG 0x0003u
 #define E100_FLAG_READ 0x01u
 #define E100_FLAG_WRITE 0x02u
+#define E100_DATA_SOCKET_TIMEOUT_US 1000000u
 
 
 void serialize_hdr(uint32_t * buf, e100_header_t *  hdr){
@@ -507,6 +508,156 @@ int32_t e100_udp_stream_send_packet2(e100_manager * manager, uint8_t * buf, uint
         sum -= ret;
     } while (remain > 0);
     
+    return 0;
+}
+
+static int wait_fd_ready(int fd, int write_ready)
+{
+    fd_set fds;
+    struct timeval tv;
+    int ret;
+
+    FD_ZERO(&fds);
+    FD_SET(fd, &fds);
+    tv.tv_sec = E100_DATA_SOCKET_TIMEOUT_US / 1000000u;
+    tv.tv_usec = E100_DATA_SOCKET_TIMEOUT_US % 1000000u;
+
+    do {
+        ret = select(fd + 1,
+                     write_ready ? NULL : &fds,
+                     write_ready ? &fds : NULL,
+                     NULL,
+                     &tv);
+    } while (ret < 0 && errno == EINTR);
+
+    return ret > 0 ? 0 : -1;
+}
+
+int32_t e100_udp_data_send_iq(e100_manager *manager, const void *buf,
+                              uint32_t len, uint64_t seqno)
+{
+    const uint8_t *payload = (const uint8_t *)buf;
+    uint32_t max_payload;
+    uint32_t sent = 0;
+    uint16_t seq = 0;
+
+    if (!manager || manager->sockfd_data < 0 || !buf || len == 0u)
+        return -1;
+    max_payload = manager->udp_packet_size - E100_PACKET_HEADER_BYTES;
+    if (max_payload == 0u || manager->client_data_addr.sin_family == 0)
+        return -1;
+
+    while (sent < len) {
+        uint32_t hdr_words[4] = {0};
+        e100_header_t hdr = {0};
+        struct iovec iov[2];
+        struct msghdr msg;
+        uint32_t payload_bytes = len - sent;
+        ssize_t ret;
+
+        if (payload_bytes > max_payload)
+            payload_bytes = max_payload;
+
+        hdr.magic_type = PACKET_TYPE_RX_IQ;
+        hdr.seq = seq++;
+        hdr.sid = 0x70;
+        hdr.packet_len = E100_PACKET_HEADER_BYTES + payload_bytes;
+        hdr.timestamp = seqno + sent;
+        serialize_hdr(hdr_words, &hdr);
+
+        memset(&msg, 0, sizeof(msg));
+        iov[0].iov_base = hdr_words;
+        iov[0].iov_len = E100_PACKET_HEADER_BYTES;
+        iov[1].iov_base = (void *)&payload[sent];
+        iov[1].iov_len = payload_bytes;
+        msg.msg_name = &manager->client_data_addr;
+        msg.msg_namelen = sizeof(manager->client_data_addr);
+        msg.msg_iov = iov;
+        msg.msg_iovlen = 2;
+
+        do {
+            ret = sendmsg(manager->sockfd_data, &msg, 0);
+            if (ret < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                if (wait_fd_ready(manager->sockfd_data, 1) < 0)
+                    return -1;
+            }
+        } while (ret < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+
+        if (ret != (ssize_t)(E100_PACKET_HEADER_BYTES + payload_bytes)) {
+            if (ret < 0)
+                perror("send IQ UDP packet");
+            return -1;
+        }
+
+        sent += payload_bytes;
+    }
+
+    return 0;
+}
+
+int32_t e100_udp_data_recv_iq(e100_manager *manager, void *buf,
+                              uint32_t len, uint64_t *seqno)
+{
+    uint8_t *payload = (uint8_t *)buf;
+    uint8_t packet[E100_IQ_UDP_BYTES];
+    uint32_t received = 0;
+    bool first_packet = true;
+    uint16_t expected_seq = 0;
+
+    if (!manager || manager->sockfd_data < 0 || !buf || len == 0u)
+        return -1;
+
+    while (received < len) {
+        struct sockaddr_in peer;
+        socklen_t peer_len = sizeof(peer);
+        e100_header_t hdr;
+        uint32_t payload_bytes;
+        ssize_t ret;
+
+        do {
+            ret = recvfrom(manager->sockfd_data, packet, sizeof(packet), 0,
+                           (struct sockaddr *)&peer, &peer_len);
+            if (ret < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                if (wait_fd_ready(manager->sockfd_data, 0) < 0)
+                    return -1;
+            }
+        } while (ret < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
+
+        if (ret < 0) {
+            perror("recv IQ UDP packet");
+            return -1;
+        }
+        if (ret < (ssize_t)E100_PACKET_HEADER_BYTES)
+            continue;
+
+        deserialize_hdr((uint32_t *)packet, &hdr);
+        if (hdr.magic_type != PACKET_TYPE_TX_IQ ||
+            hdr.packet_len < E100_PACKET_HEADER_BYTES ||
+            hdr.packet_len != (uint32_t)ret) {
+            continue;
+        }
+
+        if (first_packet) {
+            expected_seq = hdr.seq;
+            if (seqno)
+                *seqno = hdr.timestamp;
+            first_packet = false;
+        } else if (hdr.seq != expected_seq) {
+            fprintf(stderr, "Unexpected replay IQ seq: got %u expected %u\n",
+                    hdr.seq, expected_seq);
+            return -1;
+        }
+        expected_seq++;
+
+        payload_bytes = hdr.packet_len - E100_PACKET_HEADER_BYTES;
+        if (payload_bytes > (len - received))
+            payload_bytes = len - received;
+
+        memcpy(&payload[received], &packet[E100_PACKET_HEADER_BYTES], payload_bytes);
+        received += payload_bytes;
+        manager->client_data_addr = peer;
+    }
+
     return 0;
 }
 

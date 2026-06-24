@@ -45,7 +45,6 @@
     output wire          [   1: 0]      switch_iq                  ,
     output wire          [  47: 0]      my_eth_addr                ,
     output wire          [  31: 0]      my_ipv4_addr   ,
-    output wire                         CLKIN_10MHZ_EN ,
 
     output wire                         axi_dma_rst_n  ,
     output wire          [  31: 0]      dma_rx_bytes_len,
@@ -61,34 +60,11 @@
     input  wire                         dma_is_ready,
     input  wire          [  31: 0]      transfered_len_samp,
     
-	output wire         [15:0]          iic_addr        ,
-	output wire 		[31:0] 			iic_ctrl_reg_set,
-	input  wire 		[31:0] 			iic_ctrl_reg_get,
-
-
-    input  wire          [  63: 0]      dna            ,
-
     // output wire                         enable_xfft                ,
     // output wire                         enable_overlap             ,
     // output wire          [  31: 0]      fft_len                    ,
     // output wire                         fft_len_update             ,
     // input  wire                         xfft_ready                 ,
-    output wire          [   7: 0]      hb_chain_sel               ,
-    output wire          [   1: 0]      rx_band_sel                ,// RX频段选择: 00=30MHz-435MHz, 01=435MHz-900MHz, 10=900MHz-1950MHz, 11=1950MHz-6000MHz
-    output wire                         rx_lna_en                  ,// RX LNA使能: 1=打开, 0=关闭
-    output wire          [   6: 0]      rx_dsa_att                 ,// RX DSA衰减控制: [5:0]分别对应ATT_C16, ATT_C8, ATT_C4, ATT_C2, ATT_C1, ATT_C0.5
-    output wire                         tx_band_sel                ,// TX频段选择: 0=50MHz-3000MHz, 1=3000MHz-6000MHz
-    output wire                         tx_pa_en                   ,// TX PA使能: 1=打开, 0=关闭
-    output wire                         lmx2594_dynamic_en         ,
-    output wire          [  31: 0]      lmx2594_dynamic_num        ,
-    output wire          [  31: 0]      lmx2594_dynamic_n          ,
-    output wire                         lmx2594_port_a_en          ,
-    output wire                         lmx2594_port_b_en          ,
-    output wire                         lmx2594_vco_ena            ,
-    output wire                         lmx2594_vco_enb            ,
-    output wire          [   0: 0]      vcxo_dac_mode             ,
-    output wire          [  15: 0]      vcxo_dac_user_set_value   ,
-    output wire          [   1: 0]      vcxo_dac_ref_sel          ,
 		// User ports ends
 
     input  wire                         S_AXI_ACLK                 ,
@@ -173,29 +149,10 @@
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg33;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg34;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg35;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg36;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg37;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg38;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg39;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg40;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg41;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg42;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg43;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg44;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg45;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg46;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg47;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg48;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg49;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg50;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg51;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg52;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg53;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg54;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg55;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg56;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg57;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg58;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg59;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg60;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg61;
@@ -208,68 +165,10 @@
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg68;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg69;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg70;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg71;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg72;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg73;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg74;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg75;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg76;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg77;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg78;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg79;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg80;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg81;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg82;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg83;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg84;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg85;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg86;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg87;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg88;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg89;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg90;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg91;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg92;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg93;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg94;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg95;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg96;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg97;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg98;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg99;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg100;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg101;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg102;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg103;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg104;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg105;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg106;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg107;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg108;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg109;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg110;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg111;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg112;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg113;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg114;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg115;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg116;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg117;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg118;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg119;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg120;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg121;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg122;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg123;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg124;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg125;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg126;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg127;
 	wire	 slv_reg_rden;
 	wire	 slv_reg_wren;
 	wire [OPT_MEM_ADDR_BITS:0] write_reg_index;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	 reg_data_out;
-	reg [C_S_AXI_DATA_WIDTH-1:0]	 iic_ctrl_reg_get_latched;
 	integer	 byte_index;
 	reg	 aw_en;
 
@@ -416,29 +315,10 @@
 	      slv_reg33 <= 0;
 	      slv_reg34 <= 0;
 	      slv_reg35 <= 0;
-	      slv_reg36 <= 0;
-	      slv_reg37 <= 0;
-	      slv_reg38 <= 0;
-	      slv_reg39 <= 0;
-	      slv_reg40 <= 0;
-	      slv_reg41 <= 0;
 	      slv_reg42 <= 0;
 	      slv_reg43 <= 0;
 	      slv_reg44 <= 0;
 	      slv_reg45 <= 0;
-	      slv_reg46 <= 0;
-	      slv_reg47 <= 0;
-	      slv_reg48 <= 0;
-	      slv_reg49 <= 0;
-	      slv_reg50 <= 0;
-	      slv_reg51 <= 0;
-	      slv_reg52 <= 0;
-	      slv_reg53 <= 0;
-	      slv_reg54 <= 0;
-	      slv_reg55 <= 0;
-	      slv_reg56 <= 0;
-	      slv_reg57 <= 0;
-	      slv_reg58 <= 0;
 	      slv_reg59 <= 0;
 	      slv_reg60 <= 0;
 	      slv_reg61 <= 0;
@@ -451,63 +331,6 @@
 	      slv_reg68 <= 0;
 	      slv_reg69 <= 0;
 	      slv_reg70 <= 0;
-	      slv_reg71 <= 0;
-	      slv_reg72 <= 0;
-	      slv_reg73 <= 0;
-	      slv_reg74 <= 0;
-	      slv_reg75 <= 0;
-	      slv_reg76 <= 0;
-	      slv_reg77 <= 0;
-	      slv_reg78 <= 0;
-	      slv_reg79 <= 0;
-	      slv_reg80 <= 0;
-	      slv_reg81 <= 0;
-	      slv_reg82 <= 0;
-	      slv_reg83 <= 0;
-	      slv_reg84 <= 0;
-	      slv_reg85 <= 0;
-	      slv_reg86 <= 0;
-	      slv_reg87 <= 0;
-	      slv_reg88 <= 0;
-	      slv_reg89 <= 0;
-	      slv_reg90 <= 0;
-	      slv_reg91 <= 0;
-	      slv_reg92 <= 0;
-	      slv_reg93 <= 0;
-	      slv_reg94 <= 0;
-	      slv_reg95 <= 0;
-	      slv_reg96 <= 0;
-	      slv_reg97 <= 0;
-	      slv_reg98 <= 0;
-	      slv_reg99 <= 0;
-	      slv_reg100 <= 0;
-	      slv_reg101 <= 0;
-	      slv_reg102 <= 0;
-	      slv_reg103 <= 0;
-	      slv_reg104 <= 0;
-	      slv_reg105 <= 0;
-	      slv_reg106 <= 0;
-	      slv_reg107 <= 0;
-	      slv_reg108 <= 0;
-	      slv_reg109 <= 0;
-	      slv_reg110 <= 0;
-	      slv_reg111 <= 0;
-	      slv_reg112 <= 0;
-	      slv_reg113 <= 0;
-	      slv_reg114 <= 0;
-	      slv_reg115 <= 0;
-	      slv_reg116 <= 0;
-	      slv_reg117 <= 0;
-	      slv_reg118 <= 0;
-	      slv_reg119 <= 0;
-	      slv_reg120 <= 0;
-	      slv_reg121 <= 0;
-	      slv_reg122 <= 0;
-	      slv_reg123 <= 0;
-	      slv_reg124 <= 0;
-	      slv_reg125 <= 0;
-	      slv_reg126 <= 0;
-	      slv_reg127 <= 0;
 	    end 
 	  else begin
 	    if (slv_reg_wren)
@@ -765,48 +588,6 @@
 	                // Slave register 35
 	                slv_reg35[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
 	              end  
-	          7'h24:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 36
-	                slv_reg36[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h25:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 37
-	                slv_reg37[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h26:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 38
-	                slv_reg38[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h27:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 39
-	                slv_reg39[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h28:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 40
-	                slv_reg40[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h29:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 41
-	                slv_reg41[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
 	          7'h2A:
 	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
 	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
@@ -834,97 +615,6 @@
 	                // Respective byte enables are asserted as per write strobes 
 	                // Slave register 45
 	                slv_reg45[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h2E:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 46
-	                slv_reg46[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h2F:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 47
-	                slv_reg47[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h30:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 48
-	                slv_reg48[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h31:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 49
-	                slv_reg49[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h32:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 50
-	                slv_reg50[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h33:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 51
-	                slv_reg51[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h34:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 52
-	                slv_reg52[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h35:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 53
-	                slv_reg53[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h36:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 54
-	                slv_reg54[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h37:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 55
-	                slv_reg55[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h38:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 56
-	                slv_reg56[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h39:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 57
-	                slv_reg57[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h3A:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 58
-	                slv_reg58[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
 	              end  
 	          7'h3B:
 	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
@@ -1010,405 +700,6 @@
 	                // Slave register 70
 	                slv_reg70[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
 	              end  
-	          7'h47:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 71
-	                slv_reg71[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h48:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 72
-	                slv_reg72[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h49:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 73
-	                slv_reg73[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h4A:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 74
-	                slv_reg74[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h4B:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 75
-	                slv_reg75[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h4C:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 76
-	                slv_reg76[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h4D:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 77
-	                slv_reg77[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h4E:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 78
-	                slv_reg78[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h4F:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 79
-	                slv_reg79[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h50:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 80
-	                slv_reg80[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h51:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 81
-	                slv_reg81[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h52:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 82
-	                slv_reg82[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h53:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 83
-	                slv_reg83[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h54:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 84
-	                slv_reg84[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h55:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 85
-	                slv_reg85[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h56:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 86
-	                slv_reg86[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h57:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 87
-	                slv_reg87[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h58:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 88
-	                slv_reg88[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h59:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 89
-	                slv_reg89[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h5A:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 90
-	                slv_reg90[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h5B:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 91
-	                slv_reg91[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h5C:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 92
-	                slv_reg92[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h5D:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 93
-	                slv_reg93[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h5E:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 94
-	                slv_reg94[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h5F:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 95
-	                slv_reg95[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h60:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 96
-	                slv_reg96[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h61:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 97
-	                slv_reg97[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h62:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 98
-	                slv_reg98[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h63:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 99
-	                slv_reg99[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h64:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 100
-	                slv_reg100[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h65:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 101
-	                slv_reg101[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h66:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 102
-	                slv_reg102[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h67:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 103
-	                slv_reg103[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h68:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 104
-	                slv_reg104[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h69:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 105
-	                slv_reg105[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h6A:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 106
-	                slv_reg106[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h6B:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 107
-	                slv_reg107[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h6C:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 108
-	                slv_reg108[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h6D:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 109
-	                slv_reg109[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h6E:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 110
-	                slv_reg110[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h6F:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 111
-	                slv_reg111[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h70:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 112
-	                slv_reg112[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h71:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 113
-	                slv_reg113[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h72:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 114
-	                slv_reg114[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h73:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 115
-	                slv_reg115[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h74:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 116
-	                slv_reg116[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h75:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 117
-	                slv_reg117[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h76:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 118
-	                slv_reg118[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h77:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 119
-	                slv_reg119[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h78:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 120
-	                slv_reg120[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h79:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 121
-	                slv_reg121[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h7A:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 122
-	                slv_reg122[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h7B:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 123
-	                slv_reg123[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h7C:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 124
-	                slv_reg124[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h7D:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 125
-	                slv_reg125[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h7E:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 126
-	                slv_reg126[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
-	          7'h7F:
-	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
-	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
-	                // Respective byte enables are asserted as per write strobes 
-	                // Slave register 127
-	                slv_reg127[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
-	              end  
 	          default : begin
 	                      slv_reg0 <= slv_reg0;
 	                      slv_reg1 <= slv_reg1;
@@ -1446,29 +737,10 @@
 	                      slv_reg33 <= slv_reg33;
 	                      slv_reg34 <= slv_reg34;
 	                      slv_reg35 <= slv_reg35;
-	                      slv_reg36 <= slv_reg36;
-	                      slv_reg37 <= slv_reg37;
-	                      slv_reg38 <= slv_reg38;
-	                      slv_reg39 <= slv_reg39;
-	                      slv_reg40 <= slv_reg40;
-	                      slv_reg41 <= slv_reg41;
 	                      slv_reg42 <= slv_reg42;
 	                      slv_reg43 <= slv_reg43;
 	                      slv_reg44 <= slv_reg44;
 	                      slv_reg45 <= slv_reg45;
-	                      slv_reg46 <= slv_reg46;
-	                      slv_reg47 <= slv_reg47;
-	                      slv_reg48 <= slv_reg48;
-	                      slv_reg49 <= slv_reg49;
-	                      slv_reg50 <= slv_reg50;
-	                      slv_reg51 <= slv_reg51;
-	                      slv_reg52 <= slv_reg52;
-	                      slv_reg53 <= slv_reg53;
-	                      slv_reg54 <= slv_reg54;
-	                      slv_reg55 <= slv_reg55;
-	                      slv_reg56 <= slv_reg56;
-	                      slv_reg57 <= slv_reg57;
-	                      slv_reg58 <= slv_reg58;
 	                      slv_reg59 <= slv_reg59;
 	                      slv_reg60 <= slv_reg60;
 	                      slv_reg61 <= slv_reg61;
@@ -1481,63 +753,6 @@
 	                      slv_reg68 <= slv_reg68;
 	                      slv_reg69 <= slv_reg69;
 	                      slv_reg70 <= slv_reg70;
-	                      slv_reg71 <= slv_reg71;
-	                      slv_reg72 <= slv_reg72;
-	                      slv_reg73 <= slv_reg73;
-	                      slv_reg74 <= slv_reg74;
-	                      slv_reg75 <= slv_reg75;
-	                      slv_reg76 <= slv_reg76;
-	                      slv_reg77 <= slv_reg77;
-	                      slv_reg78 <= slv_reg78;
-	                      slv_reg79 <= slv_reg79;
-	                      slv_reg80 <= slv_reg80;
-	                      slv_reg81 <= slv_reg81;
-	                      slv_reg82 <= slv_reg82;
-	                      slv_reg83 <= slv_reg83;
-	                      slv_reg84 <= slv_reg84;
-	                      slv_reg85 <= slv_reg85;
-	                      slv_reg86 <= slv_reg86;
-	                      slv_reg87 <= slv_reg87;
-	                      slv_reg88 <= slv_reg88;
-	                      slv_reg89 <= slv_reg89;
-	                      slv_reg90 <= slv_reg90;
-	                      slv_reg91 <= slv_reg91;
-	                      slv_reg92 <= slv_reg92;
-	                      slv_reg93 <= slv_reg93;
-	                      slv_reg94 <= slv_reg94;
-	                      slv_reg95 <= slv_reg95;
-	                      slv_reg96 <= slv_reg96;
-	                      slv_reg97 <= slv_reg97;
-	                      slv_reg98 <= slv_reg98;
-	                      slv_reg99 <= slv_reg99;
-	                      slv_reg100 <= slv_reg100;
-	                      slv_reg101 <= slv_reg101;
-	                      slv_reg102 <= slv_reg102;
-	                      slv_reg103 <= slv_reg103;
-	                      slv_reg104 <= slv_reg104;
-	                      slv_reg105 <= slv_reg105;
-	                      slv_reg106 <= slv_reg106;
-	                      slv_reg107 <= slv_reg107;
-	                      slv_reg108 <= slv_reg108;
-	                      slv_reg109 <= slv_reg109;
-	                      slv_reg110 <= slv_reg110;
-	                      slv_reg111 <= slv_reg111;
-	                      slv_reg112 <= slv_reg112;
-	                      slv_reg113 <= slv_reg113;
-	                      slv_reg114 <= slv_reg114;
-	                      slv_reg115 <= slv_reg115;
-	                      slv_reg116 <= slv_reg116;
-	                      slv_reg117 <= slv_reg117;
-	                      slv_reg118 <= slv_reg118;
-	                      slv_reg119 <= slv_reg119;
-	                      slv_reg120 <= slv_reg120;
-	                      slv_reg121 <= slv_reg121;
-	                      slv_reg122 <= slv_reg122;
-	                      slv_reg123 <= slv_reg123;
-	                      slv_reg124 <= slv_reg124;
-	                      slv_reg125 <= slv_reg125;
-	                      slv_reg126 <= slv_reg126;
-	                      slv_reg127 <= slv_reg127;
 	                    end
 	        endcase
 	      end
@@ -1669,8 +884,8 @@
 	        7'h14   : reg_data_out <= slv_reg20;
 	        7'h15   : reg_data_out <= slv_reg21;
 	        7'h16   : reg_data_out <= slv_reg22;
-	        7'h17   : reg_data_out <= dna[31:0];
-	        7'h18   : reg_data_out <= dna[63:32];
+	        7'h17   : reg_data_out <= slv_reg23;
+	        7'h18   : reg_data_out <= slv_reg24;
 	        7'h19   : reg_data_out <= slv_reg25;
 	        7'h1A   : reg_data_out <= slv_reg26;
 	        7'h1B   : reg_data_out <= slv_reg27;
@@ -1682,30 +897,11 @@
 	        7'h21   : reg_data_out <= slv_reg33;
 	        7'h22   : reg_data_out <= slv_reg34;
 	        7'h23   : reg_data_out <= slv_reg35;
-	        7'h24   : reg_data_out <= slv_reg36;
-	        7'h25   : reg_data_out <= slv_reg37;
-	        7'h26   : reg_data_out <= slv_reg38;
-	        7'h27   : reg_data_out <= slv_reg39;
-	        7'h28   : reg_data_out <= slv_reg40;
-	        7'h29   : reg_data_out <= slv_reg41;
 	        7'h2A   : reg_data_out <= slv_reg42;
 	        7'h2B   : reg_data_out <= slv_reg43;
 	        7'h2C   : reg_data_out <= slv_reg44;
 	        7'h2D   : reg_data_out <= slv_reg45;
-	        7'h2E   : reg_data_out <= slv_reg46;
-	        7'h2F   : reg_data_out <= slv_reg47;
-	        7'h30   : reg_data_out <= slv_reg48;
-	        7'h31   : reg_data_out <= slv_reg49;
-	        7'h32   : reg_data_out <= slv_reg50;
-	        7'h33   : reg_data_out <= slv_reg51;
-	        7'h34   : reg_data_out <= slv_reg52;
-	        7'h35   : reg_data_out <= slv_reg53;
-	        7'h36   : reg_data_out <= slv_reg54;
-	        7'h37   : reg_data_out <= slv_reg55;
-	        7'h38   : reg_data_out <= slv_reg56;
-	        7'h39   : reg_data_out <= slv_reg57;
-	        7'h3A   : reg_data_out <= slv_reg58;
-	        7'h3B   : reg_data_out <= iic_ctrl_reg_get_latched;
+	        7'h3B   : reg_data_out <= slv_reg59;
 	        7'h3C   : reg_data_out <= slv_reg60;
 	        7'h3D   : reg_data_out <= slv_reg61;
 	        7'h3E   : reg_data_out <= slv_reg62;
@@ -1719,61 +915,6 @@
 	        7'h46   : reg_data_out <= slv_reg70;
 	        7'h47   : reg_data_out <= {31'd0, dma_is_ready};
 	        7'h48   : reg_data_out <= transfered_len_samp;
-	        7'h49   : reg_data_out <= slv_reg73;
-	        7'h4A   : reg_data_out <= slv_reg74;
-	        7'h4B   : reg_data_out <= slv_reg75;
-	        7'h4C   : reg_data_out <= slv_reg76;
-	        7'h4D   : reg_data_out <= slv_reg77;
-	        7'h4E   : reg_data_out <= slv_reg78;
-	        7'h4F   : reg_data_out <= slv_reg79;
-	        7'h50   : reg_data_out <= slv_reg80;
-	        7'h51   : reg_data_out <= slv_reg81;
-	        7'h52   : reg_data_out <= slv_reg82;
-	        7'h53   : reg_data_out <= slv_reg83;
-	        7'h54   : reg_data_out <= slv_reg84;
-	        7'h55   : reg_data_out <= slv_reg85;
-	        7'h56   : reg_data_out <= slv_reg86;
-	        7'h57   : reg_data_out <= slv_reg87;
-	        7'h58   : reg_data_out <= slv_reg88;
-	        7'h59   : reg_data_out <= slv_reg89;
-	        7'h5A   : reg_data_out <= slv_reg90;
-	        7'h5B   : reg_data_out <= slv_reg91;
-	        7'h5C   : reg_data_out <= slv_reg92;
-	        7'h5D   : reg_data_out <= slv_reg93;
-	        7'h5E   : reg_data_out <= slv_reg94;
-	        7'h5F   : reg_data_out <= slv_reg95;
-	        7'h60   : reg_data_out <= slv_reg96;
-	        7'h61   : reg_data_out <= slv_reg97;
-	        7'h62   : reg_data_out <= slv_reg98;
-	        7'h63   : reg_data_out <= slv_reg99;
-	        7'h64   : reg_data_out <= slv_reg100;
-	        7'h65   : reg_data_out <= slv_reg101;
-	        7'h66   : reg_data_out <= slv_reg102;
-	        7'h67   : reg_data_out <= slv_reg103;
-	        7'h68   : reg_data_out <= slv_reg104;
-	        7'h69   : reg_data_out <= slv_reg105;
-	        7'h6A   : reg_data_out <= slv_reg106;
-	        7'h6B   : reg_data_out <= slv_reg107;
-	        7'h6C   : reg_data_out <= slv_reg108;
-	        7'h6D   : reg_data_out <= slv_reg109;
-	        7'h6E   : reg_data_out <= slv_reg110;
-	        7'h6F   : reg_data_out <= slv_reg111;
-	        7'h70   : reg_data_out <= slv_reg112;
-	        7'h71   : reg_data_out <= slv_reg113;
-	        7'h72   : reg_data_out <= slv_reg114;
-	        7'h73   : reg_data_out <= slv_reg115;
-	        7'h74   : reg_data_out <= slv_reg116;
-	        7'h75   : reg_data_out <= slv_reg117;
-	        7'h76   : reg_data_out <= slv_reg118;
-	        7'h77   : reg_data_out <= slv_reg119;
-	        7'h78   : reg_data_out <= slv_reg120;
-	        7'h79   : reg_data_out <= slv_reg121;
-	        7'h7A   : reg_data_out <= slv_reg122;
-	        7'h7B   : reg_data_out <= slv_reg123;
-	        7'h7C   : reg_data_out <= slv_reg124;
-	        7'h7D   : reg_data_out <= slv_reg125;
-	        7'h7E   : reg_data_out <= slv_reg126;
-	        7'h7F   : reg_data_out <= slv_reg127;
 	        default : reg_data_out <= 0;
 	      endcase
 	end
@@ -2019,56 +1160,14 @@
 	assign dma_rx_bytes_len = slv_reg62;
 	assign dma_rx_start = slv_reg_wren & (write_reg_index == 7'd63);
 	assign replay_len = slv_reg64;
-	assign replay_start = slv_reg_wren & (write_reg_index == 7'd65);
-	assign replay_stop = slv_reg_wren & (write_reg_index == 7'd66);
+	assign replay_start = slv_reg65;
+	assign replay_stop = slv_reg66;
 	assign capture_len = slv_reg68;
 	assign dma_block_size = slv_reg69;
-	assign capture_start = slv_reg_wren & (write_reg_index == 7'd70);
-    assign hb_chain_sel = slv_reg36[7:0];
-	assign rx_lna_en   = slv_reg37[0]          ;
-    assign tx_pa_en    = slv_reg38[0]          ;
-    assign rx_band_sel = slv_reg39[1:0]        ;
-    assign tx_band_sel = slv_reg40[0]          ;
-    assign rx_dsa_att  = slv_reg41[6:0]        ;
-	assign lmx2594_dynamic_en = slv_reg46[0]   ;
-	assign lmx2594_dynamic_num = slv_reg47     ;
-	assign lmx2594_dynamic_n = slv_reg48       ;
-	assign lmx2594_port_a_en = slv_reg49[0]    ;
-	assign lmx2594_port_b_en = slv_reg50[0]    ;
-	assign lmx2594_vco_ena = slv_reg51[0]      ;
-	assign lmx2594_vco_enb = slv_reg52[0]      ;
-	assign vcxo_dac_mode = slv_reg53[0]        ;
-	assign vcxo_dac_user_set_value = slv_reg54[15:0];
-	assign vcxo_dac_ref_sel = slv_reg55[1:0]   ;
-	assign CLKIN_10MHZ_EN = slv_reg56[0]       ;
-	assign iic_addr = slv_reg57[15:0]          ;
-	assign iic_ctrl_reg_set = slv_reg58        ;
+	assign capture_start = slv_reg70[0];
 	assign switch_iq = slv_reg42[1:0];
 	assign my_ipv4_addr=slv_reg43;
 	assign my_eth_addr= {slv_reg45[15:0],slv_reg44};
-
-	wire iic_ctrl_reg_get_read = slv_reg_rden &&
-		(axi_araddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 7'h3B);
-
-	always @( posedge S_AXI_ACLK )begin
-		if ( S_AXI_ARESETN == 1'b0 )begin
-			iic_ctrl_reg_get_latched <= 'd0;
-		end else begin
-			if (iic_ctrl_reg_get_read) begin
-				iic_ctrl_reg_get_latched[10:8] <= 3'b0;
-			end
-			if (iic_ctrl_reg_get[10]) begin
-				iic_ctrl_reg_get_latched[10] <= 1'b1;
-				iic_ctrl_reg_get_latched[7:0] <= iic_ctrl_reg_get[7:0];
-			end
-			if (iic_ctrl_reg_get[9]) begin
-				iic_ctrl_reg_get_latched[9] <= 1'b1;
-			end
-			if (iic_ctrl_reg_get[8]) begin
-				iic_ctrl_reg_get_latched[8] <= 1'b1;
-			end
-		end
-	end
 
 	reg axi_dma_rst;
 	reg [15:0] cnt_axi_dma_rst;

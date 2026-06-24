@@ -90,3 +90,7 @@
 		reg = <1>;
 	};
 };
+
+&axi_dma_0 {
+	compatible = "xlnx,my-axi-dma-wrapper-1.0";
+};

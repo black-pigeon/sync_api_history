@@ -19,6 +19,10 @@ proc e200_add_rel_files {fileset root_dir relpaths args} {
 }
 
 set e200_source_rel_files [list \
+  "ip_repo/axi_replay_sample_1.0/hdl/axi_replay_sample_v1_0.v" \
+  "ip_repo/axi_replay_sample_1.0/hdl/axi_replay_sample_v1_0_M00_AXI.v" \
+  "ip_repo/axi_sample_buffer_1.0/hdl/axi_sample_buffer_v1_0.v" \
+  "ip_repo/axi_sample_buffer_1.0/hdl/axi_sample_buffer_v1_0_M00_AXI.v" \
   "lib/axi_center_control/axi_center_control_v1_0_S00_AXI.v" \
   "lib/axi_fifo_e100/axi_fifo/axi_mux.v" \
   "lib/axi_vfifo/deep_fifo_core.v" \
@@ -380,6 +384,7 @@ set e200_source_rel_files [list \
   "lib/iq_framework/util_upack2/util_upack2.v" \
   "lib/iq_framework/util_upack2/util_upack2_impl.v" \
   "lib/iq_framework/vfifo_monitor.v" \
+  "lib/resetn_sync_extend.v" \
   "src/ad9361_lvds.v" \
   "src/ad9361_lvds_rx.v" \
   "src/ad9361_lvds_tx.v" \
@@ -397,6 +402,9 @@ set e200_source_rel_files [list \
 ]
 
 set e200_ip_rel_files [list \
+  "ip_repo/axi_replay_sample_1.0/src/replay_post_fifo/replay_post_fifo.xci" \
+  "ip_repo/axi_replay_sample_1.0/src/replay_pre_fifo/replay_pre_fifo.xci" \
+  "ip_repo/axi_sample_buffer_1.0/src/sample_buffer_data_fifo/sample_buffer_data_fifo.xci" \
   "ip_repo/fifo_2clk_for_vifo/fifo_2clk_for_vifo.xci" \
   "ip_repo/fifo_4k_2clk/fifo_4k_2clk.xci" \
   "ip_repo/ila_0/ila_0.xci" \

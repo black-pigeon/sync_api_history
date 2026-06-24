@@ -227,6 +227,19 @@ public:
         _local_port->poke32(SET_TX_SOURCE_SEL, sel);
     }
 
+    void set_stream_tx_start() override
+    {
+    }
+
+    void set_stream_tx_stop() override
+    {
+    }
+
+    void dds_ctrl(uint32_t phase_ctrl) override
+    {
+        (void)phase_ctrl;
+    }
+
     size_t send(const buffs_type& buffs,
         const size_t nsamps_per_buff,
         uint64_t& time_stamp,
@@ -316,19 +329,6 @@ public:
         time_stamp += total_sent_samples;
         return total_sent_samples;
     }
-
-    void set_stream_tx_start(){
-        _local_port->poke32(SET_START_TX, 1);
-    }
-
-    void set_stream_tx_stop(){
-        _local_port->poke32(SET_STOP_TX, 1);
-    }
-
-    void dds_ctrl(uint32_t phase_ctrl){
-        _local_port->poke32(SET_TX_DDS_CTRL_WORD,phase_ctrl);
-    }
-
 
 private:
     void update_flow_control_state(bool ready, uint32_t fc_word)

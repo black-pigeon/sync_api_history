@@ -25,7 +25,7 @@ module rx_framer_v2 (
     input   wire            rx_tready
 );
     localparam BYTES_PER_WORD = 8;
-    localparam PACKET_GATE_SIZE = 14;
+    localparam PACKET_GATE_SIZE = 12;
 
     wire request_active;
     wire request_start;

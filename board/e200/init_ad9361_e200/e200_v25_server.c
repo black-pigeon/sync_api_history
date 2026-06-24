@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "ad9361_api.h"
+#include "axi_dma_control.h"
 #include "axi_dac_core.h"
 #include "axi_sdr_ctrl.h"
 #include "e100_manager.h"
@@ -23,6 +24,7 @@
 #include "no_os_gpio.h"
 
 #define CMD_PORT 49208
+#define DATA_PORT 49209
 #define DISCOVERY_PORT 49100
 #define DISCOVERY_CHECK "MicroPhase"
 #define DISCOVERY_REQUEST_NAME "e100"
@@ -35,8 +37,13 @@
 #define DEFAULT_BANDWIDTH_HZ 18000000u
 #define DEFAULT_RX_GAIN_DB 20u
 #define DEFAULT_TX_ATTEN_DB 10u
+#define E200_RX_GAIN_MAX_DB 73u
 #define E200_MAX_SAMPLE_BYTES_PER_PACKET 1456u
 #define DEFAULT_MAX_SAMPLE_BYTES_PER_PACKET E200_MAX_SAMPLE_BYTES_PER_PACKET
+#define DEFAULT_RECORD_DMA_BLOCK_SIZE (4u * 1024u * 1024u)
+#define E200_RECORD_STATUS_DONE 0x1u
+#define E200_RECORD_STATUS_ACTIVE 0x2u
+#define E200_RECORD_STATUS_ERROR 0x4u
 #define E200_READY_FILE "/var/run/e200-v25-server.ready"
 
 typedef struct e200_rf {
@@ -54,6 +61,7 @@ typedef struct e200_rf {
 typedef struct server_state {
 	e100_manager *e100_dev;
 	axi_sdr_ctrl *sdr_ctrl;
+	axi_dma_control *record_dma;
 	e200_rf_t *rf;
 
 	bool set_tx_lo_low_flag;
@@ -90,6 +98,15 @@ typedef struct server_state {
 	uint32_t rx_sample_bytes;
 	uint32_t tx_sample_nums;
 	uint32_t tx_sample_bytes;
+	uint32_t record_length_bytes;
+	uint32_t record_dma_block_size;
+	uint32_t record_status;
+	uint32_t record_transfered_len;
+	uint32_t record_dma_offset;
+	uint32_t record_dma_last_bytes;
+	uint32_t replay_length_bytes;
+	uint32_t replay_dma_offset;
+	uint32_t replay_dma_last_bytes;
 	short ch1_cfg_agc_mode;
 	int discovery_sock;
 } server_state_t;
@@ -104,6 +121,7 @@ typedef struct discovery_packet {
 static volatile sig_atomic_t keep_running = 1;
 
 static int handle_control(void *args);
+static int handle_data(void *args);
 static int handle_discovery(void *args);
 static void signal_handler(int signum);
 
@@ -237,8 +255,8 @@ static int e200_rf_set_rx_gain(e200_rf_t *rf, uint32_t gain_db)
 {
 	int ret;
 
-	if (gain_db > 76u)
-		gain_db = 76u;
+	if (gain_db > E200_RX_GAIN_MAX_DB)
+		gain_db = E200_RX_GAIN_MAX_DB;
 
 	ret = e200_rf_set_agc_mode(rf, 0);
 	ret |= ad9361_set_rx_rf_gain(rf->phy, RX1, (int32_t)gain_db);
@@ -412,6 +430,141 @@ static uint32_t clamp_rx_packet_sample_bytes(uint32_t bytes)
 	return bytes;
 }
 
+static bool e200_record_config_valid(const server_state_t *state)
+{
+	if (state->record_length_bytes == 0u || state->record_dma_block_size == 0u)
+		return false;
+	if ((state->record_length_bytes & 0x3u) != 0u ||
+	    (state->record_dma_block_size & 0x3u) != 0u)
+		return false;
+	if (state->record_dma_block_size > E200_DMA_BLOCK_SIZE_MAX)
+		return false;
+	return true;
+}
+
+static uint32_t e200_record_refresh_status(server_state_t *state)
+{
+	uint32_t ready = axi_sdr_ctrl_get_dma_is_ready(state->sdr_ctrl);
+
+	state->record_transfered_len =
+		axi_sdr_ctrl_get_transfered_len_samp(state->sdr_ctrl);
+
+	if (ready != 0u) {
+		state->record_status |= E200_RECORD_STATUS_DONE;
+		state->record_status &= ~E200_RECORD_STATUS_ACTIVE;
+	} else if ((state->record_status & E200_RECORD_STATUS_ACTIVE) != 0u) {
+		state->record_status &= ~E200_RECORD_STATUS_DONE;
+	}
+
+	return state->record_status;
+}
+
+static int e200_record_start(server_state_t *state)
+{
+	if (!e200_record_config_valid(state)) {
+		state->record_status = E200_RECORD_STATUS_ERROR;
+		return -1;
+	}
+
+	state->record_status = E200_RECORD_STATUS_ACTIVE;
+	state->record_transfered_len = 0u;
+	state->record_dma_offset = 0u;
+	state->record_dma_last_bytes = 0u;
+	return axi_sdr_ctrl_set_capture_start(state->sdr_ctrl,
+					      state->record_length_bytes,
+					      state->record_dma_block_size);
+}
+
+static int e200_record_dma_read_next(server_state_t *state, uint32_t *chunk_bytes)
+{
+	uint32_t remaining;
+	uint32_t chunk;
+	int ret;
+
+	if (!state->record_dma || state->record_dma->fd < 0)
+		return -1;
+
+	if ((e200_record_refresh_status(state) & E200_RECORD_STATUS_DONE) == 0u)
+		return -1;
+
+	if (state->record_dma_offset >= state->record_length_bytes) {
+		state->record_dma_last_bytes = 0u;
+		*chunk_bytes = 0u;
+		return 0;
+	}
+
+	remaining = state->record_length_bytes - state->record_dma_offset;
+	chunk = remaining > state->record_dma_block_size ?
+		state->record_dma_block_size : remaining;
+	if (chunk > E200_DMA_BLOCK_SIZE_MAX)
+		chunk = E200_DMA_BLOCK_SIZE_MAX;
+
+	ret = axi_dma_control_s2mm_transfer(state->record_dma, chunk);
+	if (ret != 0) {
+		(void)axi_dma_control_reset(state->record_dma);
+		state->record_status |= E200_RECORD_STATUS_ERROR;
+		return ret;
+	}
+
+	state->record_dma_offset += chunk;
+	state->record_dma_last_bytes = chunk;
+	*chunk_bytes = chunk;
+	return 0;
+}
+
+static bool e200_replay_config_valid(const server_state_t *state)
+{
+	if (state->replay_length_bytes == 0u)
+		return false;
+	if ((state->replay_length_bytes & 0x3u) != 0u)
+		return false;
+	return true;
+}
+
+static int e200_replay_start(server_state_t *state)
+{
+	if (!e200_replay_config_valid(state))
+		return -1;
+
+	state->replay_dma_offset = 0u;
+	state->replay_dma_last_bytes = 0u;
+	return axi_sdr_ctrl_set_replay_start(state->sdr_ctrl,
+					     state->replay_length_bytes);
+}
+
+static int e200_replay_dma_write_next(server_state_t *state, uint32_t chunk_bytes)
+{
+	uint64_t seqno = 0;
+	int ret;
+
+	if (!state->record_dma || state->record_dma->fd < 0 ||
+	    !state->record_dma->mm2s_buffers)
+		return -1;
+	if (!e200_replay_config_valid(state))
+		return -1;
+	if (chunk_bytes == 0u || (chunk_bytes & 0x3u) != 0u ||
+	    chunk_bytes > E200_DMA_BLOCK_SIZE_MAX)
+		return -1;
+	if (state->replay_dma_offset + chunk_bytes > state->replay_length_bytes)
+		return -1;
+
+	ret = e100_udp_data_recv_iq(state->e100_dev,
+				    (void *)state->record_dma->mm2s_buffers,
+				    chunk_bytes, &seqno);
+	if (ret != 0)
+		return ret;
+
+	ret = axi_dma_control_mm2s_transfer(state->record_dma, chunk_bytes);
+	if (ret != 0) {
+		(void)axi_dma_control_reset(state->record_dma);
+		return ret;
+	}
+
+	state->replay_dma_offset += chunk_bytes;
+	state->replay_dma_last_bytes = chunk_bytes;
+	return 0;
+}
+
 static void mark_server_ready(void)
 {
 	int fd = open(E200_READY_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -445,11 +598,13 @@ static void apply_fpga_static_defaults(axi_sdr_ctrl *sdr_ctrl)
 }
 
 static void server_state_init(server_state_t *state, e100_manager *e100_dev,
-			      axi_sdr_ctrl *sdr_ctrl, e200_rf_t *rf)
+			      axi_sdr_ctrl *sdr_ctrl, axi_dma_control *record_dma,
+			      e200_rf_t *rf)
 {
 	memset(state, 0, sizeof(*state));
 	state->e100_dev = e100_dev;
 	state->sdr_ctrl = sdr_ctrl;
+	state->record_dma = record_dma;
 	state->rf = rf;
 	state->discovery_sock = -1;
 	state->sample_rate = rf->sample_rate;
@@ -457,6 +612,7 @@ static void server_state_init(server_state_t *state, e100_manager *e100_dev,
 	state->tx_atten = rf->tx_atten;
 	state->rx_gain = rf->rx_gain;
 	state->max_sample_bytes_per_packet = DEFAULT_MAX_SAMPLE_BYTES_PER_PACKET;
+	state->record_dma_block_size = DEFAULT_RECORD_DMA_BLOCK_SIZE;
 	state->ch1_cfg_agc_mode = rf->agc_mode;
 	state_sync_rx_lo(state, rf->rx_lo_freq);
 	state_sync_tx_lo(state, rf->tx_lo_freq);
@@ -525,9 +681,11 @@ int main(void)
 	server_state_t state;
 	e200_rf_t rf;
 	axi_sdr_ctrl sdr_ctrl;
+	axi_dma_control record_dma;
 	e100_manager e100_dev;
 	int epoll_fd;
 	int ret;
+	bool record_dma_ready = false;
 
 	signal(SIGINT, signal_handler);
 	signal(SIGTERM, signal_handler);
@@ -543,10 +701,19 @@ int main(void)
 		return 1;
 	}
 
-	if (e100_manager_init_cmd_only(&e100_dev, CMD_PORT) < 0) {
-		fprintf(stderr, "e100_manager_init_cmd_only failed\n");
+	if (e100_manager_init(&e100_dev, CMD_PORT, DATA_PORT) < 0) {
+		fprintf(stderr, "e100_manager_init failed\n");
 		axi_sdr_ctrl_exit(&sdr_ctrl);
 		return 1;
+	}
+
+	if (axi_dma_control_init(&record_dma, E200_RECORD_DMA_NODE) == 0) {
+		record_dma_ready = true;
+		printf("E200 record DMA ready on %s\n", E200_RECORD_DMA_NODE);
+	} else {
+		memset(&record_dma, 0, sizeof(record_dma));
+		record_dma.fd = -1;
+		printf("E200 record DMA node unavailable; record DMA read commands disabled\n");
 	}
 
 	int discovery_sock = init_discovery_socket();
@@ -555,12 +722,14 @@ int main(void)
 	}
 
 	apply_fpga_static_defaults(&sdr_ctrl);
-	server_state_init(&state, &e100_dev, &sdr_ctrl, &rf);
+	server_state_init(&state, &e100_dev, &sdr_ctrl, &record_dma, &rf);
 	state.discovery_sock = discovery_sock;
 
 	epoll_fd = epoll_create1(0);
 	if (epoll_fd < 0) {
 		perror("epoll_create1");
+		if (record_dma_ready)
+			axi_dma_control_exit(&record_dma);
 		e100_exit(&e100_dev);
 		axi_sdr_ctrl_exit(&sdr_ctrl);
 		return 1;
@@ -571,6 +740,20 @@ int main(void)
 	if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, e100_dev.sockfd_cmd, &epoll_event) < 0) {
 		perror("epoll_ctl");
 		close(epoll_fd);
+		if (record_dma_ready)
+			axi_dma_control_exit(&record_dma);
+		e100_exit(&e100_dev);
+		axi_sdr_ctrl_exit(&sdr_ctrl);
+		return 1;
+	}
+
+	epoll_event.events = EPOLLIN;
+	epoll_event.data.ptr = handle_data;
+	if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, e100_dev.sockfd_data, &epoll_event) < 0) {
+		perror("epoll_ctl data");
+		close(epoll_fd);
+		if (record_dma_ready)
+			axi_dma_control_exit(&record_dma);
 		e100_exit(&e100_dev);
 		axi_sdr_ctrl_exit(&sdr_ctrl);
 		return 1;
@@ -583,6 +766,8 @@ int main(void)
 			perror("epoll_ctl discovery");
 			close(epoll_fd);
 			close(state.discovery_sock);
+			if (record_dma_ready)
+				axi_dma_control_exit(&record_dma);
 			e100_exit(&e100_dev);
 			axi_sdr_ctrl_exit(&sdr_ctrl);
 			return 1;
@@ -590,8 +775,8 @@ int main(void)
 	}
 
 	mark_server_ready();
-	printf("e200_v25_server ready on UDP port %u, discovery port %u\n",
-	       CMD_PORT, DISCOVERY_PORT);
+	printf("e200_v25_server ready on UDP ctrl port %u, IQ data port %u, discovery port %u\n",
+	       CMD_PORT, DATA_PORT, DISCOVERY_PORT);
 
 	while (keep_running) {
 		if (EPOLL_LOOP_Run(epoll_fd, 30000, &state) < 0)
@@ -601,6 +786,8 @@ int main(void)
 	close(epoll_fd);
 	if (state.discovery_sock >= 0)
 		close(state.discovery_sock);
+	if (record_dma_ready)
+		axi_dma_control_exit(&record_dma);
 	e100_exit(&e100_dev);
 	axi_sdr_ctrl_exit(&sdr_ctrl);
 	unlink(E200_READY_FILE);
@@ -707,7 +894,36 @@ static int handle_control(void *args)
 		case CUSTOM_RB_GET_RX_PACKET:
 			e100_cmd_send_response(state->e100_dev, state->hw_rx_timestamp);
 			break;
+		case CUSTOM_RB_GET_RECORD_STATUS:
+			e100_cmd_send_response(state->e100_dev, e200_record_refresh_status(state));
+			break;
+		case CUSTOM_RB_GET_RECORD_LENGTH_BYTES:
+			e100_cmd_send_response(state->e100_dev, state->record_length_bytes);
+			break;
+		case CUSTOM_RB_GET_RECORD_DMA_BLOCK_SIZE:
+			e100_cmd_send_response(state->e100_dev, state->record_dma_block_size);
+			break;
+		case CUSTOM_RB_GET_RECORD_TRANSFERED_LEN:
+			e100_cmd_send_response(state->e100_dev,
+					       axi_sdr_ctrl_get_transfered_len_samp(state->sdr_ctrl));
+			break;
+		case CUSTOM_RB_GET_RECORD_DMA_OFFSET:
+			e100_cmd_send_response(state->e100_dev, state->record_dma_offset);
+			break;
+		case CUSTOM_RB_GET_RECORD_DMA_LAST_BYTES:
+			e100_cmd_send_response(state->e100_dev, state->record_dma_last_bytes);
+			break;
+		case CUSTOM_RB_GET_REPLAY_LENGTH_BYTES:
+			e100_cmd_send_response(state->e100_dev, state->replay_length_bytes);
+			break;
+		case CUSTOM_RB_GET_REPLAY_DMA_OFFSET:
+			e100_cmd_send_response(state->e100_dev, state->replay_dma_offset);
+			break;
+		case CUSTOM_RB_GET_REPLAY_DMA_LAST_BYTES:
+			e100_cmd_send_response(state->e100_dev, state->replay_dma_last_bytes);
+			break;
 		default:
+			printf("Warning: unsupported readback addr 0x%08x\n", command.data);
 			e100_cmd_send_response(state->e100_dev, 0u);
 			break;
 		}
@@ -915,28 +1131,8 @@ static int handle_control(void *args)
 		e100_cmd_send_response(state->e100_dev, 0u);
 		break;
 
-	case CUSTOM_SET_TX_NOISE_CFG_START_IDX:
-	case CUSTOM_SET_TX_NOISE_CFG_STOP_IDX:
-		e100_cmd_send_response(state->e100_dev, 0u);
-		break;
-
-	case CUSTOM_SET_TX_DDS_CTRL_WORD:
-		axi_sdr_ctrl_set_tx_source_sel(state->sdr_ctrl, TX_SOURCE_DDS);
-		axi_sdr_ctrl_set_tx_dds_ctrl_word(state->sdr_ctrl, command.data);
-		e100_cmd_send_response(state->e100_dev, 0u);
-		break;
-
 	case CUSTOM_SET_SWAP_IQ:
 		axi_sdr_ctrl_set_swap_iq(state->sdr_ctrl, command.data & 0x1u, (command.data >> 1) & 0x1u);
-		e100_cmd_send_response(state->e100_dev, 0u);
-		break;
-
-	case CUSTOM_SET_START_TX:
-		e100_cmd_send_response(state->e100_dev, 0u);
-		break;
-
-	case CUSTOM_SET_STOP_TX:
-		axi_sdr_ctrl_set_tx_source_sel(state->sdr_ctrl, TX_SOURCE_IQ);
 		e100_cmd_send_response(state->e100_dev, 0u);
 		break;
 
@@ -945,8 +1141,123 @@ static int handle_control(void *args)
 		e100_cmd_send_response(state->e100_dev, 0u);
 		break;
 
+	case CUSTOM_SET_RECORD_DMA_BLOCK_SIZE:
+		state->record_dma_block_size = command.data;
+		e100_cmd_send_response(state->e100_dev,
+				       e200_record_config_valid(state) ||
+				       state->record_length_bytes == 0u ? 0u : 1u);
+		break;
+
+	case CUSTOM_SET_RECORD_LENGTH_BYTES:
+		state->record_length_bytes = command.data;
+		e100_cmd_send_response(state->e100_dev,
+				       e200_record_config_valid(state) ? 0u : 1u);
+		break;
+
+	case CUSTOM_SET_RECORD_START:
+		if (command.data != 0u)
+			state->record_length_bytes = command.data;
+		ret = e200_record_start(state);
+		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_RECORD_DMA_READ_NEXT: {
+		uint32_t chunk_bytes = 0u;
+
+		ret = e200_record_dma_read_next(state, &chunk_bytes);
+		e100_cmd_send_response(state->e100_dev,
+				       ret == 0 ? chunk_bytes : command_status_to_response(ret));
+		break;
+	}
+
+	case CUSTOM_SET_REPLAY_LENGTH_BYTES:
+		state->replay_length_bytes = command.data;
+		state->replay_dma_offset = 0u;
+		state->replay_dma_last_bytes = 0u;
+		e100_cmd_send_response(state->e100_dev,
+				       e200_replay_config_valid(state) ? 0u : 1u);
+		break;
+
+	case CUSTOM_SET_REPLAY_START:
+		if (command.data != 0u)
+			state->replay_length_bytes = command.data;
+		ret = e200_replay_start(state);
+		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_REPLAY_STOP:
+		ret = axi_sdr_ctrl_set_replay_stop(state->sdr_ctrl);
+		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
 	default:
+		printf("Warning: unsupported control addr 0x%08x data 0x%08x cmd_id 0x%04x\n",
+		       command.addr, command.data, command.cmd_id);
 		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+	}
+
+	return 0;
+}
+
+static int handle_data(void *args)
+{
+	server_state_t *state = (server_state_t *)args;
+	commad_config_t command;
+	int ret;
+
+	ret = e100_data_wait_for_command(state->e100_dev, &command);
+	if (ret < 0)
+		return 0;
+
+	switch (command.addr) {
+	case CUSTOM_SET_RECORD_DMA_READ_NEXT: {
+		uint32_t chunk_bytes = 0u;
+		uint64_t chunk_offset = state->record_dma_offset;
+
+		ret = e200_record_dma_read_next(state, &chunk_bytes);
+		e100_data_send_response(state->e100_dev,
+					ret == 0 ? chunk_bytes : command_status_to_response(ret));
+		if (ret == 0 && chunk_bytes != 0u) {
+			ret = e100_udp_data_send_iq(state->e100_dev,
+						    (const void *)state->record_dma->s2mm_buffers,
+						    chunk_bytes, chunk_offset);
+			if (ret != 0)
+				fprintf(stderr, "record IQ UDP send failed\n");
+		}
+		break;
+	}
+
+	case CUSTOM_SET_REPLAY_LENGTH_BYTES:
+		state->replay_length_bytes = command.data;
+		state->replay_dma_offset = 0u;
+		state->replay_dma_last_bytes = 0u;
+		e100_data_send_response(state->e100_dev,
+					e200_replay_config_valid(state) ? 0u : 1u);
+		break;
+
+	case CUSTOM_SET_REPLAY_START:
+		if (command.data != 0u)
+			state->replay_length_bytes = command.data;
+		ret = e200_replay_start(state);
+		e100_data_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_REPLAY_STOP:
+		ret = axi_sdr_ctrl_set_replay_stop(state->sdr_ctrl);
+		e100_data_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_REPLAY_DMA_WRITE_NEXT:
+		ret = e200_replay_dma_write_next(state, command.data);
+		e100_data_send_response(state->e100_dev,
+					ret == 0 ? command.data : command_status_to_response(ret));
+		break;
+
+	default:
+		printf("Warning: unsupported data port addr 0x%08x data 0x%08x cmd_id 0x%04x\n",
+		       command.addr, command.data, command.cmd_id);
+		e100_data_send_response(state->e100_dev, 0u);
 		break;
 	}
 

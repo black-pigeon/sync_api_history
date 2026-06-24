@@ -120,8 +120,7 @@ public:
 
     void enable_xfft(const size_t fft_point) override
     {
-        _local_port->poke32(SET_XFFT_ENABLE_ADDR, 1);
-        _local_port->poke32(SET_XFFT_FFT_LEN, fft_point);
+        (void)fft_point;
     }
     //比较关键的一个函数
     size_t set_recv_param(uint8_t rx_mode,

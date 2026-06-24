@@ -68,6 +68,12 @@ void local_ctrl::poke32(uint32_t addr, uint32_t data, double ack_timeout) {
     wait_for_ack(false, ack_timeout);
 }
 
+uint64_t local_ctrl::poke32_ack_value(uint32_t addr, uint32_t data, double ack_timeout) {
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+    send_pkt64(addr, data);
+    return wait_for_ack(true, ack_timeout);
+}
+
 void local_ctrl::poke64(uint32_t addr, uint64_t data) {
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
     send_pkt64(addr, data);

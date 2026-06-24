@@ -22,6 +22,7 @@
 #include "uhd/transport/bounded_buffer.hpp"
 #include "uhd/utils/tasks.hpp"
 #include <boost/assign.hpp>
+#include "../../driver/IQTAXI/iqtaxi_udp_impl.hpp"
 #include "../../driver/E100/e100_impl.hpp"
 #include "../../driver/E200/e200_impl.hpp"
 #include "../../../include/sdr/api/Device.hpp"
@@ -111,7 +112,7 @@ private:
         NONE     = 3,
         UNKNOWN  = 4
     } _time_source;
-    std::shared_ptr<E100Impl> e100_device;
+    std::shared_ptr<IqtaxiUdpImpl> iqtaxi_device;
     const DeviceProfile* _profile = &e100_udp_profile();
     // controllers
     std::weak_ptr<uhd::rx_streamer> _rx_streamer;

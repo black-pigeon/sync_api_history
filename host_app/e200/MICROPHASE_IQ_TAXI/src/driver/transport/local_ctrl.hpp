@@ -49,6 +49,7 @@ public:
 
     void poke32(uint32_t addr,uint32_t data);
     void poke32(uint32_t addr,uint32_t data,double ack_timeout);
+    uint64_t poke32_ack_value(uint32_t addr,uint32_t data,double ack_timeout);
     void poke64(uint32_t addr,uint64_t data);
     void poke64(uint32_t addr,uint64_t data,double ack_timeout);
     uint32_t peek32(uint32_t addr);

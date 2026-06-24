@@ -15,7 +15,6 @@
 
 
 #define CUSTOM_SET_CMD_PORT                 0x0404
-#define CUSTOM_SET_DATA_PORT                0x0405
 
 #define CUSTOM_SET_RX_CH1_GAIN_ADDR             0x0000
 /* 0x0001 reserved: RX_CH2 gain on dual-channel variants */
@@ -58,27 +57,27 @@
 #define CUSTOM_SET_TX_SAMPLES_PER_PACKET        0x001e
 #define CUSTOM_SET_TX_SOURCE_SEL                0x001f
 #define CUSTOM_SET_TX_IGNORE_TIMESTAMPS         0x0020
-#define CUSTOM_SET_TX_NOISE_CFG_START_IDX       0x0021
-#define CUSTOM_SET_TX_NOISE_CFG_STOP_IDX        0x0022
-#define CUSTOM_SET_TX_DDS_CTRL_WORD             0x0023
 
 #define CUSTOM_SET_SWAP_IQ                      0x0024
-#define CUSTOM_SET_START_TX                     0x0025
-#define CUSTOM_SET_STOP_TX                      0x0026
-
-#define CUSTOM_SET_XFFT_ENABLE_ADDR             0x0027
-#define CUSTOM_SET_XFFT_OVERLAP_ADDR            0x0028
-#define CUSTOM_SET_XFFT_FFT_LEN                 0x0029
 
 #define CUSTOM_SET_TIME_SYNC                    0x002A
-#define CUSTOM_SET_RF_FRONT_DSA_ATT             0x002B
 #define CUSTOM_SET_SAMPLE_RATE_DY               0x002C
 #define CUSTOM_SET_DMA_MODE                     0x002D
-#define CUSTOM_SET_LVDS_IF_RST                  0x002E
 #define CUSTOM_SET_RX_CH1_LO_FREQ_ADDR          0x0031
 #define CUSTOM_SET_TX_CH1_LO_FREQ_ADDR          0x0032
 #define CUSTOM_SET_VITA_TIMESTAMP_ADDR          0x0033
 #define CUSTOM_SET_TX_TIMESTAMP_ADDR            0x0034
+
+/* E200 IQ record control. The record data path is E200-specific and is kept
+ * separate from the normal IQTAXI stream control commands. */
+#define CUSTOM_SET_RECORD_DMA_BLOCK_SIZE        0x0035
+#define CUSTOM_SET_RECORD_LENGTH_BYTES          0x0036
+#define CUSTOM_SET_RECORD_START                 0x0037
+#define CUSTOM_SET_RECORD_DMA_READ_NEXT         0x0038
+#define CUSTOM_SET_REPLAY_LENGTH_BYTES          0x0039
+#define CUSTOM_SET_REPLAY_START                 0x003a
+#define CUSTOM_SET_REPLAY_STOP                  0x003b
+#define CUSTOM_SET_REPLAY_DMA_WRITE_NEXT        0x003c
 
 
 
@@ -115,11 +114,21 @@
 #define CUSTOM_RB_GET_VITA_TIME_LAST_PPS_ADDR   0x0011
 
 #define CUSTOM_RB_GET_RX_PACKET                 0x0012
-#define CUSTOM_RB_XFFT_ONE_BLOCK_ADDR           0x0013
-#define CUSTOM_RB_TX_STREAM_BUFFER_STATUS       0x0014
+#define CUSTOM_RB_GET_RECORD_STATUS             0x0015
+#define CUSTOM_RB_GET_RECORD_LENGTH_BYTES       0x0016
+#define CUSTOM_RB_GET_RECORD_DMA_BLOCK_SIZE     0x0017
+#define CUSTOM_RB_GET_RECORD_TRANSFERED_LEN     0x0018
+#define CUSTOM_RB_GET_RECORD_DMA_OFFSET         0x0019
+#define CUSTOM_RB_GET_RECORD_DMA_LAST_BYTES     0x001a
+#define CUSTOM_RB_GET_REPLAY_LENGTH_BYTES       0x001b
+#define CUSTOM_RB_GET_REPLAY_DMA_OFFSET         0x001c
+#define CUSTOM_RB_GET_REPLAY_DMA_LAST_BYTES     0x001d
 
 #define MAX_TX_BULK_SIZE (8192*4)
 #define MIN(x, y)  ((x < y)?x:y)
+#define E100_PACKET_HEADER_BYTES 16u
+#define E100_CONTROL_FRAME_BYTES 32u
+#define E100_IQ_UDP_BYTES 1472u
 
 
 typedef struct commad_config{
@@ -194,6 +203,8 @@ int32_t e100_exit(e100_manager * manager);
 
 int32_t e100_udp_stream_send_packet(e100_manager * manager, uint8_t * buf, uint32_t buffer_len_bytes, bool timestamping_enabled);
 int32_t e100_udp_stream_recv_packet(e100_manager * manager, uint8_t * buf, uint32_t buffer_len_bytes, bool timestamping_enabled);
+int32_t e100_udp_data_send_iq(e100_manager *manager, const void *buf, uint32_t len, uint64_t seqno);
+int32_t e100_udp_data_recv_iq(e100_manager *manager, void *buf, uint32_t len, uint64_t *seqno);
 
 int32_t e100_udp_stream_send_packet1(e100_manager * manager, uint8_t * buf, uint32_t buffer_len_bytes, bool timestamping_enabled);
 int32_t e100_udp_stream_recv_packet1(e100_manager * manager, uint8_t * buf, uint32_t buffer_len_bytes, bool timestamping_enabled);

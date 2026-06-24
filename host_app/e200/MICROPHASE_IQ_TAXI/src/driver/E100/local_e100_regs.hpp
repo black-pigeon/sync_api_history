@@ -64,6 +64,10 @@ namespace e100{
     constexpr uint32_t CUSTOM_SET_TX_CH1_LO_FREQ_ADDR         =  0x0032;
     constexpr uint32_t CUSTOM_SET_VITA_TIMESTAMP_ADDR         =  0x0033;
     constexpr uint32_t CUSTOM_SET_TX_TIMESTAMP_ADDR           =  0x0034;
+    constexpr uint32_t CUSTOM_SET_RECORD_DMA_BLOCK_SIZE       =  0x0035;
+    constexpr uint32_t CUSTOM_SET_RECORD_LENGTH_BYTES         =  0x0036;
+    constexpr uint32_t CUSTOM_SET_RECORD_START                =  0x0037;
+    constexpr uint32_t CUSTOM_SET_RECORD_DMA_READ_NEXT        =  0x0038;
  
     constexpr uint32_t CUSTOM_SET_RB_ADDR                     =  0x0030;
  
@@ -93,6 +97,12 @@ namespace e100{
     constexpr uint32_t CUSTOM_RB_GET_RX_PACKET                =  0x0012;
     constexpr uint32_t CUSTOM_RB_XFFT_ONE_BLOCK_ADDR          =  0x0013;
     constexpr uint32_t CUSTOM_RB_TX_STREAM_BUFFER_STATUS      =  0x0014;
+    constexpr uint32_t CUSTOM_RB_GET_RECORD_STATUS            =  0x0015;
+    constexpr uint32_t CUSTOM_RB_GET_RECORD_LENGTH_BYTES      =  0x0016;
+    constexpr uint32_t CUSTOM_RB_GET_RECORD_DMA_BLOCK_SIZE    =  0x0017;
+    constexpr uint32_t CUSTOM_RB_GET_RECORD_TRANSFERED_LEN    =  0x0018;
+    constexpr uint32_t CUSTOM_RB_GET_RECORD_DMA_OFFSET        =  0x0019;
+    constexpr uint32_t CUSTOM_RB_GET_RECORD_DMA_LAST_BYTES    =  0x001a;
 
     constexpr uint32_t CUSTOM_SR_CORE_SPI      = 0x1100+8;
     constexpr uint32_t CUSTOM_SR_CORE_MISC     = 0x1100+16;
