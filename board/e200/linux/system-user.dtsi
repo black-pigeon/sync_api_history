@@ -3,7 +3,7 @@
 	compatible = "microphase,antsdr-e200", "xlnx,zynq-7000";
 
 	chosen {
-		bootargs = "console=ttyPS0,115200 earlycon=cdns,mmio,0xe0000000 root=/dev/ram rw";
+		bootargs = "console=ttyPS0,115200 earlycon=cdns,mmio,0xe0000000 root=/dev/ram rw mem=256M";
 		stdout-path = "serial0:115200n8";
 	};
 
@@ -14,6 +14,11 @@
 		mmc0 = &sdhci0;
 		spi0 = &spi0;
 		i2c0 = &i2c0;
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x10000000>;
 	};
 };
 

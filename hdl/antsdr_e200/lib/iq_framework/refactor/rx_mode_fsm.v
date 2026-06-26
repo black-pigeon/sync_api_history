@@ -34,11 +34,15 @@ module rx_mode_fsm (
     reg [2:0] state = S_IDLE;
     reg [63:0] sync_target = 64'd0;
     reg sync_valid = 1'b0;
+    reg stream_start_pending = 1'b0;
+    reg capture_one_block_pending = 1'b0;
     wire [63:0] sync_compare_target = rx_sync_timestamp_strobe ? rx_sync_timestamp : sync_target;
     wire sync_compare_valid = rx_sync_timestamp_strobe ? 1'b1 : sync_valid;
     wire sync_reached = (sync_compare_target == 64'd0) ? 1'b1 :
                         (vita_time_cpack >= (sync_compare_target - 64'd1));
     wire sync_fire = sync_compare_valid && sync_reached;
+    wire stream_start_ready = stream_start || stream_start_pending;
+    wire capture_one_block_ready = capture_one_block || capture_one_block_pending;
 
     assign mode_idle = (state == S_IDLE);
 
@@ -47,32 +51,48 @@ module rx_mode_fsm (
             state <= S_IDLE;
             sync_target <= 64'd0;
             sync_valid <= 1'b0;
+            stream_start_pending <= 1'b0;
+            capture_one_block_pending <= 1'b0;
         end else begin
             if (rx_sync_timestamp_strobe) begin
                 sync_target <= rx_sync_timestamp;
                 sync_valid <= 1'b1;
             end
 
-            if (mode_exit) begin
+            if (stream_start && state != S_STREAM) begin
+                stream_start_pending <= 1'b1;
+            end
+
+            if (capture_one_block && state != S_PACKET) begin
+                capture_one_block_pending <= 1'b1;
+            end
+
+            if (rx_mode_strobe && rx_mode == STREAM_MODE) begin
+                state <= S_WAIT_STREAM;
+                sync_valid <= 1'b0;
+                capture_one_block_pending <= 1'b0;
+            end else if (rx_mode_strobe && rx_mode == PACKET_MODE) begin
+                state <= S_WAIT_PACKET;
+                sync_valid <= 1'b0;
+                stream_start_pending <= 1'b0;
+            end else if (rx_mode_strobe && rx_mode == SYNC_MODE) begin
+                state <= S_WAIT_SYNC;
+                stream_start_pending <= 1'b0;
+                capture_one_block_pending <= 1'b0;
+            end else if (mode_exit) begin
                 state <= S_IDLE;
                 sync_valid <= 1'b0;
+                stream_start_pending <= 1'b0;
+                capture_one_block_pending <= 1'b0;
             end else begin
                 case (state)
                     S_IDLE: begin
-                        if (rx_mode_strobe && rx_mode == STREAM_MODE) begin
-                            state <= S_WAIT_STREAM;
-                            sync_valid <= 1'b0;
-                        end else if (rx_mode_strobe && rx_mode == PACKET_MODE) begin
-                            state <= S_WAIT_PACKET;
-                            sync_valid <= 1'b0;
-                        end else if (rx_mode_strobe && rx_mode == SYNC_MODE) begin
-                            state <= S_WAIT_SYNC;
-                        end
                     end
 
                     S_WAIT_STREAM: begin
-                        if (stream_start) begin
+                        if (stream_start_ready) begin
                             state <= S_STREAM;
+                            stream_start_pending <= 1'b0;
                         end
                     end
 
@@ -80,8 +100,9 @@ module rx_mode_fsm (
                     end
 
                     S_WAIT_PACKET: begin
-                        if (capture_one_block) begin
+                        if (capture_one_block_ready) begin
                             state <= S_PACKET;
+                            capture_one_block_pending <= 1'b0;
                         end
                     end
 
@@ -120,8 +141,8 @@ module rx_mode_fsm (
         case (state)
             S_WAIT_STREAM: begin
                 current_mode = STREAM_MODE;
-                request_active = stream_start;
-                request_start = stream_start;
+                request_active = stream_start_ready;
+                request_start = stream_start_ready;
             end
             S_STREAM: begin
                 current_mode = STREAM_MODE;
@@ -130,8 +151,8 @@ module rx_mode_fsm (
             end
             S_WAIT_PACKET: begin
                 current_mode = PACKET_MODE;
-                request_active = capture_one_block;
-                request_start = capture_one_block;
+                request_active = capture_one_block_ready;
+                request_start = capture_one_block_ready;
             end
             S_PACKET: begin
                 current_mode = PACKET_MODE;

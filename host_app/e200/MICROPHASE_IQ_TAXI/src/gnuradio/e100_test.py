@@ -73,7 +73,7 @@ class e100_test(gr.top_block, Qt.QWidget):
         # Variables
         ##################################################
         self.tx_att = tx_att = 10
-        self.samp_rate = samp_rate = 7.68e6
+        self.samp_rate = samp_rate = 15.36e6
         self.rx_gain = rx_gain = 0
         self.lo_freq = lo_freq = 1000e6
         self.bb_freq = bb_freq = 100e3

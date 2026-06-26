@@ -11,7 +11,8 @@ module rx_framer_fifo64 (
     output wire [63:0] rd_data,
     output wire        full,
     output wire        almost_full,
-    output wire        empty
+    output wire        empty,
+    output wire [5:0]  usedw
 );
     rx_simple_fifo #(
         .DATA_WIDTH(64),
@@ -28,7 +29,7 @@ module rx_framer_fifo64 (
         .full(full),
         .almost_full(almost_full),
         .empty(empty),
-        .usedw()
+        .usedw(usedw)
     );
 endmodule
 

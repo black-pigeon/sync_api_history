@@ -424,6 +424,9 @@ module e200_iqtaxi(
     wire               [  15: 0]        replay_sample_i             ;
     wire               [  15: 0]        replay_sample_q             ;
     wire                                replay_sample_valid         ;
+    wire               [  15: 0]        tx_dac0_i                  ;
+    wire               [  15: 0]        tx_dac0_q                  ;
+    wire                                tx_dac_valid               ;
 
     wire                                bus_rst_n                   ;
     wire                                radio_clk                   ;
@@ -567,6 +570,22 @@ module e200_iqtaxi(
         .srstn_out                         ( record_replay_dma_rst_n   )
     );
 
+    tx_dac0_replay_mux u_tx_dac0_replay_mux (
+        .clk                                ( radio_clk                   ),
+        .rst                                ( radio_rst | ~record_replay_dma_rst_n),
+        .replay_start                       ( replay_start                ),
+        .replay_stop                        ( replay_stop                 ),
+        .replay_i                           ( replay_sample_i             ),
+        .replay_q                           ( replay_sample_q             ),
+        .replay_valid                       ( replay_sample_valid         ),
+        .uoe_i                              ( ch0_dac_i                   ),
+        .uoe_q                              ( ch0_dac_q                   ),
+        .uoe_valid                          ( ch0_dac_valid               ),
+        .tx_i                               ( tx_dac0_i                   ),
+        .tx_q                               ( tx_dac0_q                   ),
+        .tx_valid                           ( tx_dac_valid                )
+    );
+
     ad9361_iq_clock_convert #(
         .RADIO_CLK_DIV4(1)
     ) u_ad9361_iq_clock_convert (
@@ -589,11 +608,11 @@ module e200_iqtaxi(
         .sample_rx_ext_i1(sample_ext_i1),
         .sample_rx_ext_q1(sample_ext_q1),
         .sample_rx_ext_valid(sample_ext_valid),
-        .sample_tx_ext_i0(replay_sample_i),
-        .sample_tx_ext_q0(replay_sample_q),
+        .sample_tx_ext_i0(tx_dac0_i),
+        .sample_tx_ext_q0(tx_dac0_q),
         .sample_tx_ext_i1(ch1_dac_i),
         .sample_tx_ext_q1(ch1_dac_q),
-        .sample_tx_ext_valid(replay_sample_valid)
+        .sample_tx_ext_valid(tx_dac_valid)
     );
 
     // ch0_dac_valid is produced by the TX deframer/upack chain, following the
@@ -736,9 +755,6 @@ module e200_iqtaxi(
         .tx_i0                              ( replay_sample_i             ),
         .tx_q0                              ( replay_sample_q             ),
         .tx_valid                           ( replay_sample_valid         ),
-        .tx_iio_valid                       ( ch0_dac_data_valid          ),
-        .tx_iio_i0                          ( ch0_dac_i                   ),
-        .tx_iio_q0                          ( ch0_dac_q                   ),
         .replay_len                         ( replay_len                  ),
         .replay_start                       ( replay_start                ),
         .replay_stop                        ( replay_stop                 ),
@@ -908,6 +924,48 @@ module e200_iqtaxi(
         .fc_tlast                           (fc_tlast                  ),
         .fc_tready                          (fc_tready                 ) 
     );
+
+`ifndef SIMULATION
+    generate
+        if (1) begin : gen_ila_uoe_rx_path
+            ila_0 u_ila_uoe_rx_path (
+                .clk(bus_clk),
+                .probe0({
+                    eth_rx_rst_n,
+                    capture_one_block,
+                    rx_mode_strobe,
+                    mode_exit,
+                    stream_start,
+                    bus_rst,
+                    fc_tdata[7:0],
+                    buffer_used[15:0],
+                    rx_v2x_tuser,
+                    v2x_tready_x,
+                    v2x_tvalid_x,
+                    v2x_tlast_x,
+                    rx_v2x_tready,
+                    rx_v2x_tvalid,
+                    rx_v2x_tlast,
+                    rx_tready,
+                    rx_tvalid,
+                    rx_tlast,
+                    rx_iq_tready,
+                    rx_iq_tvalid,
+                    rx_iq_tlast,
+                    iq_frame_rx_tready,
+                    iq_frame_rx_tvalid,
+                    iq_frame_rx_tlast,
+                    fc_tready,
+                    fc_tvalid,
+                    fc_tlast,
+                    rx_v2x_tdata,
+                    rx_tdata,
+                    iq_frame_rx_tdata
+                })
+            );
+        end
+    endgenerate
+`endif
 
     //====================================================
     //deepfifo

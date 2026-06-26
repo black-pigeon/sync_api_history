@@ -205,6 +205,7 @@ int32_t e100_udp_stream_send_packet(e100_manager * manager, uint8_t * buf, uint3
 int32_t e100_udp_stream_recv_packet(e100_manager * manager, uint8_t * buf, uint32_t buffer_len_bytes, bool timestamping_enabled);
 int32_t e100_udp_data_send_iq(e100_manager *manager, const void *buf, uint32_t len, uint64_t seqno);
 int32_t e100_udp_data_recv_iq(e100_manager *manager, void *buf, uint32_t len, uint64_t *seqno);
+int32_t e100_udp_data_drain_iq_hello(e100_manager *manager);
 
 int32_t e100_udp_stream_send_packet1(e100_manager * manager, uint8_t * buf, uint32_t buffer_len_bytes, bool timestamping_enabled);
 int32_t e100_udp_stream_recv_packet1(e100_manager * manager, uint8_t * buf, uint32_t buffer_len_bytes, bool timestamping_enabled);

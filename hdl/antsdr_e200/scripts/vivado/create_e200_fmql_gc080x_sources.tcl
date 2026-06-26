@@ -398,6 +398,7 @@ set e200_source_rel_files [list \
   "src/e200_iqtaxi.v" \
   "src/top/b200_core.v" \
   "src/top/b205_ref_pll.v" \
+  "src/tx_dac0_replay_mux.v" \
   "src/tx_valid_gen.v" \
 ]
 

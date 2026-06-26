@@ -99,7 +99,7 @@ blocks:
   id: variable
   parameters:
     comment: ''
-    value: 7.68e6
+    value: 15.36e6
   states:
     bus_sink: false
     bus_source: false
@@ -168,7 +168,7 @@ blocks:
     bus_sink: false
     bus_source: false
     bus_structure: null
-    coordinate: [320, 300.0]
+    coordinate: [552, 300.0]
     rotation: 0
     state: true
 - name: iqtaxi_tx_sink_0
@@ -189,7 +189,7 @@ blocks:
     bus_sink: false
     bus_source: false
     bus_structure: null
-    coordinate: [944, 480.0]
+    coordinate: [976, 472.0]
     rotation: 0
     state: true
 - name: qtgui_sink_x_0
@@ -218,7 +218,7 @@ blocks:
     bus_sink: false
     bus_source: false
     bus_structure: null
-    coordinate: [672, 280.0]
+    coordinate: [976, 308.0]
     rotation: 0
     state: true
 

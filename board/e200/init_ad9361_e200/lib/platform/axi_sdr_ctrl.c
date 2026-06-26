@@ -417,13 +417,12 @@ int axi_sdr_ctrl_set_replay_start(axi_sdr_ctrl *device, uint32_t len)
 {
     // Set replay length
     axi_sdr_ctrl_poke(device, SET_REPLAY_LEN, len);
+    axi_sdr_ctrl_poke(device, SET_REPLAY_STOP, 0);
     axi_sdr_ctrl_poke(device, SET_REPLAY_START, 0);
-    usleep(100);
-
+    usleep(50);
     // Start replay (pulse high)
     axi_sdr_ctrl_poke(device, SET_REPLAY_START, 1);
-    usleep(100);
-
+    usleep(50);
     // Stop replay (pulse low)
     axi_sdr_ctrl_poke(device, SET_REPLAY_START, 0);
 
@@ -432,7 +431,11 @@ int axi_sdr_ctrl_set_replay_start(axi_sdr_ctrl *device, uint32_t len)
 
 int axi_sdr_ctrl_set_replay_stop(axi_sdr_ctrl *device)
 {
+    axi_sdr_ctrl_poke(device, SET_REPLAY_STOP, 0);
+    usleep(50);
     axi_sdr_ctrl_poke(device, SET_REPLAY_STOP, 1);
+    usleep(50);
+    axi_sdr_ctrl_poke(device, SET_REPLAY_STOP, 0);
     return 0;
 }
 
@@ -449,12 +452,12 @@ int axi_sdr_ctrl_set_capture_start(axi_sdr_ctrl *device, uint32_t len, uint32_t 
     axi_sdr_ctrl_poke(device, SET_DMA_BLOCK_SIZE, size);
     // Initialize capture start to low
     axi_sdr_ctrl_poke(device, SET_CAPTURE_START, 0);
-    usleep(100);
+    usleep(50);
     // Start capture (pulse high)
     axi_sdr_ctrl_poke(device, SET_CAPTURE_START, 1);
-    usleep(100);
+    usleep(50);
     // Stop capture (pulse low)
-    // axi_sdr_ctrl_poke(device, SET_CAPTURE_START, 0);
+    axi_sdr_ctrl_poke(device, SET_CAPTURE_START, 0);
     return 0;
 }
 

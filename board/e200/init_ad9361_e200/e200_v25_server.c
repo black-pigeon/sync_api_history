@@ -34,10 +34,12 @@
 #define DEFAULT_RX_LO_HZ 2400000000ULL
 #define DEFAULT_TX_LO_HZ 2400000000ULL
 #define DEFAULT_SAMPLE_RATE_HZ 30720000u
+#define E200_FIR_SWITCH_BRIDGE_SAMPLE_RATE_HZ DEFAULT_SAMPLE_RATE_HZ
 #define DEFAULT_BANDWIDTH_HZ 18000000u
 #define DEFAULT_RX_GAIN_DB 20u
 #define DEFAULT_TX_ATTEN_DB 10u
 #define E200_RX_GAIN_MAX_DB 73u
+#define E200_RF_CLK_MAX_LOW_RATE_DIV 12u
 #define E200_MAX_SAMPLE_BYTES_PER_PACKET 1456u
 #define DEFAULT_MAX_SAMPLE_BYTES_PER_PACKET E200_MAX_SAMPLE_BYTES_PER_PACKET
 #define DEFAULT_RECORD_DMA_BLOCK_SIZE (4u * 1024u * 1024u)
@@ -55,6 +57,7 @@ typedef struct e200_rf {
 	uint32_t bandwidth;
 	uint32_t rx_gain;
 	uint32_t tx_atten;
+	uint32_t fir_intdec;
 	short agc_mode;
 } e200_rf_t;
 
@@ -124,6 +127,49 @@ static int handle_control(void *args);
 static int handle_data(void *args);
 static int handle_discovery(void *args);
 static void signal_handler(int signum);
+
+static uint32_t div_round_up_u32(uint32_t dividend, uint32_t divisor)
+{
+	return (dividend + divisor - 1u) / divisor;
+}
+
+static const int16_t e200_lpf_2msps_tx_coef[128] = {
+	  -538,    702,   -880,    745,   -465,    641,   -126,    519,
+	   -65,    246,   -231,    -54,   -345,   -106,   -162,    160,
+	   201,    425,    325,    290,    -15,   -205,   -480,   -503,
+	  -462,   -154,    158,    538,    706,    719,    421,     -1,
+	  -530,   -890,  -1032,   -790,   -282,    425,   1040,   1403,
+	  1295,    748,   -159,  -1110,  -1825,  -1983,  -1484,   -369,
+	  1035,   2319,   2984,   2716,   1407,   -673,  -2990,  -4770,
+	 -5272,  -3921,   -554,   4546,  10623,  16635,  21447,  24123,
+	 24123,  21447,  16635,  10623,   4546,   -554,  -3921,  -5272,
+	 -4770,  -2990,   -673,   1407,   2716,   2984,   2319,   1035,
+	  -369,  -1484,  -1983,  -1825,  -1110,   -159,    748,   1295,
+	  1403,   1040,    425,   -282,   -790,  -1032,   -890,   -530,
+	    -1,    421,    719,    706,    538,    158,   -154,   -462,
+	  -503,   -480,   -205,    -15,    290,    325,    425,    201,
+	   160,   -162,   -106,   -345,    -54,   -231,    246,    -65,
+	   519,   -126,    641,   -465,    745,   -880,    702,   -538
+};
+
+static const int16_t e200_lpf_2msps_rx_coef[128] = {
+	  -298,   -441,    910,  -1640,   1615,  -1363,   1368,   -802,
+	   947,   -589,    451,   -628,     86,   -557,     99,   -192,
+	   402,    202,    540,    180,    193,   -290,   -356,   -643,
+	  -440,   -327,    161,    433,    789,    729,    573,     43,
+	  -430,   -936,  -1063,   -936,   -368,    312,   1052,   1438,
+	  1441,    869,    -23,  -1088,  -1859,  -2136,  -1644,   -542,
+	   973,   2345,   3151,   2933,   1644,   -543,  -2993,  -4969,
+	 -5603,  -4330,   -901,   4359,  10697,  16985,  22043,  24855,
+	 24855,  22043,  16985,  10697,   4359,   -901,  -4330,  -5603,
+	 -4969,  -2993,   -543,   1644,   2933,   3151,   2345,    973,
+	  -542,  -1644,  -2136,  -1859,  -1088,    -23,    869,   1441,
+	  1438,   1052,    312,   -368,   -936,  -1063,   -936,   -430,
+	    43,    573,    729,    789,    433,    161,   -327,   -440,
+	  -643,   -356,   -290,    193,    180,    540,    202,    402,
+	  -192,     99,   -557,     86,   -628,    451,   -589,    947,
+	  -802,   1368,  -1363,   1615,  -1640,    910,   -441,   -298
+};
 
 static int check_step(const char *step, int ret)
 {
@@ -314,7 +360,7 @@ static uint32_t bandwidth_for_sample_rate(uint32_t sample_rate)
 	return (uint32_t)bw;
 }
 
-static int e200_rf_set_sample_rate(e200_rf_t *rf, uint32_t sample_rate)
+static int e200_rf_apply_sample_rate(e200_rf_t *rf, uint32_t sample_rate)
 {
 	int ret;
 	uint32_t bandwidth = bandwidth_for_sample_rate(sample_rate);
@@ -329,6 +375,111 @@ static int e200_rf_set_sample_rate(e200_rf_t *rf, uint32_t sample_rate)
 	}
 
 	return ret;
+}
+
+static uint32_t e200_fir_intdec_for_sample_rate(uint32_t sample_rate)
+{
+	const uint32_t min_no_fir = div_round_up_u32(
+		MIN_ADC_CLK, E200_RF_CLK_MAX_LOW_RATE_DIV);
+	const uint32_t min_fir4 = div_round_up_u32(
+		MIN_ADC_CLK, E200_RF_CLK_MAX_LOW_RATE_DIV * 4u);
+
+	if (sample_rate >= min_no_fir)
+		return 1u;
+	if (sample_rate >= min_fir4)
+		return 4u;
+
+	return 0u;
+}
+
+static int e200_rf_enable_fir_intdec(e200_rf_t *rf, uint32_t intdec,
+				     uint32_t sample_rate)
+{
+	AD9361_RXFIRConfig rx_fir = e200_rx_fir_config;
+	AD9361_TXFIRConfig tx_fir = e200_tx_fir_config;
+	int ret;
+
+	if (intdec != 2u && intdec != 4u)
+		return -EINVAL;
+	if (rf->fir_intdec == intdec && !rf->phy->bypass_rx_fir &&
+	    !rf->phy->bypass_tx_fir)
+		return 0;
+
+	rx_fir.rx_dec = intdec;
+	rx_fir.rx_gain = -12;
+	rx_fir.rx_coef_size = 128;
+	rx_fir.rx_bandwidth = bandwidth_for_sample_rate(sample_rate);
+	memcpy(rx_fir.rx_coef, e200_lpf_2msps_rx_coef, sizeof(rx_fir.rx_coef));
+
+	tx_fir.tx_int = intdec;
+	tx_fir.tx_gain = 0;
+	tx_fir.tx_coef_size = 128;
+	tx_fir.tx_bandwidth = bandwidth_for_sample_rate(sample_rate);
+	memcpy(tx_fir.tx_coef, e200_lpf_2msps_tx_coef, sizeof(tx_fir.tx_coef));
+
+	ret = ad9361_trx_load_enable_fir(rf->phy, rx_fir, tx_fir);
+	if (ret == 0) {
+		rf->fir_intdec = intdec;
+		printf("AD9361 FIR enabled: RX decimation=%u TX interpolation=%u\n",
+		       intdec, intdec);
+	}
+
+	return ret;
+}
+
+static int e200_rf_disable_fir(e200_rf_t *rf)
+{
+	int ret;
+
+	if (rf->fir_intdec == 1u && rf->phy->bypass_rx_fir &&
+	    rf->phy->bypass_tx_fir)
+		return 0;
+
+	ret = ad9361_set_trx_fir_en_dis(rf->phy, 0);
+	if (ret == 0) {
+		rf->fir_intdec = 1u;
+		printf("AD9361 FIR bypassed\n");
+	}
+
+	return ret;
+}
+
+static int e200_rf_set_sample_rate(e200_rf_t *rf, uint32_t sample_rate)
+{
+	int ret;
+	uint32_t fir_intdec = e200_fir_intdec_for_sample_rate(sample_rate);
+
+	if (fir_intdec == 0u) {
+		fprintf(stderr,
+			"sample rate %u is below AD9361 clock-chain limit\n",
+			sample_rate);
+		return -EINVAL;
+	}
+
+	if (fir_intdec > 1u) {
+		if (rf->fir_intdec == 1u &&
+		    rf->sample_rate > E200_FIR_SWITCH_BRIDGE_SAMPLE_RATE_HZ) {
+			ret = e200_rf_apply_sample_rate(
+				rf, E200_FIR_SWITCH_BRIDGE_SAMPLE_RATE_HZ);
+			if (ret != 0)
+				return ret;
+		}
+
+		ret = e200_rf_enable_fir_intdec(rf, fir_intdec, sample_rate);
+		if (ret != 0)
+			return ret;
+	} else if (rf->fir_intdec > 1u) {
+		ret = e200_rf_apply_sample_rate(
+			rf, E200_FIR_SWITCH_BRIDGE_SAMPLE_RATE_HZ);
+		if (ret != 0)
+			return ret;
+
+		ret = e200_rf_disable_fir(rf);
+		if (ret != 0)
+			return ret;
+	}
+
+	return e200_rf_apply_sample_rate(rf, sample_rate);
 }
 
 static int e200_rf_get_rssi(e200_rf_t *rf, uint32_t *rssi_out)
@@ -392,6 +543,7 @@ static int e200_rf_init(e200_rf_t *rf)
 
 	rf->sample_rate = DEFAULT_SAMPLE_RATE_HZ;
 	rf->bandwidth = DEFAULT_BANDWIDTH_HZ;
+	rf->fir_intdec = 1u;
 	return 0;
 }
 
@@ -523,8 +675,14 @@ static bool e200_replay_config_valid(const server_state_t *state)
 
 static int e200_replay_start(server_state_t *state)
 {
+	int ret;
+
 	if (!e200_replay_config_valid(state))
 		return -1;
+
+	ret = axi_sdr_ctrl_set_replay_stop(state->sdr_ctrl);
+	if (ret != 0)
+		return ret;
 
 	state->replay_dma_offset = 0u;
 	state->replay_dma_last_bytes = 0u;
@@ -551,11 +709,14 @@ static int e200_replay_dma_write_next(server_state_t *state, uint32_t chunk_byte
 	ret = e100_udp_data_recv_iq(state->e100_dev,
 				    (void *)state->record_dma->mm2s_buffers,
 				    chunk_bytes, &seqno);
-	if (ret != 0)
+	if (ret != 0) {
+		fprintf(stderr, "replay IQ UDP recv failed: %d\n", ret);
 		return ret;
+	}
 
 	ret = axi_dma_control_mm2s_transfer(state->record_dma, chunk_bytes);
 	if (ret != 0) {
+		fprintf(stderr, "replay MM2S DMA transfer failed: %d\n", ret);
 		(void)axi_dma_control_reset(state->record_dma);
 		return ret;
 	}
@@ -739,18 +900,6 @@ int main(void)
 	epoll_event.data.ptr = handle_control;
 	if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, e100_dev.sockfd_cmd, &epoll_event) < 0) {
 		perror("epoll_ctl");
-		close(epoll_fd);
-		if (record_dma_ready)
-			axi_dma_control_exit(&record_dma);
-		e100_exit(&e100_dev);
-		axi_sdr_ctrl_exit(&sdr_ctrl);
-		return 1;
-	}
-
-	epoll_event.events = EPOLLIN;
-	epoll_event.data.ptr = handle_data;
-	if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, e100_dev.sockfd_data, &epoll_event) < 0) {
-		perror("epoll_ctl data");
 		close(epoll_fd);
 		if (record_dma_ready)
 			axi_dma_control_exit(&record_dma);
@@ -1163,10 +1312,19 @@ static int handle_control(void *args)
 
 	case CUSTOM_SET_RECORD_DMA_READ_NEXT: {
 		uint32_t chunk_bytes = 0u;
+		uint64_t chunk_offset = state->record_dma_offset;
 
 		ret = e200_record_dma_read_next(state, &chunk_bytes);
 		e100_cmd_send_response(state->e100_dev,
 				       ret == 0 ? chunk_bytes : command_status_to_response(ret));
+		if (ret == 0 && chunk_bytes != 0u) {
+			(void)e100_udp_data_drain_iq_hello(state->e100_dev);
+			ret = e100_udp_data_send_iq(state->e100_dev,
+						    (const void *)state->record_dma->s2mm_buffers,
+						    chunk_bytes, chunk_offset);
+			if (ret != 0)
+				fprintf(stderr, "record IQ UDP send failed\n");
+		}
 		break;
 	}
 
@@ -1188,6 +1346,12 @@ static int handle_control(void *args)
 	case CUSTOM_SET_REPLAY_STOP:
 		ret = axi_sdr_ctrl_set_replay_stop(state->sdr_ctrl);
 		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_REPLAY_DMA_WRITE_NEXT:
+		ret = e200_replay_dma_write_next(state, command.data);
+		e100_cmd_send_response(state->e100_dev,
+				       ret == 0 ? command.data : command_status_to_response(ret));
 		break;
 
 	default:

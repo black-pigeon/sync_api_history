@@ -30,15 +30,11 @@
 		input 	wire 	[3:0]		dma_tkeep		,
 
 
-	input	wire 				radio_clk 			,
-	input 	wire 				radio_rst 			,
-	output 	wire	[15:0]		tx_i0				,
-	output 	wire 	[15:0]		tx_q0				,
-	output 	wire 				tx_valid 			,
-
-	input 	wire 				tx_iio_valid		,
-	input 	wire 	[15:0]		tx_iio_i0			,
-	input 	wire 	[15:0]		tx_iio_q0			,
+		input	wire 				radio_clk 			,
+		input 	wire 				radio_rst 			,
+		output 	wire	[15:0]		tx_i0				,
+		output 	wire 	[15:0]		tx_q0				,
+		output 	wire 				tx_valid 			,
 
 		input 	wire 	[31:0]		replay_len 			,
 		input 	wire 				replay_start		,
@@ -128,11 +124,9 @@
 		end
 	end
 
-	assign tx_i0 = tx_path ? tx_cyclic_i : tx_iio_i0;
-	assign tx_q0 = tx_path ? tx_cyclic_q : tx_iio_q0;
-	// assign tx_i0 = tx_cyclic_i;
-	// assign tx_q0 = tx_cyclic_q;
-	assign tx_valid = tx_path ? tx_cyclic_valid : tx_iio_valid;
+	assign tx_i0 = tx_cyclic_i ;
+	assign tx_q0 = tx_cyclic_q ;
+	assign tx_valid = tx_cyclic_valid ;
 // Instantiation of Axi Bus Interface M00_AXI
 	axi_replay_sample_v1_0_M00_AXI # ( 
 		.C_M_TARGET_SLAVE_BASE_ADDR(C_M00_AXI_TARGET_SLAVE_BASE_ADDR),

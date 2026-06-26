@@ -1079,6 +1079,9 @@
 	always @( posedge S_AXI_ACLK )begin
 		if ( S_AXI_ARESETN == 1'b0 )begin
 			mode_exit <= 1'b0;
+		end else if (slv_reg_wren & ((axi_awaddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB]== 7'd15) ||
+									 (axi_awaddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB]== 7'd17))) begin
+			mode_exit <= 1'b0;
 		end else if (slv_reg_wren & (axi_awaddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB]== 7'd16)) begin
 			mode_exit <= 1'b1;
 		end else if(mode_exit && cnt_mode_exit == STROBE_MAX_CNT) begin
@@ -1088,6 +1091,9 @@
 
 	always @( posedge S_AXI_ACLK )begin
 		if ( S_AXI_ARESETN == 1'b0 )begin
+			cnt_mode_exit <= 'd0;
+		end else if (slv_reg_wren & ((axi_awaddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB]== 7'd15) ||
+									 (axi_awaddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB]== 7'd17))) begin
 			cnt_mode_exit <= 'd0;
 		end else if (mode_exit && cnt_mode_exit==STROBE_MAX_CNT) begin
 			cnt_mode_exit <= 'd0;

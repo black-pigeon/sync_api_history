@@ -68,6 +68,10 @@ namespace e100{
     constexpr uint32_t CUSTOM_SET_RECORD_LENGTH_BYTES         =  0x0036;
     constexpr uint32_t CUSTOM_SET_RECORD_START                =  0x0037;
     constexpr uint32_t CUSTOM_SET_RECORD_DMA_READ_NEXT        =  0x0038;
+    constexpr uint32_t CUSTOM_SET_REPLAY_LENGTH_BYTES         =  0x0039;
+    constexpr uint32_t CUSTOM_SET_REPLAY_START                =  0x003a;
+    constexpr uint32_t CUSTOM_SET_REPLAY_STOP                 =  0x003b;
+    constexpr uint32_t CUSTOM_SET_REPLAY_DMA_WRITE_NEXT       =  0x003c;
  
     constexpr uint32_t CUSTOM_SET_RB_ADDR                     =  0x0030;
  
@@ -103,6 +107,9 @@ namespace e100{
     constexpr uint32_t CUSTOM_RB_GET_RECORD_TRANSFERED_LEN    =  0x0018;
     constexpr uint32_t CUSTOM_RB_GET_RECORD_DMA_OFFSET        =  0x0019;
     constexpr uint32_t CUSTOM_RB_GET_RECORD_DMA_LAST_BYTES    =  0x001a;
+    constexpr uint32_t CUSTOM_RB_GET_REPLAY_LENGTH_BYTES      =  0x001b;
+    constexpr uint32_t CUSTOM_RB_GET_REPLAY_DMA_OFFSET        =  0x001c;
+    constexpr uint32_t CUSTOM_RB_GET_REPLAY_DMA_LAST_BYTES    =  0x001d;
 
     constexpr uint32_t CUSTOM_SR_CORE_SPI      = 0x1100+8;
     constexpr uint32_t CUSTOM_SR_CORE_MISC     = 0x1100+16;

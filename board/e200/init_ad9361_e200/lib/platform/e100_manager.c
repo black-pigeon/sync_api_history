@@ -31,6 +31,7 @@
 #define E100_FLAG_READ 0x01u
 #define E100_FLAG_WRITE 0x02u
 #define E100_DATA_SOCKET_TIMEOUT_US 1000000u
+#define E100_DATA_SEND_READY_RETRIES 5u
 
 
 void serialize_hdr(uint32_t * buf, e100_header_t *  hdr){
@@ -544,8 +545,10 @@ int32_t e100_udp_data_send_iq(e100_manager *manager, const void *buf,
     if (!manager || manager->sockfd_data < 0 || !buf || len == 0u)
         return -1;
     max_payload = manager->udp_packet_size - E100_PACKET_HEADER_BYTES;
-    if (max_payload == 0u || manager->client_data_addr.sin_family == 0)
+    if (max_payload == 0u || manager->client_data_addr.sin_family == 0) {
+        fprintf(stderr, "IQ UDP send has no registered data client\n");
         return -1;
+    }
 
     while (sent < len) {
         uint32_t hdr_words[4] = {0};
@@ -553,6 +556,7 @@ int32_t e100_udp_data_send_iq(e100_manager *manager, const void *buf,
         struct iovec iov[2];
         struct msghdr msg;
         uint32_t payload_bytes = len - sent;
+        uint32_t ready_retries = 0;
         ssize_t ret;
 
         if (payload_bytes > max_payload)
@@ -578,8 +582,13 @@ int32_t e100_udp_data_send_iq(e100_manager *manager, const void *buf,
         do {
             ret = sendmsg(manager->sockfd_data, &msg, 0);
             if (ret < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-                if (wait_fd_ready(manager->sockfd_data, 1) < 0)
+                if (++ready_retries > E100_DATA_SEND_READY_RETRIES ||
+                    wait_fd_ready(manager->sockfd_data, 1) < 0) {
+                    fprintf(stderr,
+                            "IQ UDP send timed out waiting for socket buffer, sent %u/%u bytes\n",
+                            sent, len);
                     return -1;
+                }
             }
         } while (ret < 0 && (errno == EAGAIN || errno == EWOULDBLOCK));
 
@@ -637,6 +646,11 @@ int32_t e100_udp_data_recv_iq(e100_manager *manager, void *buf,
             continue;
         }
 
+        payload_bytes = hdr.packet_len - E100_PACKET_HEADER_BYTES;
+        manager->client_data_addr = peer;
+        if (payload_bytes == 0u)
+            continue;
+
         if (first_packet) {
             expected_seq = hdr.seq;
             if (seqno)
@@ -649,16 +663,52 @@ int32_t e100_udp_data_recv_iq(e100_manager *manager, void *buf,
         }
         expected_seq++;
 
-        payload_bytes = hdr.packet_len - E100_PACKET_HEADER_BYTES;
         if (payload_bytes > (len - received))
             payload_bytes = len - received;
 
         memcpy(&payload[received], &packet[E100_PACKET_HEADER_BYTES], payload_bytes);
         received += payload_bytes;
-        manager->client_data_addr = peer;
     }
 
     return 0;
+}
+
+int32_t e100_udp_data_drain_iq_hello(e100_manager *manager)
+{
+    uint8_t packet[E100_PACKET_HEADER_BYTES];
+
+    if (!manager || manager->sockfd_data < 0)
+        return -1;
+
+    for (;;) {
+        struct sockaddr_in peer;
+        socklen_t peer_len = sizeof(peer);
+        e100_header_t hdr;
+        ssize_t ret;
+
+        ret = recvfrom(manager->sockfd_data, packet, sizeof(packet), MSG_PEEK,
+                       (struct sockaddr *)&peer, &peer_len);
+        if (ret < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                return 0;
+            perror("peek IQ UDP packet");
+            return -1;
+        }
+        if (ret < (ssize_t)E100_PACKET_HEADER_BYTES)
+            return 0;
+
+        deserialize_hdr((uint32_t *)packet, &hdr);
+        if (hdr.magic_type != PACKET_TYPE_TX_IQ ||
+            hdr.packet_len != E100_PACKET_HEADER_BYTES)
+            return 0;
+
+        ret = recvfrom(manager->sockfd_data, packet, sizeof(packet), 0,
+                       (struct sockaddr *)&peer, &peer_len);
+        if (ret != (ssize_t)E100_PACKET_HEADER_BYTES)
+            return -1;
+
+        manager->client_data_addr = peer;
+    }
 }
 
 
@@ -787,6 +837,11 @@ int32_t e100_cmd_wait_for_command(e100_manager * manager, commad_config_t * comm
 
     e100_header_t packet_info;
     deserialize_hdr((uint32_t*)buf_ptr, &packet_info);
+    if (packet_info.magic_type != PACKET_TYPE_CTRL) {
+        printf("Warning: ignoring non-CTRL packet on cmd port, magic 0x%04x\n",
+               packet_info.magic_type);
+        return -1;
+    }
 
     manager->command_seq = packet_info.seq;
     fifo_enqueue(&manager->seq_fifo, manager->command_seq );
@@ -841,6 +896,8 @@ void e100_cmd_send_response(e100_manager * manager, uint64_t response){
 int32_t e100_data_wait_for_command(e100_manager * manager,  commad_config_t * command){
     uint8_t recv_buf[E100_CTRL_BYTES] = {};
     uint32_t * buf_ptr = (uint32_t*)recv_buf;
+    struct sockaddr_in peer;
+    socklen_t peer_len = sizeof(peer);
 
     struct iovec recv_iov = {
         .iov_base = recv_buf,
@@ -848,8 +905,8 @@ int32_t e100_data_wait_for_command(e100_manager * manager,  commad_config_t * co
     };
 
     struct msghdr recv_msg = {
-        .msg_name = &manager->client_data_addr,
-        .msg_namelen = sizeof(manager->client_data_addr),
+        .msg_name = &peer,
+        .msg_namelen = peer_len,
         .msg_iov = &recv_iov,
         .msg_iovlen = 1,
         .msg_control = NULL,
@@ -863,15 +920,35 @@ int32_t e100_data_wait_for_command(e100_manager * manager,  commad_config_t * co
             perror("recvmsg failed");
         }
         return -1;
-    } else if (n != E100_CTRL_BYTES) {
-        printf("Warning: Received %zd bytes (expected %u)\n", n, E100_CTRL_BYTES);
+    } else if (n < (ssize_t)E100_PACKET_HEADER_BYTES) {
+        printf("Warning: Received %zd bytes (expected at least %u)\n",
+               n, E100_PACKET_HEADER_BYTES);
         return -1;
     }
 
     e100_header_t packet_info;
 
     deserialize_hdr((uint32_t*)buf_ptr, &packet_info);
+    if (packet_info.magic_type == PACKET_TYPE_TX_IQ &&
+        packet_info.packet_len == (uint32_t)n) {
+        manager->client_data_addr = peer;
+        if (packet_info.packet_len == E100_PACKET_HEADER_BYTES)
+            return -1;
+        return -1;
+    }
 
+    if (n != E100_CTRL_BYTES) {
+        printf("Warning: Received %zd bytes (expected %u)\n", n, E100_CTRL_BYTES);
+        return -1;
+    }
+
+    if (packet_info.magic_type != PACKET_TYPE_CTRL) {
+        printf("Warning: ignoring non-CTRL packet on data port, magic 0x%04x\n",
+               packet_info.magic_type);
+        return -1;
+    }
+
+    manager->client_data_addr = peer;
     manager->data_port_command_seq = packet_info.seq;
     fifo_enqueue(&manager->data_port_seq_fifo, manager->data_port_command_seq);
 
