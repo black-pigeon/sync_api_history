@@ -191,6 +191,26 @@ module e200_iqtaxi(
     wire            v2x_tvalid_x;
 
 
+    // //ADI DMA
+    // wire [63:0] m_axis_dac_tdata;
+    // wire [3:0]  m_axis_dac_tdest;
+    // wire [7:0]  m_axis_dac_tid;
+    // wire [7:0]  m_axis_dac_tkeep;
+    // wire        m_axis_dac_tlast;
+    // wire        m_axis_dac_tready;
+    // wire [7:0]  m_axis_dac_tstrb;
+    // wire [0:0]  m_axis_dac_tuser;
+    // wire        m_axis_dac_tvalid;
+    // wire [63:0] s_axis_adc_tdata;
+    // wire [3:0]  s_axis_adc_tdest;
+    // wire [7:0]  s_axis_adc_tid;
+    // wire [7:0]  s_axis_adc_tkeep;
+    // wire        s_axis_adc_tlast;
+    // wire        s_axis_adc_tready;
+    // wire [7:0]  s_axis_adc_tstrb;
+    // wire [0:0]  s_axis_adc_tuser;
+    // wire        s_axis_adc_tvalid;
+
     // axi sdr control
     wire [31:0]     axi_sdr_ctrl_araddr     ;
     wire [2:0]      axi_sdr_ctrl_arprot     ;
@@ -338,6 +358,7 @@ module e200_iqtaxi(
     wire            axis_replay_tx_tvalid   ;
 
     wire [31:0]     buffer_used             ;
+
 
     //====================================================
     //custom iq wrapper
@@ -925,47 +946,47 @@ module e200_iqtaxi(
         .fc_tready                          (fc_tready                 ) 
     );
 
-`ifndef SIMULATION
-    generate
-        if (1) begin : gen_ila_uoe_rx_path
-            ila_0 u_ila_uoe_rx_path (
-                .clk(bus_clk),
-                .probe0({
-                    eth_rx_rst_n,
-                    capture_one_block,
-                    rx_mode_strobe,
-                    mode_exit,
-                    stream_start,
-                    bus_rst,
-                    fc_tdata[7:0],
-                    buffer_used[15:0],
-                    rx_v2x_tuser,
-                    v2x_tready_x,
-                    v2x_tvalid_x,
-                    v2x_tlast_x,
-                    rx_v2x_tready,
-                    rx_v2x_tvalid,
-                    rx_v2x_tlast,
-                    rx_tready,
-                    rx_tvalid,
-                    rx_tlast,
-                    rx_iq_tready,
-                    rx_iq_tvalid,
-                    rx_iq_tlast,
-                    iq_frame_rx_tready,
-                    iq_frame_rx_tvalid,
-                    iq_frame_rx_tlast,
-                    fc_tready,
-                    fc_tvalid,
-                    fc_tlast,
-                    rx_v2x_tdata,
-                    rx_tdata,
-                    iq_frame_rx_tdata
-                })
-            );
-        end
-    endgenerate
-`endif
+// `ifndef SIMULATION
+//     generate
+//         if (1) begin : gen_ila_uoe_rx_path
+//             ila_0 u_ila_uoe_rx_path (
+//                 .clk(bus_clk),
+//                 .probe0({
+//                     eth_rx_rst_n,
+//                     capture_one_block,
+//                     rx_mode_strobe,
+//                     mode_exit,
+//                     stream_start,
+//                     bus_rst,
+//                     fc_tdata[7:0],
+//                     buffer_used[15:0],
+//                     rx_v2x_tuser,
+//                     v2x_tready_x,
+//                     v2x_tvalid_x,
+//                     v2x_tlast_x,
+//                     rx_v2x_tready,
+//                     rx_v2x_tvalid,
+//                     rx_v2x_tlast,
+//                     rx_tready,
+//                     rx_tvalid,
+//                     rx_tlast,
+//                     rx_iq_tready,
+//                     rx_iq_tvalid,
+//                     rx_iq_tlast,
+//                     iq_frame_rx_tready,
+//                     iq_frame_rx_tvalid,
+//                     iq_frame_rx_tlast,
+//                     fc_tready,
+//                     fc_tvalid,
+//                     fc_tlast,
+//                     rx_v2x_tdata,
+//                     rx_tdata,
+//                     iq_frame_rx_tdata
+//                 })
+//             );
+//         end
+//     endgenerate
+// `endif
 
     //====================================================
     //deepfifo
@@ -1291,6 +1312,26 @@ module e200_iqtaxi(
         .txc_x2e_tlast      (txc_x2e_tlast     ),
         .txc_x2e_tready     (txc_x2e_tready    ),
         .txc_x2e_tvalid     (txc_x2e_tvalid    ),
+
+        // .m_axis_dac_tdata   ( m_axis_dac_tdata  ),
+        // .m_axis_dac_tdest   ( m_axis_dac_tdest  ),
+        // .m_axis_dac_tid     ( m_axis_dac_tid    ),
+        // .m_axis_dac_tkeep   ( m_axis_dac_tkeep  ),
+        // .m_axis_dac_tlast   ( m_axis_dac_tlast  ),
+        // .m_axis_dac_tready  ( m_axis_dac_tready ),
+        // .m_axis_dac_tstrb   ( m_axis_dac_tstrb  ),
+        // .m_axis_dac_tuser   ( m_axis_dac_tuser  ),
+        // .m_axis_dac_tvalid  ( m_axis_dac_tvalid ),
+
+        // .s_axis_adc_tdata   ( s_axis_adc_tdata  ),
+        // .s_axis_adc_tdest   ( s_axis_adc_tdest  ),
+        // .s_axis_adc_tid     ( s_axis_adc_tid    ),
+        // .s_axis_adc_tkeep   ( s_axis_adc_tkeep  ),
+        // .s_axis_adc_tlast   ( s_axis_adc_tlast  ),
+        // .s_axis_adc_tready  ( s_axis_adc_tready ),
+        // .s_axis_adc_tstrb   ( s_axis_adc_tstrb  ),
+        // .s_axis_adc_tuser   ( s_axis_adc_tuser  ),
+        // .s_axis_adc_tvalid  ( s_axis_adc_tvalid ),
 
         //axi sdr control
         .axi_sdr_ctrl_araddr    (axi_sdr_ctrl_araddr    ),      

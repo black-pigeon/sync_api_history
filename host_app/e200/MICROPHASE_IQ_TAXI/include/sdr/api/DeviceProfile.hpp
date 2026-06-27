@@ -49,6 +49,20 @@ inline const DeviceProfile& e200_udp_profile()
     return profile;
 }
 
+inline const DeviceProfile& e200_mp2021_udp_profile()
+{
+    static const DeviceProfile profile = {
+        "E200_MP2021",
+        "udp",
+        "MP2021",
+        {70e6, 6e9, 1.0},
+        {70e6, 6e9, 1.0},
+        {0.0, 41.0, 1.0},
+        {0.0, 50.0, 1.0},
+    };
+    return profile;
+}
+
 inline const DeviceProfile& m300_pcie_profile()
 {
     static const DeviceProfile profile = {

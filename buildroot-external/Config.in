@@ -9,6 +9,7 @@ source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/dfone-status-led/Config.i
 source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/dfone-firmware-updated/Config.in"
 source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/dfone-init-ad9361/Config.in"
 source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/e200-init-ad9361/Config.in"
+source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/e200-mp2021-init-gc080x/Config.in"
 source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/rootfs-fixups/Config.in"
 
 endmenu

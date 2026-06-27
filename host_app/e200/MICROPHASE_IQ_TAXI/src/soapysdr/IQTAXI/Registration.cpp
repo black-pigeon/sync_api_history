@@ -32,6 +32,7 @@
 #define    MICROPHASE_NAME_BR0 "e100"
 #define    MICROPHASE_NAME_E100 "E100"
 #define    MICROPHASE_NAME_E200 "E200"
+#define    MICROPHASE_NAME_E200_MP2021 "E200_MP2021"
 
 #pragma pack(push,1)
 typedef struct{
@@ -45,7 +46,8 @@ typedef struct{
 static bool is_supported_device_name(const char *name)
 {
     return strcmp(name, MICROPHASE_NAME_E100) == 0 ||
-           strcmp(name, MICROPHASE_NAME_E200) == 0;
+           strcmp(name, MICROPHASE_NAME_E200) == 0 ||
+           strcmp(name, MICROPHASE_NAME_E200_MP2021) == 0;
 }
 
 static bool kwargs_match_device(const SoapySDR::Kwargs &args, const char *device_name)
@@ -284,6 +286,9 @@ static SoapySDR::KwargsList findMySDR(const SoapySDR::Kwargs &args)
         if (kwargs_match_device(args, MICROPHASE_NAME_E200)) {
             results.push_back(make_device_info(MICROPHASE_NAME_E200, args.at("addr")));
         }
+        if (kwargs_match_device(args, MICROPHASE_NAME_E200_MP2021)) {
+            results.push_back(make_device_info(MICROPHASE_NAME_E200_MP2021, args.at("addr")));
+        }
         return results;
     }
 
@@ -305,6 +310,13 @@ static SoapySDR::Device *makeMySDR(const SoapySDR::Kwargs &args)
 // installed during migration.
 static SoapySDR::Registry registerIQTaxiSDR(
     MICROPHASE_DRIVER_IQTAXI,
+    &findMySDR,
+    &makeMySDR,
+    SOAPY_SDR_ABI_VERSION
+);
+
+static SoapySDR::Registry registerE200Mp2021SDR(
+    "E200_MP2021_UDP",
     &findMySDR,
     &makeMySDR,
     SOAPY_SDR_ABI_VERSION

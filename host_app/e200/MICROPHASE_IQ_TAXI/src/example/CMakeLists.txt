@@ -34,6 +34,12 @@ set_target_properties(e100_record_iq_test PROPERTIES
     BUILD_RPATH "$ORIGIN/../driver;$ORIGIN/../core"
 )
 
+add_executable(e100_replay_iq_test e100_replay_iq_test.cpp)
+target_link_libraries(e100_replay_iq_test sdr_core sdr_driver)
+set_target_properties(e100_replay_iq_test PROPERTIES
+    BUILD_RPATH "$ORIGIN/../driver;$ORIGIN/../core"
+)
+
 add_executable(e100_control_stress_test e100_control_stress_test.cpp)
 target_link_libraries(e100_control_stress_test sdr_core sdr_driver)
 

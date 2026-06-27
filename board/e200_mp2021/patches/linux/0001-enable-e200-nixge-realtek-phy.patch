@@ -1,0 +1,33 @@
+From: E200 Builder <builder@example.com>
+Date: 2026-06-18
+Subject: Enable E200 AXI Ethernet, AXI DMA and Realtek PHY drivers
+
+Enable the Xilinx AXI Ethernet MAC, AXI DMA engine and Realtek PHY
+driver for the ANTSDR E200 Zynq-7000 RGMII design.
+
+Signed-off-by: E200 Builder <builder@example.com>
+---
+ arch/arm/configs/xilinx_zynq_defconfig | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/arch/arm/configs/xilinx_zynq_defconfig b/arch/arm/configs/xilinx_zynq_defconfig
+--- a/arch/arm/configs/xilinx_zynq_defconfig
++++ b/arch/arm/configs/xilinx_zynq_defconfig
+@@ -106,8 +106,10 @@ CONFIG_NET_VENDOR_STMICRO is not set
+ # CONFIG_NET_VENDOR_VIA is not set
+ # CONFIG_NET_VENDOR_WIZNET is not set
+ CONFIG_XILINX_EMACLITE=y
+ CONFIG_XILINX_AXI_EMAC=y
+ CONFIG_MARVELL_PHY=y
++CONFIG_REALTEK_PHY=y
+ CONFIG_VITESSE_PHY=y
+ CONFIG_MDIO_BITBANG=y
+ CONFIG_INPUT_SPARSEKMAP=y
+@@ -197,6 +199,7 @@ CONFIG_USB_GADGET_XILINX=y
+ CONFIG_USB_CONFIGFS=y
+ CONFIG_USB_CONFIGFS_F_FS=y
+ CONFIG_UIO=y
++CONFIG_XILINX_DMA=y
+ CONFIG_COMMON_CLK_XLNX_CLKWZRD=y
+ # CONFIG_IOMMU_SUPPORT is not set
+ CONFIG_EXT2_FS=y

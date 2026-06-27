@@ -3,7 +3,8 @@
 static bool is_supported_device_name(const char *name)
 {
     return strcmp(name, MICROPHASE_NAME_E100) == 0 ||
-           strcmp(name, MICROPHASE_NAME_E200) == 0;
+           strcmp(name, MICROPHASE_NAME_E200) == 0 ||
+           strcmp(name, MICROPHASE_NAME_E200_MP2021) == 0;
 }
 
 struct if_addrs_t {

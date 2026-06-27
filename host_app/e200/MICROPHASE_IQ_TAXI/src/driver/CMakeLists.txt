@@ -4,6 +4,7 @@ if(ENABLE_WIN)
         IQTAXI/iqtaxi_udp_impl.cpp
         E100/e100_impl.cpp
         E200/e200_impl.cpp
+        E200_MP2021/e200_mp2021_impl.cpp
         transport/local_ctrl.cpp
     )
     add_library(sdr_driver STATIC ${TRANSPORT_SOURCES})

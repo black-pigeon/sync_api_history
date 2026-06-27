@@ -36,6 +36,7 @@ public:
     uint32_t get_iq_replay_length_bytes();
     uint32_t get_iq_replay_dma_offset();
     uint32_t get_iq_replay_last_chunk_bytes();
+    void set_iq_replay_packet_gap_us(uint32_t gap_us);
     size_t write_iq_replay_chunk(const void* src, size_t bytes, double timeout_sec = 1.0);
     size_t write_iq_replay_all(const void* src, size_t bytes, uint32_t chunk_bytes = 4u * 1024u * 1024u, double timeout_sec = 1.0);
 
@@ -43,11 +44,15 @@ public:
     std::shared_ptr<local_ctrl> get_rx_stream_bus();
     std::shared_ptr<local_ctrl> get_tx_stream_bus();
 
+protected:
+    E100Impl(const std::string port, const sdr::api::DeviceProfile& profile);
+
 private:
     void send_replay_iq_payload(const void* src, uint32_t bytes, uint64_t seqno, double timeout_sec);
 
     zero_copy_if::sptr _record_udp;
     std::shared_ptr<local_ctrl> _record_data_bus;
+    uint32_t _replay_packet_gap_us = 25u;
 };
 
 #endif

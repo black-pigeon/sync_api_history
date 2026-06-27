@@ -31,6 +31,8 @@ struct Config {
     double record_timeout_sec = 10.0;
     double chunk_timeout_sec = 2.0;
     uint32_t poll_ms = 20u;
+    uint32_t settle_ms = 200u;
+    uint32_t warmup_bytes = kRecordLengthGranularityBytes;
 };
 
 uint32_t parse_u32(const char* value)
@@ -75,6 +77,8 @@ void print_usage()
         << "  --record-timeout <sec>   wait timeout for FPGA record, default 10\n"
         << "  --chunk-timeout <sec>    UDP chunk timeout, default 2\n"
         << "  --poll-ms <ms>           record status poll period, default 20\n"
+        << "  --settle-ms <ms>         wait after RF tune before capture, default 200\n"
+        << "  --warmup-mb <n>          discard warmup capture before record, 0 disables, default 4\n"
         << "  --help                   show this help\n";
 }
 
@@ -111,6 +115,10 @@ void parse_args(Config& cfg, int argc, char** argv)
             cfg.chunk_timeout_sec = std::stod(value("--chunk-timeout"));
         } else if (arg == "--poll-ms") {
             cfg.poll_ms = parse_u32(value("--poll-ms"));
+        } else if (arg == "--settle-ms") {
+            cfg.settle_ms = parse_u32(value("--settle-ms"));
+        } else if (arg == "--warmup-mb") {
+            cfg.warmup_bytes = parse_length_mb(value("--warmup-mb"));
         } else if (arg == "--help") {
             print_usage();
             std::exit(0);
@@ -130,6 +138,12 @@ void parse_args(Config& cfg, int argc, char** argv)
     if ((cfg.dma_block_bytes & 0x3u) != 0u) {
         throw std::runtime_error("--block must be 4-byte aligned");
     }
+    if (cfg.warmup_bytes != 0u &&
+        (cfg.warmup_bytes < kRecordLengthMinBytes ||
+         cfg.warmup_bytes > kRecordLengthMaxBytes ||
+         (cfg.warmup_bytes % kRecordLengthGranularityBytes) != 0u)) {
+        throw std::runtime_error("--warmup-mb must be 0 or 4..240 MiB and a multiple of 4 MiB");
+    }
 }
 
 void print_config(const Config& cfg)
@@ -144,7 +158,29 @@ void print_config(const Config& cfg)
               << "  rx lo          : " << cfg.rx_lo_hz << '\n'
               << "  rx gain        : " << cfg.rx_gain << '\n'
               << "  record timeout : " << cfg.record_timeout_sec << " s\n"
-              << "  chunk timeout  : " << cfg.chunk_timeout_sec << " s\n\n";
+              << "  chunk timeout  : " << cfg.chunk_timeout_sec << " s\n"
+              << "  settle         : " << cfg.settle_ms << " ms\n"
+              << "  warmup MiB     : " << (cfg.warmup_bytes / kMiB) << "\n\n";
+}
+
+void require_u32(const char* name, uint32_t expected, uint32_t actual)
+{
+    if (actual != expected) {
+        std::ostringstream oss;
+        oss << name << " readback mismatch, expected " << expected
+            << " got " << actual;
+        throw std::runtime_error(oss.str());
+    }
+}
+
+void require_u64(const char* name, uint64_t expected, uint64_t actual)
+{
+    if (actual != expected) {
+        std::ostringstream oss;
+        oss << name << " readback mismatch, expected " << expected
+            << " got " << actual;
+        throw std::runtime_error(oss.str());
+    }
 }
 
 void configure_rf(E100Impl& device, const Config& cfg)
@@ -153,6 +189,15 @@ void configure_rf(E100Impl& device, const Config& cfg)
     device.setSampleRate(static_cast<double>(cfg.sample_rate_hz));
     device.set_rx_freq(cfg.rx_lo_hz, 1);
     device.set_rx_gain(cfg.rx_gain, 1);
+
+    require_u32("sample rate", cfg.sample_rate_hz, device.getSampleRate());
+    require_u64("rx lo", cfg.rx_lo_hz, device.get_rx_freq(1));
+    require_u32("rx gain", cfg.rx_gain, device.get_rx_gain(1));
+
+    if (cfg.settle_ms != 0u) {
+        std::cout << "waiting RF settle for " << cfg.settle_ms << " ms...\n";
+        std::this_thread::sleep_for(std::chrono::milliseconds(cfg.settle_ms));
+    }
 }
 
 void wait_record_done(E100Impl& device, const Config& cfg)
@@ -211,6 +256,35 @@ void read_record_to_file(E100Impl& device, const Config& cfg)
     }
 }
 
+void run_warmup_record(E100Impl& device, const Config& cfg)
+{
+    if (cfg.warmup_bytes == 0u) {
+        return;
+    }
+
+    std::cout << "running warmup capture (" << (cfg.warmup_bytes / kMiB)
+              << " MiB discard)...\n";
+    device.configure_iq_record(cfg.warmup_bytes, cfg.dma_block_bytes);
+    device.start_iq_record();
+    wait_record_done(device, cfg);
+    std::cout << "warmup done, transfered_len="
+              << device.get_iq_record_transfered_len() << '\n';
+
+    std::vector<uint8_t> chunk(cfg.dma_block_bytes);
+    uint32_t discarded = 0u;
+    while (discarded < cfg.warmup_bytes) {
+        const size_t got = device.read_iq_record_chunk(
+            chunk.data(), chunk.size(), cfg.chunk_timeout_sec);
+        if (got == 0u) {
+            break;
+        }
+        discarded += static_cast<uint32_t>(got);
+    }
+    if (discarded != cfg.warmup_bytes) {
+        throw std::runtime_error("warmup record read length mismatch");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -226,6 +300,7 @@ int main(int argc, char** argv)
         }
 
         configure_rf(device, cfg);
+        run_warmup_record(device, cfg);
         device.configure_iq_record(cfg.record_bytes, cfg.dma_block_bytes);
 
         std::cout << "starting FPGA IQ record...\n";

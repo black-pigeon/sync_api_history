@@ -1,0 +1,18 @@
+{
+    signal:[
+        {name:"clk",            wave:"p.................."},
+        {name:"in_tvalid",      wave:"0.1....0..1.....0"},
+        {name:"in_tready",      wave:"0..101.0...101010"},
+        {name:"in_tlast",       wave:"0.....10......1.0"},
+        {name:"in_tkeep",       wave:"2.2...42..2...4.2",   data:[0,"0xFF", "0x0F", 0,"0xFF", "0xFF",0]},
+        {name:"in_tdata",       wave:"2.3.3.32..3.3.3.2" },
+        {name:"fetch_flag",    wave:"0..1010....101010"},
+        {name:"drop_tail_flag", wave:"0.....10........."},
+        {name:"buffer_tready",  wave:"01..............."},
+        {name:"buffer_tdata",   wave:"2.343432..3434342"},
+        {name:"buffer_tkeep",   wave:"2.2...42..2....42"},
+        {name:"buffer_tvalid",  wave:"0.1....0..1.....0"},
+        {name:"buffer_tlast",   wave:"0.....10.......10"}
+
+    ]
+}

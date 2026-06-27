@@ -36,12 +36,21 @@ uint64_t str_to_uint64(const char* str) {
 static bool is_supported_microphase_device(const char* name)
 {
     return strcmp(name, MICROPHASE_NAME_E100) == 0 ||
-           strcmp(name, MICROPHASE_NAME_E200) == 0;
+           strcmp(name, MICROPHASE_NAME_E200) == 0 ||
+           strcmp(name, MICROPHASE_NAME_E200_MP2021) == 0;
 }
 
 static bool is_e200_product(const std::string& product)
 {
     return product == MICROPHASE_NAME_E200 || product == "ANTSDR-E200";
+}
+
+static bool is_e200_mp2021_product(const std::string& product)
+{
+    return product == MICROPHASE_NAME_E200_MP2021 ||
+           product == "E200-MP2021" ||
+           product == "ANTSDR-E200_MP2021" ||
+           product == "ANTSDR-E200-MP2021";
 }
 
 static bool hint_accepts_microphase_device(
@@ -54,7 +63,9 @@ static bool hint_accepts_microphase_device(
         const std::string type = hint["type"];
         if (type != "iqtaxi" && type != "ant" && type != "microphase" &&
             type != "E100" && type != "e100" &&
-            type != "E200" && type != "e200") {
+            type != "E200" && type != "e200" &&
+            type != "E200_MP2021" && type != "e200_mp2021" &&
+            type != "E200-MP2021" && type != "e200-mp2021") {
             return false;
         }
         if ((type == "E100" || type == "e100") && name != MICROPHASE_NAME_E100) {
@@ -63,11 +74,17 @@ static bool hint_accepts_microphase_device(
         if ((type == "E200" || type == "e200") && name != MICROPHASE_NAME_E200) {
             return false;
         }
+        if ((type == "E200_MP2021" || type == "e200_mp2021" ||
+             type == "E200-MP2021" || type == "e200-mp2021") &&
+            name != MICROPHASE_NAME_E200_MP2021) {
+            return false;
+        }
     }
 
     if (hint.has_key("product")) {
         const std::string product = hint["product"];
-        if (product != name && product != ("ANTSDR-" + name)) {
+        if (product != name && product != ("ANTSDR-" + name) &&
+            !(is_e200_mp2021_product(product) && name == MICROPHASE_NAME_E200_MP2021)) {
             return false;
         }
     }
@@ -82,6 +99,10 @@ static std::string get_explicit_product_from_hint(const uhd::device_addr_t& hint
         if (type == "E200" || type == "e200") {
             return MICROPHASE_NAME_E200;
         }
+        if (type == "E200_MP2021" || type == "e200_mp2021" ||
+            type == "E200-MP2021" || type == "e200-mp2021") {
+            return MICROPHASE_NAME_E200_MP2021;
+        }
         if (type == "E100" || type == "e100") {
             return MICROPHASE_NAME_E100;
         }
@@ -91,6 +112,9 @@ static std::string get_explicit_product_from_hint(const uhd::device_addr_t& hint
         const std::string product = hint["product"];
         if (product == MICROPHASE_NAME_E200 || product == "ANTSDR-E200") {
             return MICROPHASE_NAME_E200;
+        }
+        if (is_e200_mp2021_product(product)) {
+            return MICROPHASE_NAME_E200_MP2021;
         }
         if (product == MICROPHASE_NAME_E100 || product == "ANTSDR-E100") {
             return MICROPHASE_NAME_E100;
@@ -102,6 +126,9 @@ static std::string get_explicit_product_from_hint(const uhd::device_addr_t& hint
         if (name == MICROPHASE_NAME_E200 || name == "ANTSDR-E200") {
             return MICROPHASE_NAME_E200;
         }
+        if (is_e200_mp2021_product(name)) {
+            return MICROPHASE_NAME_E200_MP2021;
+        }
         if (name == MICROPHASE_NAME_E100 || name == "ANTSDR-E100") {
             return MICROPHASE_NAME_E100;
         }
@@ -112,6 +139,9 @@ static std::string get_explicit_product_from_hint(const uhd::device_addr_t& hint
         if (device == MICROPHASE_NAME_E200) {
             return MICROPHASE_NAME_E200;
         }
+        if (device == MICROPHASE_NAME_E200_MP2021 || device == "E200-MP2021") {
+            return MICROPHASE_NAME_E200_MP2021;
+        }
         if (device == MICROPHASE_NAME_E100) {
             return MICROPHASE_NAME_E100;
         }
@@ -121,6 +151,9 @@ static std::string get_explicit_product_from_hint(const uhd::device_addr_t& hint
         const std::string driver = hint["driver"];
         if (driver == "E200_UDP") {
             return MICROPHASE_NAME_E200;
+        }
+        if (driver == "E200_MP2021_UDP" || driver == "E200-MP2021_UDP") {
+            return MICROPHASE_NAME_E200_MP2021;
         }
         if (driver == "E100_UDP") {
             return MICROPHASE_NAME_E100;
@@ -166,7 +199,9 @@ static device_addrs_t iqtaxi_find(const device_addr_t& hint)
         const std::string type = hint_["type"];
         if (type != "iqtaxi" && type != "ant" && type != "microphase" &&
             type != "E100" && type != "e100" &&
-            type != "E200" && type != "e200") {
+            type != "E200" && type != "e200" &&
+            type != "E200_MP2021" && type != "e200_mp2021" &&
+            type != "E200-MP2021" && type != "e200-mp2021") {
             return e100_addrs;
         }
     }
@@ -175,8 +210,12 @@ static device_addrs_t iqtaxi_find(const device_addr_t& hint)
         const std::string product = hint_["product"];
         if (product != MICROPHASE_NAME_E100 &&
             product != MICROPHASE_NAME_E200 &&
+            product != MICROPHASE_NAME_E200_MP2021 &&
             product != "ANTSDR-E100" &&
-            product != "ANTSDR-E200") {
+            product != "ANTSDR-E200" &&
+            product != "ANTSDR-E200_MP2021" &&
+            product != "ANTSDR-E200-MP2021" &&
+            product != "E200-MP2021") {
             return e100_addrs;
         }
     }
@@ -185,8 +224,12 @@ static device_addrs_t iqtaxi_find(const device_addr_t& hint)
         const std::string name = hint_["name"];
         if (name != MICROPHASE_NAME_E100 &&
             name != MICROPHASE_NAME_E200 &&
+            name != MICROPHASE_NAME_E200_MP2021 &&
             name != "ANTSDR-E100" &&
-            name != "ANTSDR-E200") {
+            name != "ANTSDR-E200" &&
+            name != "ANTSDR-E200_MP2021" &&
+            name != "ANTSDR-E200-MP2021" &&
+            name != "E200-MP2021") {
             return e100_addrs;
         }
     }
@@ -194,14 +237,17 @@ static device_addrs_t iqtaxi_find(const device_addr_t& hint)
     if (hint_.has_key("device")) {
         const std::string device = hint_["device"];
         if (device != MICROPHASE_NAME_E100 &&
-            device != MICROPHASE_NAME_E200) {
+            device != MICROPHASE_NAME_E200 &&
+            device != MICROPHASE_NAME_E200_MP2021 &&
+            device != "E200-MP2021") {
             return e100_addrs;
         }
     }
 
     if (hint_.has_key("driver")) {
         const std::string driver = hint_["driver"];
-        if (driver != "IQTAXI" && driver != "E100_UDP" && driver != "E200_UDP") {
+        if (driver != "IQTAXI" && driver != "E100_UDP" && driver != "E200_UDP" &&
+            driver != "E200_MP2021_UDP" && driver != "E200-MP2021_UDP") {
             return e100_addrs;
         }
     }
@@ -338,15 +384,30 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
          device_addr["type"] == "E100" ||
          device_addr["type"] == "e100" ||
          device_addr["type"] == "E200" ||
-         device_addr["type"] == "e200")) {
+         device_addr["type"] == "e200" ||
+         device_addr["type"] == "E200_MP2021" ||
+         device_addr["type"] == "e200_mp2021" ||
+         device_addr["type"] == "E200-MP2021" ||
+         device_addr["type"] == "e200-mp2021")) {
         const std::string addr = device_addr["addr"];
         std::string product_name = device_addr.has_key("product") ? device_addr["product"] : "E100";
         if (device_addr["type"] == "E200" || device_addr["type"] == "e200") {
             product_name = MICROPHASE_NAME_E200;
+        } else if (device_addr["type"] == "E200_MP2021" ||
+                   device_addr["type"] == "e200_mp2021" ||
+                   device_addr["type"] == "E200-MP2021" ||
+                   device_addr["type"] == "e200-mp2021") {
+            product_name = MICROPHASE_NAME_E200_MP2021;
         } else if (device_addr["type"] == "E100" || device_addr["type"] == "e100") {
             product_name = MICROPHASE_NAME_E100;
         }
+        if (is_e200_mp2021_product(product_name)) {
+            product_name = MICROPHASE_NAME_E200_MP2021;
+        }
         const bool use_e200_backend = is_e200_product(product_name);
+        const bool use_e200_mp2021_backend = is_e200_mp2021_product(product_name);
+        const std::string backend_name = use_e200_backend ? MICROPHASE_NAME_E200 :
+            (use_e200_mp2021_backend ? MICROPHASE_NAME_E200_MP2021 : MICROPHASE_NAME_E100);
 
         UHD_LOGGER_INFO("ANT") << "Detected Device: ANTSDR-" << product_name;
 
@@ -382,14 +443,12 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
         device_addr_t filtered_hints = device_addr;
 
         auto device = sdr::api::Device::makeDevice(
-            use_e200_backend ? MICROPHASE_NAME_E200 : MICROPHASE_NAME_E100,
-            addr);
+            backend_name, addr);
         iqtaxi_device = std::dynamic_pointer_cast<IqtaxiUdpImpl>(device);
         if (!iqtaxi_device) {
             throw uhd::runtime_error(
                 str(boost::format("failed to create IQTAXI %s backend at %s") %
-                    (use_e200_backend ? MICROPHASE_NAME_E200 : MICROPHASE_NAME_E100) %
-                    addr));
+                    backend_name % addr));
         }
         _profile = &iqtaxi_device->get_profile();
         //uoe

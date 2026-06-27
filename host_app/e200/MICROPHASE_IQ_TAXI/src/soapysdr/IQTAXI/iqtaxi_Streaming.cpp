@@ -8,6 +8,9 @@ IQTaxiDevice::IQTaxiDevice(const SoapySDR::Kwargs &args){
         if (args.count("driver") && args.at("driver") == "E200_UDP") {
             device_name = "E200";
         }
+        if (args.count("driver") && args.at("driver") == "E200_MP2021_UDP") {
+            device_name = "E200_MP2021";
+        }
         device = sdr::api::Device::makeDevice(device_name, args.at("addr"));
         std::cout << "Making " << device_name << " device" << std::endl;
         //uoe

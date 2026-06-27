@@ -6,8 +6,10 @@
 #include <chrono>
 #include <cstring>
 #include <limits>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 using namespace e100;
 
@@ -15,6 +17,7 @@ namespace {
 constexpr uint32_t kIqPacketHeaderBytes = 16u;
 constexpr uint32_t kUdpPayloadBytes = 1500u - 20u - 8u;
 constexpr uint32_t kIqPayloadBytes = kUdpPayloadBytes - kIqPacketHeaderBytes;
+constexpr double kRecordDataHelloTimeoutSec = 0.1;
 constexpr uint32_t kMiB = 1024u * 1024u;
 constexpr uint32_t kE100RecordLengthGranularityBytes = 4u * kMiB;
 constexpr uint32_t kE100RecordLengthMinBytes = kE100RecordLengthGranularityBytes;
@@ -80,10 +83,34 @@ uint32_t nearest_e100_sample_rate(double rate)
             return lhs_delta < rhs_delta;
         });
 }
+
+void send_record_data_hello(const std::shared_ptr<local_ctrl>& data_bus)
+{
+    managed_send_buffer::sptr send_buffer =
+        data_bus->get_xport()->get_send_buff(kRecordDataHelloTimeoutSec, kIqPacketHeaderBytes);
+    if (!send_buffer || send_buffer->size() < kIqPacketHeaderBytes) {
+        throw std::runtime_error("E100 failed to allocate record data hello buffer");
+    }
+
+    sdr_header_t hdr{};
+    hdr.magic_type = PACKET_TYPE_TX_IQ;
+    hdr.seq = 0u;
+    hdr.sid = 0x73;
+    hdr.packet_len = kIqPacketHeaderBytes;
+    hdr.timestamp = 0u;
+
+    data_bus->serialize_hdr(send_buffer->cast<uint32_t*>(), hdr);
+    send_buffer->commit(kIqPacketHeaderBytes);
+}
 } // namespace
 
 E100Impl::E100Impl(const std::string port)
-    : IqtaxiUdpImpl(port, e100_udp_profile())
+    : E100Impl(port, e100_udp_profile())
+{
+}
+
+E100Impl::E100Impl(const std::string port, const sdr::api::DeviceProfile& profile)
+    : IqtaxiUdpImpl(port, profile)
 {
     zero_copy_xport_params record_buff_args;
     record_buff_args.send_frame_size = kUdpPayloadBytes;
@@ -96,6 +123,7 @@ E100Impl::E100Impl(const std::string port)
     _record_udp = udp_zero_copy::make(
         port, BOOST_STRINGIZE(MICROPHASE_E100_UDP_RECORD_PORT), record_buff_args);
     _record_data_bus = std::make_shared<local_ctrl>(_record_udp, 0x73, 8192);
+    send_record_data_hello(_record_data_bus);
 }
 
 void E100Impl::setSampleRate(double rate)
@@ -171,8 +199,10 @@ size_t E100Impl::read_iq_record_chunk(void* dst, size_t max_bytes, double timeou
     }
 
     auto data_bus = _record_data_bus;
+    send_record_data_hello(data_bus);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
     const uint32_t chunk_bytes = static_cast<uint32_t>(
-        data_bus->poke32_ack_value(CUSTOM_SET_RECORD_DMA_READ_NEXT, 0u, timeout_sec));
+        get_local_bus()->poke32_ack_value(CUSTOM_SET_RECORD_DMA_READ_NEXT, 0u, timeout_sec));
     if (chunk_bytes == 0u) {
         return 0u;
     }
@@ -258,7 +288,7 @@ void E100Impl::configure_iq_replay(uint32_t length_bytes)
 {
     validate_replay_length(length_bytes);
     throw_if_command_failed(
-        _record_data_bus->poke32_ack_value(CUSTOM_SET_REPLAY_LENGTH_BYTES, length_bytes, 1.0),
+        get_local_bus()->poke32_ack_value(CUSTOM_SET_REPLAY_LENGTH_BYTES, length_bytes, 1.0),
         "set replay length");
 }
 
@@ -268,14 +298,14 @@ void E100Impl::start_iq_replay(uint32_t length_bytes)
         validate_replay_length(length_bytes);
     }
     throw_if_command_failed(
-        _record_data_bus->poke32_ack_value(CUSTOM_SET_REPLAY_START, length_bytes, 1.0),
+        get_local_bus()->poke32_ack_value(CUSTOM_SET_REPLAY_START, length_bytes, 1.0),
         "start replay");
 }
 
 void E100Impl::stop_iq_replay()
 {
     throw_if_command_failed(
-        _record_data_bus->poke32_ack_value(CUSTOM_SET_REPLAY_STOP, 1u, 1.0),
+        get_local_bus()->poke32_ack_value(CUSTOM_SET_REPLAY_STOP, 1u, 1.0),
         "stop replay");
 }
 
@@ -292,6 +322,11 @@ uint32_t E100Impl::get_iq_replay_dma_offset()
 uint32_t E100Impl::get_iq_replay_last_chunk_bytes()
 {
     return get_local_bus()->peek32(CUSTOM_RB_GET_REPLAY_DMA_LAST_BYTES);
+}
+
+void E100Impl::set_iq_replay_packet_gap_us(uint32_t gap_us)
+{
+    _replay_packet_gap_us = gap_us;
 }
 
 void E100Impl::send_replay_iq_payload(const void* src, uint32_t bytes, uint64_t seqno, double timeout_sec)
@@ -332,6 +367,9 @@ void E100Impl::send_replay_iq_payload(const void* src, uint32_t bytes, uint64_t 
                     payload_bytes);
         send_buffer->commit(packet_bytes);
         sent += payload_bytes;
+        if (_replay_packet_gap_us != 0u && sent < bytes) {
+            std::this_thread::sleep_for(std::chrono::microseconds(_replay_packet_gap_us));
+        }
     }
 }
 
@@ -348,13 +386,18 @@ size_t E100Impl::write_iq_replay_chunk(const void* src, size_t bytes, double tim
     }
 
     const uint32_t chunk_bytes = static_cast<uint32_t>(bytes);
-    auto data_bus = _record_data_bus;
-    data_bus->send_pkt(CUSTOM_SET_REPLAY_DMA_WRITE_NEXT, chunk_bytes);
-    send_replay_iq_payload(src, chunk_bytes, get_iq_replay_dma_offset(), timeout_sec);
+    const uint64_t chunk_offset = get_iq_replay_dma_offset();
+    auto ctrl_bus = get_local_bus();
+    ctrl_bus->send_pkt(CUSTOM_SET_REPLAY_DMA_WRITE_NEXT, chunk_bytes);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    send_replay_iq_payload(src, chunk_bytes, chunk_offset, timeout_sec);
 
-    const uint64_t ack = data_bus->wait_for_ack(true, timeout_sec);
+    const uint64_t ack = ctrl_bus->wait_for_ack(true, timeout_sec);
     if (ack != chunk_bytes) {
-        throw std::runtime_error("E100 IQ replay DMA write failed");
+        std::ostringstream oss;
+        oss << "E100 IQ replay DMA write failed: ack=0x"
+            << std::hex << ack << " expected=0x" << chunk_bytes;
+        throw std::runtime_error(oss.str());
     }
     return chunk_bytes;
 }
