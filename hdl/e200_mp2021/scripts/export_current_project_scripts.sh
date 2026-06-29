@@ -5,7 +5,9 @@ HDL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "${HDL_DIR}/../../.." && pwd)"
 
 APPLY=0
-PROJECT_FILE="${HDL_DIR}/vivado/project/e200_mp2021/e200_mp2021.xpr"
+DEFAULT_PROJECT_FILE="${HDL_DIR}/vivado/project/e200_mp2021/e200_mp2021.xpr"
+PROJECT_FILE="${DEFAULT_PROJECT_FILE}"
+PROJECT_FILE_SET=0
 OUT_DIR="${HDL_DIR}/scripts/vivado/generated"
 IP_DIR="${HDL_DIR}/ip_repo"
 
@@ -17,6 +19,7 @@ while [ "$#" -gt 0 ]; do
 			;;
 		--project)
 			PROJECT_FILE="$2"
+			PROJECT_FILE_SET=1
 			shift 2
 			;;
 		--out-dir)
@@ -46,6 +49,14 @@ EOF
 			;;
 	esac
 done
+
+if [ ! -f "${PROJECT_FILE}" ] && [ "${PROJECT_FILE_SET}" -eq 0 ]; then
+	mapfile -t PROJECT_CANDIDATES < <(find "${HDL_DIR}/vivado/project/e200_mp2021" -maxdepth 1 -type f -name '*.xpr' | sort)
+	if [ "${#PROJECT_CANDIDATES[@]}" -eq 1 ]; then
+		PROJECT_FILE="${PROJECT_CANDIDATES[0]}"
+		echo "Using detected Vivado project: ${PROJECT_FILE}"
+	fi
+fi
 
 if [ -f "${REPO_ROOT}/scripts/xilinx-settings.sh" ]; then
 	source "${REPO_ROOT}/scripts/xilinx-settings.sh"

@@ -43,6 +43,7 @@
 // --------------------------------------------------------------------------------
 // --------------------------------------------------------------------------------
 module mp2021_lvds_if_rx(
+	input 	wire 			ref_clk 	,
 	input 	wire 			rst 		,
 	//====================================================
 	//ad9363 receive  phy interface 
@@ -84,6 +85,9 @@ module mp2021_lvds_if_rx(
     wire            sdr_clk_2x  ;
     wire  			rx_frame_in ;
     wire [5:0] 		rx_data_in	;
+    wire  			rx_frame_delay ;
+    wire [5:0] 		rx_data_delay	;
+    wire            delay_rdy   ;
 
 
     //iddr output
@@ -114,6 +118,13 @@ module mp2021_lvds_if_rx(
     assign data_clk = rx_clk_bufg_2;
     assign rx_status = rx_status_r;
 
+    (* IODELAY_GROUP = "mp2021_lvds_rx" *)
+    IDELAYCTRL u_IDELAYCTRL (
+        .RDY(delay_rdy),
+        .REFCLK(ref_clk),
+        .RST(rst)
+    );
+
     IBUFGDS u_IBUFGDS_clock (
         .O(rx_clk_in),
         .I(rx_clk_in_p),
@@ -135,6 +146,60 @@ module mp2021_lvds_if_rx(
             );
         end
     endgenerate  
+
+    (* IODELAY_GROUP = "mp2021_lvds_rx" *)
+    IDELAYE2 #(
+        .CINVCTRL_SEL("FALSE"),
+        .DELAY_SRC("IDATAIN"),
+        .HIGH_PERFORMANCE_MODE("FALSE"),
+        .IDELAY_TYPE("VAR_LOAD"),
+        .IDELAY_VALUE(0),
+        .PIPE_SEL("FALSE"),
+        .REFCLK_FREQUENCY(200.0),
+        .SIGNAL_PATTERN("DATA")
+    ) u_IDELAYE2_frame (
+        .CNTVALUEOUT(),
+        .DATAOUT(rx_frame_delay),
+        .C(ref_clk),
+        .CE(1'b0),
+        .CINVCTRL(1'b0),
+        .CNTVALUEIN(delay_value),
+        .DATAIN(1'b0),
+        .IDATAIN(rx_frame_in),
+        .INC(1'b0),
+        .LD(delay_load_en),
+        .LDPIPEEN(1'b0),
+        .REGRST(1'b0)
+    );
+
+    generate
+        for(i=0;i<6;i=i+1'b1) begin:idelay_rx_data
+            (* IODELAY_GROUP = "mp2021_lvds_rx" *)
+            IDELAYE2 #(
+                .CINVCTRL_SEL("FALSE"),
+                .DELAY_SRC("IDATAIN"),
+                .HIGH_PERFORMANCE_MODE("FALSE"),
+                .IDELAY_TYPE("VAR_LOAD"),
+                .IDELAY_VALUE(0),
+                .PIPE_SEL("FALSE"),
+                .REFCLK_FREQUENCY(200.0),
+                .SIGNAL_PATTERN("DATA")
+            ) u_IDELAYE2_data (
+                .CNTVALUEOUT(),
+                .DATAOUT(rx_data_delay[i]),
+                .C(ref_clk),
+                .CE(1'b0),
+                .CINVCTRL(1'b0),
+                .CNTVALUEIN(delay_value),
+                .DATAIN(1'b0),
+                .IDATAIN(rx_data_in[i]),
+                .INC(1'b0),
+                .LD(delay_load_en),
+                .LDPIPEEN(1'b0),
+                .REGRST(1'b0)
+            );
+        end
+    endgenerate
 
     BUFG u_BUFG_rx_clk (
         .O(rx_clk_bufg_2),
@@ -165,7 +230,7 @@ module mp2021_lvds_if_rx(
         .Q2(rx_frame[0]),
         .C(rx_clk_bufg_2),
         .CE(1'b1),
-        .D(rx_frame_in),
+        .D(rx_frame_delay),
         .R(rst),
         .S(1'b0)
     );
@@ -184,7 +249,7 @@ module mp2021_lvds_if_rx(
                 .Q2(rx_data_q[i]),
                 .C(rx_clk_bufg_2),
                 .CE(1'b1),
-                .D(rx_data_in[i]),
+                .D(rx_data_delay[i]),
                 .R(rst),
                 .S(1'b0)
             );

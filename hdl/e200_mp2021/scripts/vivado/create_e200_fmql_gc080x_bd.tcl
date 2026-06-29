@@ -421,7 +421,7 @@ proc create_root_design { parentCell } {
  ] $clk200
   set eth_clk [ create_bd_port -dir O -type clk eth_clk ]
   set_property -dict [ list \
-   CONFIG.ASSOCIATED_BUSIF {e2x:x2e:x2c:c2x:axis_record_rx:axis_replay_tx:axi_sdr_ctrl:s_axi_vfifo:s_record:s_replay:s_axis_adc:m_axis_dac:axi_mp2021} \
+   CONFIG.ASSOCIATED_BUSIF {e2x:x2e:x2c:c2x:axis_record_rx:axis_replay_tx:axi_sdr_ctrl:s_axi_vfifo:s_record:s_replay:s_axis_adc:m_axis_dac:axi_mp2021:rxc_e2x:rxc_x2c:txc_x2e:txc_c2x} \
  ] $eth_clk
   set eth_rx_rst_n [ create_bd_port -dir O -type rst eth_rx_rst_n ]
   set gpio_i [ create_bd_port -dir I -from 63 -to 0 gpio_i ]
@@ -910,9 +910,6 @@ proc create_root_design { parentCell } {
 ##################################################################
 # MAIN FLOW
 ##################################################################
-
-
-common::send_gid_msg -ssname BD::TCL -id 2052 -severity "CRITICAL WARNING" "This Tcl script was generated from a block design that is out-of-date/locked. It is possible that design <$design_name> may result in errors during construction."
 
 create_root_design ""
 

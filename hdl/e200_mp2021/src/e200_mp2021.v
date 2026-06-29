@@ -252,6 +252,7 @@ module e200_mp2021(
     wire [0:0]      axi_mp2021_wready       ;
     wire [3:0]      axi_mp2021_wstrb        ;
     wire [0:0]      axi_mp2021_wvalid       ;
+    wire            clk200                  ;
 
     wire [3:0]      m_axi_vfifo_us5_awid    ;
     wire [31:0]     m_axi_vfifo_us5_awaddr  ;
@@ -674,6 +675,7 @@ module e200_mp2021(
         .gc080x_init_done                   (gc080x_init_done          ),
         // RF front control signals
         .radio_clk                          (radio_clk                 ),
+        .ref_clk                            (clk200                    ),
         .tx_ext_i                           (tx_ext_i                  ),
         .tx_ext_q                           (tx_ext_q                  ),
         .rx_ext_i                           (rx_ext_i                  ),
@@ -909,8 +911,8 @@ module e200_mp2021(
         .radio_rst                          (radio_rst                 ),
         .clear                              (1'b0                      ),
         .pps                                (1'b0                      ),
-        .ch0_adc_i                          (sample_ext_i              ),
-        .ch0_adc_q                          (sample_ext_q              ),
+        .ch0_adc_i                          (sample_ext_q              ),
+        .ch0_adc_q                          (sample_ext_i              ),
 
         .ch0_adc_valid                      (sample_ext_valid          ),
         .ch1_adc_i                          (sample_ext_i1             ),
@@ -1281,7 +1283,7 @@ module e200_mp2021(
         .SPI_0_0_io1_t     (                   ),
         .SPI_0_0_sck_t     (                   ),
         .SPI_0_0_ss_t      (                   ),
-        .clk200            (             ),
+        .clk200            ( clk200      ),
         .FCLK_RESET1_N     (                  ),
         .record_replay_dma_rst_n (record_replay_dma_rst_n_raw),
         

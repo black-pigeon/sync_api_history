@@ -31,6 +31,7 @@ static int init_udp(int port);
 void get_checkou_pass(uint8_t *recv_buf, uint8_t *send_buf, uint8_t serial[], uint8_t *version);
 int get_udp(int port);
 
+void uhd_discover_set_identity(const uint8_t serial[32], const uint8_t version[8]);
 void *udp_check_thread(void *args);
 
 #endif //E200_UDP_H

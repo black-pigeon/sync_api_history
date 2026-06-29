@@ -75,6 +75,8 @@ add_executable(e200_v25_server
     lib/platform/axi_sdr_ctrl.c
     lib/platform/e100_manager.c
     lib/platform/epoll_loop.c
+    lib/platform/legacy_auth.c
+    lib/platform/md5.c
     lib/chdr/seq_fifo.c
     ${E200_COMMON_SRC}
 )

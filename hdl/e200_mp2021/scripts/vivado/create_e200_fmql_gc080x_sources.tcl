@@ -406,6 +406,7 @@ set e200_source_rel_files [list \
   "src/axi_mp2021/mp2021_lvds_tx.v" \
   "src/axi_mp2021/prbs_generator_IQ.v" \
   "src/axi_mp2021/prbs_seq_checker_IQ.v" \
+  "src/axi_mp2021/tx_valid_gen.v" \
   "src/e200_mp2021.v" \
   "src/top/b200_core.v" \
   "src/top/b205_ref_pll.v" \

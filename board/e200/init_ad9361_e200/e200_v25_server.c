@@ -19,6 +19,7 @@
 #include "e100_manager.h"
 #include "e200_ad9361_config.h"
 #include "epoll_loop.h"
+#include "legacy_auth.h"
 #include "linux_gpio.h"
 #include "no_os_delay.h"
 #include "no_os_gpio.h"
@@ -112,6 +113,8 @@ typedef struct server_state {
 	uint32_t replay_dma_last_bytes;
 	short ch1_cfg_agc_mode;
 	int discovery_sock;
+	uint8_t auth_serial[LEGACY_AUTH_SERIAL_LEN];
+	uint8_t auth_version[LEGACY_AUTH_VERSION_LEN];
 } server_state_t;
 
 typedef struct discovery_packet {
@@ -267,16 +270,18 @@ static int init_discovery_socket(void)
 	return sock;
 }
 
-static void fill_discovery_response(discovery_packet_t *response)
+static void fill_discovery_response(discovery_packet_t *response,
+				    const server_state_t *state)
 {
-	static const uint8_t serial[8] = {2, 0, 2, 6, 0, 6, 2, 2};
-	static const uint8_t version[8] = {2, 0, 0, 0, 0, 0, 0, 1};
-
 	memset(response, 0, sizeof(*response));
 	copy_padded_string(response->check, sizeof(response->check), DISCOVERY_CHECK);
 	copy_padded_string(response->name, sizeof(response->name), DISCOVERY_RESPONSE_NAME);
-	memcpy(response->serial_number, serial, sizeof(serial));
-	memcpy(response->board_version, version, sizeof(version));
+	if (state != NULL) {
+		memcpy(response->serial_number, state->auth_serial,
+		       sizeof(response->serial_number));
+		memcpy(response->board_version, state->auth_version,
+		       sizeof(response->board_version));
+	}
 }
 
 static int e200_rf_set_agc_mode(e200_rf_t *rf, short mode)
@@ -844,6 +849,8 @@ int main(void)
 	axi_sdr_ctrl sdr_ctrl;
 	axi_dma_control record_dma;
 	e100_manager e100_dev;
+	uint8_t auth_serial[LEGACY_AUTH_SERIAL_LEN];
+	uint8_t auth_version[LEGACY_AUTH_VERSION_LEN];
 	int epoll_fd;
 	int ret;
 	bool record_dma_ready = false;
@@ -859,6 +866,12 @@ int main(void)
 
 	if (axi_sdr_ctrl_init(&sdr_ctrl, AXI_SDR_CTRL_BASE_ADDR, AXI_SDR_CTRL_RANGE) < 0) {
 		fprintf(stderr, "axi_sdr_ctrl_init failed\n");
+		return 1;
+	}
+
+	if (!legacy_auth_check(&sdr_ctrl, auth_serial, auth_version)) {
+		fprintf(stderr, "E200 legacy authentication failed\n");
+		axi_sdr_ctrl_exit(&sdr_ctrl);
 		return 1;
 	}
 
@@ -884,6 +897,8 @@ int main(void)
 
 	apply_fpga_static_defaults(&sdr_ctrl);
 	server_state_init(&state, &e100_dev, &sdr_ctrl, &record_dma, &rf);
+	memcpy(state.auth_serial, auth_serial, sizeof(state.auth_serial));
+	memcpy(state.auth_version, auth_version, sizeof(state.auth_version));
 	state.discovery_sock = discovery_sock;
 
 	epoll_fd = epoll_create1(0);
@@ -973,7 +988,7 @@ static int handle_discovery(void *args)
 		if (strncmp(request.name, DISCOVERY_REQUEST_NAME, sizeof(request.name)) != 0)
 			continue;
 
-		fill_discovery_response(&response);
+		fill_discovery_response(&response, state);
 		if (sendto(state->discovery_sock, &response, sizeof(response), 0,
 			   (struct sockaddr *)&peer, peer_len) < 0) {
 			perror("sendto discovery");

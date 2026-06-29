@@ -10,6 +10,19 @@ const char board_version[][10] = {
         "E100  v1",
 };
 
+static uint8_t g_serial_all[32] = {2, 0, 2, 5, 0, 6, 2, 4};
+static uint8_t g_version_all[8] = {2, 0, 2, 5, 0, 6, 2, 4};
+
+void uhd_discover_set_identity(const uint8_t serial[32], const uint8_t version[8])
+{
+    if (serial != NULL) {
+        memcpy(g_serial_all, serial, sizeof(g_serial_all));
+    }
+    if (version != NULL) {
+        memcpy(g_version_all, version, sizeof(g_version_all));
+    }
+}
+
 static int init_udp(int port){
     int sock;
     struct sockaddr_in sin_control;
@@ -54,8 +67,6 @@ int get_udp(int port){
 
 void *udp_check_thread(void *args)
 {
-    uint8_t serial_all[32] = {2,0,2,5,0,6,2,4};
-    uint8_t version_all[8] = {2,0,2,5,0,6,2,4};
     int sock_find = get_udp(MICROPHASE_E100_UDP_FIND_PORT);
     if(sock_find < 0) {
         printf("error in get udp sock\n");
@@ -83,7 +94,7 @@ void *udp_check_thread(void *args)
             if(len == sizeof(microphase_exxx_ctrl_data_t)){
                 uint8_t send_buf[sizeof(microphase_exxx_ctrl_data_t)] = {0};
 
-                get_checkou_pass(recv_buf, send_buf, serial_all, version_all);
+                get_checkou_pass(recv_buf, send_buf, g_serial_all, g_version_all);
 
                 if(sendto(sock_find, send_buf, sizeof(send_buf), 0,
                           (struct sockaddr*)&s_addr, size) == -1){

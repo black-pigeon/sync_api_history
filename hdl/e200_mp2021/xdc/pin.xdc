@@ -101,4 +101,3 @@ set_property BITSTREAM.GENERAL.COMPRESS TRUE [current_design]
 
 create_clock -period 25.000 -name CLK_40MHz_FPGA -waveform {0.000 12.500} [get_ports CLK_40MHz_FPGA]
 create_clock -period 8.000 -name rgmii_rxc -waveform {0.000 4.000} [get_ports rgmii_rxc]
-

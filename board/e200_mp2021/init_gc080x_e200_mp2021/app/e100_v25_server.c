@@ -6,6 +6,7 @@
 #include "../include/ip_listen.h"
 #include "../include/uhd_discover.h"
 #include "../include/initial_check.h"
+#include "../include/legacy_auth.h"
 
 #include <fcntl.h>
 #include <pthread.h>
@@ -35,11 +36,7 @@
 #define E100_RECORD_STATUS_ERROR 0x4u
 #define E100_READY_FILE "/var/run/e100-v25-server.ready"
 #define E100_ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
-#define TRACE_STAGE(fmt, ...)                          \
-    do {                                               \
-        printf("TRACE: " fmt "\n", ##__VA_ARGS__);    \
-        fflush(stdout);                                \
-    } while (0)
+#define TRACE_STAGE(fmt, ...) do { } while (0)
 
 typedef struct e100_sample_rate_profile
 {
@@ -671,10 +668,32 @@ int main(void)
     axi_sdr_ctrl sdr_ctrl;
     axi_dma_control record_dma;
     e100_manager e100_dev;
+    uint8_t auth_serial[LEGACY_AUTH_SERIAL_LEN];
+    uint8_t auth_version[LEGACY_AUTH_VERSION_LEN];
     int epoll_fd;
     int ret;
     size_t i;
     bool record_dma_ready = false;
+
+    TRACE_STAGE("main: before axi_sdr_ctrl_init base=0x%08x range=0x%x",
+                AXI_SDR_CTRL_BASE_ADDR,
+                AXI_SDR_CTRL_RANGE);
+    if (axi_sdr_ctrl_init(&sdr_ctrl, AXI_SDR_CTRL_BASE_ADDR, AXI_SDR_CTRL_RANGE) < 0)
+    {
+        fprintf(stderr, "axi_sdr_ctrl_init failed\n");
+        return 1;
+    }
+    TRACE_STAGE("main: after axi_sdr_ctrl_init");
+
+    TRACE_STAGE("main: before legacy_auth_check");
+    if (!legacy_auth_check(&sdr_ctrl, auth_serial, auth_version))
+    {
+        fprintf(stderr, "E200_MP2021 legacy authentication failed\n");
+        axi_sdr_ctrl_exit(&sdr_ctrl);
+        return 1;
+    }
+    TRACE_STAGE("main: after legacy_auth_check");
+    uhd_discover_set_identity(auth_serial, auth_version);
 
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
@@ -685,26 +704,9 @@ int main(void)
     if (ret != 0)
     {
         fprintf(stderr, "e100_rf_init failed: %d\n", ret);
+        axi_sdr_ctrl_exit(&sdr_ctrl);
         return 1;
     }
-
-    TRACE_STAGE("main: before axi_sdr_ctrl_init base=0x%08x range=0x%x",
-                AXI_SDR_CTRL_BASE_ADDR,
-                AXI_SDR_CTRL_RANGE);
-    if (axi_sdr_ctrl_init(&sdr_ctrl, AXI_SDR_CTRL_BASE_ADDR, AXI_SDR_CTRL_RANGE) < 0)
-    {
-        fprintf(stderr, "axi_sdr_ctrl_init failed\n");
-        e100_rf_deinit(&rf);
-        return 1;
-    }
-    TRACE_STAGE("main: after axi_sdr_ctrl_init");
-
-    // int rf_version = 0;
-    // if(!check_device_id(&sdr_ctrl, &rf_version)){
-    //     printf("Device authentication failed\n");
-    //     return -1;
-    // }
-    // printf("RF version: %dG\n", rf_version);
 
     TRACE_STAGE("main: before e100_manager_init");
     if (e100_manager_init(&e100_dev, CMD_PORT, DATA_PORT) < 0) {

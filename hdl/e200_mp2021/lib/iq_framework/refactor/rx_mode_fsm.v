@@ -59,11 +59,13 @@ module rx_mode_fsm (
                 sync_valid <= 1'b1;
             end
 
-            if (stream_start && state != S_STREAM) begin
+            if (stream_start && (state != S_STREAM ||
+                                 (rx_mode_strobe && rx_mode == STREAM_MODE))) begin
                 stream_start_pending <= 1'b1;
             end
 
-            if (capture_one_block && state != S_PACKET) begin
+            if (capture_one_block && (state != S_PACKET ||
+                                      (rx_mode_strobe && rx_mode == PACKET_MODE))) begin
                 capture_one_block_pending <= 1'b1;
             end
 

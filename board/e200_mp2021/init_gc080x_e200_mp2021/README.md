@@ -14,6 +14,7 @@ The Buildroot package installs:
 
 - `/usr/sbin/e200_mp2021_v25_server`
 - `/usr/sbin/e200_mp2021_get_dna`
+- `/usr/sbin/e200_mp2021_auth`
 - `/usr/sbin/e100_v25_server` as a compatibility symlink
 
 Manual launch on the target:
@@ -22,6 +23,17 @@ Manual launch on the target:
 /usr/sbin/e200_mp2021_v25_server
 ```
 
+Legacy authorization on the target:
+
+```sh
+/usr/sbin/e200_mp2021_auth check
+/usr/sbin/e200_mp2021_auth lock E200MP21
+```
+
+The `lock` command reads the FPGA DNA, writes the legacy 32-byte MD5 serial to
+Linux EEPROM/nvmem offset 320, writes the 8-byte board version to offset 100,
+then runs the same check used by `e200_mp2021_v25_server`.
+
 Standalone cross-build check from the repository root:
 
 ```sh
@@ -29,7 +41,7 @@ cmake -S board/e200_mp2021/init_gc080x_e200_mp2021 \
   -B build/e200_mp2021_gc080x-test \
   -DGC080X_BUILD_DDS_TONE=OFF \
   -DGC080X_BUILD_GET_DNA=ON \
-  -DGC080X_BUILD_EEPROM_TEST=OFF
+  -DGC080X_BUILD_AUTH_TOOL=ON
 cmake --build build/e200_mp2021_gc080x-test -j
 ```
 

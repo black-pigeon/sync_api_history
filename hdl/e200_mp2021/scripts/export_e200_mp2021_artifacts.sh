@@ -3,7 +3,12 @@ set -euo pipefail
 
 HDL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "${HDL_DIR}/../../.." && pwd)"
-PROJECT_FILE="${PROJECT_FILE:-${HDL_DIR}/vivado/project/e200_mp2021/e200_mp2021.xpr}"
+DEFAULT_PROJECT_FILE="${HDL_DIR}/vivado/project/e200_mp2021/e200_mp2021.xpr"
+PROJECT_FILE="${PROJECT_FILE:-${DEFAULT_PROJECT_FILE}}"
+PROJECT_FILE_SET=0
+if [ "${PROJECT_FILE}" != "${DEFAULT_PROJECT_FILE}" ]; then
+	PROJECT_FILE_SET=1
+fi
 REBUILD="${REBUILD:-0}"
 
 usage() {
@@ -40,9 +45,18 @@ while [ "$#" -gt 0 ]; do
 done
 
 if [ ! -f "${PROJECT_FILE}" ]; then
-	echo "missing recreated project: ${PROJECT_FILE}" >&2
-	echo "run: ${HDL_DIR}/scripts/recreate_vivado_project.sh" >&2
-	exit 1
+	if [ "${PROJECT_FILE_SET}" -eq 0 ]; then
+		mapfile -t PROJECT_CANDIDATES < <(find "${HDL_DIR}/vivado/project/e200_mp2021" -maxdepth 1 -type f -name '*.xpr' | sort)
+		if [ "${#PROJECT_CANDIDATES[@]}" -eq 1 ]; then
+			PROJECT_FILE="${PROJECT_CANDIDATES[0]}"
+			echo "Using detected Vivado project: ${PROJECT_FILE}"
+		fi
+	fi
+	if [ ! -f "${PROJECT_FILE}" ]; then
+		echo "missing recreated project: ${PROJECT_FILE}" >&2
+		echo "run: ${HDL_DIR}/scripts/recreate_vivado_project.sh" >&2
+		exit 1
+	fi
 fi
 
 if [ -f "${REPO_ROOT}/scripts/xilinx-settings.sh" ]; then

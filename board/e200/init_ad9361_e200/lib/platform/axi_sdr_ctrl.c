@@ -7,6 +7,58 @@
 #define LMX2594_LO_VCO_BYPASS_THRESHOLD_MHZ 7500u
 #define LMX2594_LO_MAX_MHZ 15000u
 
+static const char *const e200_eeprom_paths[] = {
+    "/sys/bus/nvmem/devices/0-00500/nvmem",
+    "/sys/bus/nvmem/devices/0-0050/nvmem",
+    "/sys/bus/i2c/devices/0-0050/eeprom",
+};
+
+static int e200_eeprom_file_io(uint16_t offset,
+                               uint8_t *data,
+                               size_t len,
+                               int is_write)
+{
+    size_t i;
+
+    if (data == NULL || len == 0u)
+    {
+        return -1;
+    }
+
+    for (i = 0u; i < sizeof(e200_eeprom_paths) / sizeof(e200_eeprom_paths[0]); i++)
+    {
+        const char *path = e200_eeprom_paths[i];
+        int fd = open(path, is_write ? O_RDWR : O_RDONLY);
+        ssize_t done;
+
+        if (fd < 0)
+        {
+            continue;
+        }
+
+        if (lseek(fd, (off_t)offset, SEEK_SET) < 0)
+        {
+            close(fd);
+            continue;
+        }
+
+        done = is_write ? write(fd, data, len) : read(fd, data, len);
+        if (done == (ssize_t)len)
+        {
+            if (is_write)
+            {
+                (void)fsync(fd);
+            }
+            close(fd);
+            return 0;
+        }
+
+        close(fd);
+    }
+
+    return -1;
+}
+
 int axi_sdr_ctrl_init(axi_sdr_ctrl *device, uint32_t base_addr, uint32_t reg_len)
 {
     int32_t fd_axi = open("/dev/mem", O_RDWR | O_SYNC);
@@ -529,69 +581,13 @@ int axi_sdr_ctrl_eeprom_write(axi_sdr_ctrl *device,
                               uint8_t w_num,
                               const uint8_t *w_data)
 {
-    uint8_t i;
-
     if ((device == NULL) || (w_data == NULL) || (w_num == 0u))
     {
         return -1;
     }
+    (void)device;
 
-    for (i = 0u; i < w_num; i++)
-    {
-        uint32_t waited_us = 0u;
-        uint32_t status = 0u;
-        uint32_t ctrl = 0x00000100u | (uint32_t)w_data[i];
-
-        axi_sdr_ctrl_poke(device, SET_EEPROM_IIC_ADDR, (uint32_t)(addr + i));
-
-        axi_sdr_ctrl_poke(device, SET_EEPROM_IIC_CTRL, ctrl | 0x00004000u);
-        usleep(10);
-        axi_sdr_ctrl_poke(device, SET_EEPROM_IIC_CTRL, ctrl);
-
-        while (waited_us < 100000u)
-        {
-            status = axi_sdr_ctrl_peek(device, GET_EEPROM_IIC_CTRL);
-            if ((status & 0x00000200u) != 0u)
-            {
-                break;
-            }
-            usleep(10);
-            waited_us += 10u;
-        }
-        if ((status & 0x00000200u) == 0u)
-        {
-            printf("EEPROM write timeout: addr=0x%04X status=0x%08X\r\n",
-                   (uint16_t)(addr + i),
-                   status);
-            return -1;
-        }
-
-        if ((status & 0x00000100u) == 0u)
-        {
-            waited_us = 0u;
-            while (waited_us < 100000u)
-            {
-                status = axi_sdr_ctrl_peek(device, GET_EEPROM_IIC_CTRL);
-                if ((status & 0x00000100u) != 0u)
-                {
-                    break;
-                }
-                usleep(10);
-                waited_us += 10u;
-            }
-            if ((status & 0x00000100u) == 0u)
-            {
-                printf("EEPROM write done timeout: addr=0x%04X status=0x%08X\r\n",
-                       (uint16_t)(addr + i),
-                       status);
-                return -1;
-            }
-        }
-
-        usleep(5000);
-    }
-
-    return 0;
+    return e200_eeprom_file_io(addr, (uint8_t *)w_data, w_num, 1);
 }
 
 int axi_sdr_ctrl_eeprom_read(axi_sdr_ctrl *device,
@@ -599,71 +595,11 @@ int axi_sdr_ctrl_eeprom_read(axi_sdr_ctrl *device,
                              uint8_t r_num,
                              uint8_t *r_data)
 {
-    uint8_t i;
-
     if ((device == NULL) || (r_data == NULL) || (r_num == 0u))
     {
         return -1;
     }
+    (void)device;
 
-    for (i = 0u; i < r_num; i++)
-    {
-        r_data[i] = 0u;
-    }
-
-    for (i = 0u; i < r_num; i++)
-    {
-        uint32_t waited_us = 0u;
-        uint32_t status = 0u;
-
-        axi_sdr_ctrl_poke(device, SET_EEPROM_IIC_ADDR, (uint32_t)(addr + i));
-
-        axi_sdr_ctrl_poke(device, SET_EEPROM_IIC_CTRL, 0x00208000u);
-        usleep(10);
-        axi_sdr_ctrl_poke(device, SET_EEPROM_IIC_CTRL, 0x00008000u);
-
-        while (waited_us < 100000u)
-        {
-            status = axi_sdr_ctrl_peek(device, GET_EEPROM_IIC_CTRL);
-            if ((status & 0x00000400u) != 0u)
-            {
-                break;
-            }
-            usleep(10);
-            waited_us += 10u;
-        }
-        if ((status & 0x00000400u) == 0u)
-        {
-            printf("EEPROM read timeout: addr=0x%04X status=0x%08X\r\n",
-                   (uint16_t)(addr + i),
-                   status);
-            return -1;
-        }
-
-        r_data[i] = (uint8_t)(status & 0xFFu);
-
-        if ((status & 0x00000100u) == 0u)
-        {
-            waited_us = 0u;
-            while (waited_us < 100000u)
-            {
-                status = axi_sdr_ctrl_peek(device, GET_EEPROM_IIC_CTRL);
-                if ((status & 0x00000100u) != 0u)
-                {
-                    break;
-                }
-                usleep(10);
-                waited_us += 10u;
-            }
-            if ((status & 0x00000100u) == 0u)
-            {
-                printf("EEPROM read done timeout: addr=0x%04X status=0x%08X\r\n",
-                       (uint16_t)(addr + i),
-                       status);
-                return -1;
-            }
-        }
-    }
-
-    return 0;
+    return e200_eeprom_file_io(addr, r_data, r_num, 0);
 }

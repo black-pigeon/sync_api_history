@@ -20,11 +20,7 @@
 #define E100_LO_LOCK_CHECK_RETRIES          20
 #define E100_LO_LOCK_CHECK_INTERVAL_US      1000u
 #define E100_LO_FULL_SWITCH_SETTLE_US       5000u
-#define TRACE_STAGE(fmt, ...)                          \
-    do {                                               \
-        gc080x_print("TRACE: " fmt "\n", ##__VA_ARGS__); \
-        fflush(stdout);                                \
-    } while (0)
+#define TRACE_STAGE(fmt, ...) do { } while (0)
 
 #if defined(__GNUC__)
 #define E100_MAYBE_UNUSED                   __attribute__((unused))

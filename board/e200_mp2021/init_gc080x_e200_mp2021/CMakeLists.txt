@@ -50,7 +50,7 @@ set(CMAKE_C_EXTENSIONS ON)
 option(GC080X_BUILD_SERVER "Build e100_v25_server" ON)
 option(GC080X_BUILD_DDS_TONE "Build e100_v25_dds_tone" ON)
 option(GC080X_BUILD_GET_DNA "Build e100_get_dna" ON)
-option(GC080X_BUILD_EEPROM_TEST "Build e100_eeprom_test" ON)
+option(GC080X_BUILD_AUTH_TOOL "Build e200_mp2021_auth" ON)
 option(GC080X_LINK_STATIC "Link executables statically" OFF)
 
 set(GC080X_COMMON_COMPILE_DEFINITIONS
@@ -80,6 +80,8 @@ set(BUSINESS_SRCS
     business/platform/epoll_loop.c
     business/platform/ip_listen.c
     business/platform/initial_check.c
+    business/platform/legacy_auth.c
+    business/platform/md5.c
     business/platform/soapy_discover.c
     business/platform/uhd_discover.c
     business/platform/temp.c
@@ -144,12 +146,12 @@ if(GC080X_BUILD_GET_DNA)
     endif()
 endif()
 
-if(GC080X_BUILD_EEPROM_TEST)
-    add_executable(eeprom_E100
-        app/eeprom_rw.c
+if(GC080X_BUILD_AUTH_TOOL)
+    add_executable(e200_mp2021_auth
+        app/e200_mp2021_auth.c
     )
-    target_link_libraries(eeprom_E100 PRIVATE gc080x_v25_port Threads::Threads m)
+    target_link_libraries(e200_mp2021_auth PRIVATE gc080x_v25_port Threads::Threads m)
     if(GC080X_LINK_STATIC)
-        target_link_options(eeprom_E100 PRIVATE -static)
+        target_link_options(e200_mp2021_auth PRIVATE -static)
     endif()
 endif()

@@ -44,6 +44,7 @@
 // --------------------------------------------------------------------------------
 
 module mp2021_lvds_if(
+	input 	wire 			ref_clk 	,
 	input 	wire 			radio_rst 	,//system reset
 	input 	wire 			tx_rst		 	 ,
 	//====================================================
@@ -106,6 +107,7 @@ module mp2021_lvds_if(
     //interna signals and registers
     //====================================================
     mp2021_lvds_if_rx u_mp2021_lvds_if_rx(
+        .ref_clk        ( ref_clk        ),
         .rst            ( radio_rst      ),
         .rx_clk_in_p    ( rx_clk_in_p    ),
         .rx_clk_in_n    ( rx_clk_in_n    ),

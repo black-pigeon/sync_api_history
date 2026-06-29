@@ -34,6 +34,7 @@
     output wire                         gc080x_init_done           ,
 
     output wire                         radio_clk                  ,/*synthesis keep*/
+    input  wire                         ref_clk                    ,
     input  wire          [  15: 0]      tx_ext_i                   ,/*synthesis keep*/
     input  wire          [  15: 0]      tx_ext_q                   ,/*synthesis keep*/
     output wire          [  15: 0]      rx_ext_i                   ,/*synthesis keep*/
@@ -146,6 +147,7 @@
 
 
 	mp2021_lvds_if u_mp2021_lvds_if(
+		.ref_clk         ( ref_clk              ),
 		.radio_rst       ( ~s00_axi_aresetn     ),
 		.tx_rst		 	 ( tx_rst               ),
 		.rx_clk_in_p     ( DATA_CLK_P           ),
