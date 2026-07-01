@@ -43,13 +43,20 @@
 // 
 // --------------------------------------------------------------------------------
 // --------------------------------------------------------------------------------
+`timescale 1 ns / 1 ps
+
 module deepfifo_module
 #(
 	parameter log2_ram_size_addr = 26,
 	parameter log2_fifo_words = 9,
-	parameter fifo_pre_threshold = 128,	
+	parameter fifo_pre_threshold = 128,
 	parameter fifo_post_threshold = 128,
 	parameter FIFO_DATA_WIDTH = 64,
+	parameter [15:0] VFIFO_PACKET_TYPE = 16'h5504,
+	parameter [7:0]  VFIFO_PACKET_SID  = 8'h50,
+	parameter integer INPUT_PAUSE_ENABLE = 0,
+	parameter [31:0] INPUT_PAUSE_LEVEL = 32'hffff_ffff,
+	parameter [31:0] INPUT_RESUME_LEVEL = 32'd0,
 
 	parameter  C_M_AXI_TARGET_SLAVE_BASE_ADDR	= 32'h00000000,
 	parameter integer C_M_AXI_BURST_LEN	= 128,
@@ -165,12 +172,33 @@ module deepfifo_module
 	wire 			fifo_post_wr_rst_busy;
 	wire 			fifo_post_rd_rst_busy;
 
+	reg             input_pause_axi;
+	reg     [1:0]   input_pause_fifo_sync;
+	wire            input_pause_fifo;
 
 
-
-    assign fifo_pre_tready = (~fifo_pre_full);
+    assign input_pause_fifo = input_pause_fifo_sync[1];
+    assign fifo_pre_tready = (~fifo_pre_full) & (~input_pause_fifo);
     assign fifo_pre_wr_en = fifo_pre_tready & fifo_pre_tvalid;
     assign fifo_pre_din = fifo_pre_tdata;
+
+	always @(posedge M_AXI_ACLK) begin
+		if (M_AXI_ARESETN == 1'b0) begin
+			input_pause_axi <= 1'b0;
+		end else if (INPUT_PAUSE_ENABLE != 0 && buffer_used >= INPUT_PAUSE_LEVEL) begin
+			input_pause_axi <= 1'b1;
+		end else if (INPUT_PAUSE_ENABLE == 0 || buffer_used <= INPUT_RESUME_LEVEL) begin
+			input_pause_axi <= 1'b0;
+		end
+	end
+
+	always @(posedge fifo_clk) begin
+		if (fifo_rst == 1'b1) begin
+			input_pause_fifo_sync <= 2'b00;
+		end else begin
+			input_pause_fifo_sync <= {input_pause_fifo_sync[0], input_pause_axi};
+		end
+	end
 
 	// async_fifo_2clk_al # (
 	// 	.DATA_WIDTH_W(FIFO_DATA_WIDTH),
@@ -196,21 +224,69 @@ module deepfifo_module
 	// 	.wr_rst_done()
 	// );
 
-	fifo_2clk_for_vifo async_fifo_2clk_al_inst_pre (
-		.rst(fifo_rst),                      // input wire rst
-		.wr_clk(fifo_clk),                // input wire wr_clk
-		.rd_clk(M_AXI_ACLK),                // input wire rd_clk
-		.din(fifo_pre_din),                      // input wire [63 : 0] din
-		.wr_en(fifo_pre_wr_en),                  // input wire wr_en
-		.rd_en(fifo_pre_rd_en),                  // input wire rd_en
-		.dout(fifo_pre_dout),                    // output wire [63 : 0] dout
-		.full(fifo_pre_full),                    // output wire full
-		.empty(fifo_pre_empty),                  // output wire empty
-		.rd_data_count(fifo_pre_rd_count),  // output wire [9 : 0] rd_data_count
-		.wr_data_count(fifo_pre_wr_count),  // output wire [9 : 0] wr_data_count
-		.wr_rst_busy(),      // output wire wr_rst_busy
-		.rd_rst_busy()      // output wire rd_rst_busy
-	);
+	generate
+		if (FIFO_DATA_WIDTH == C_M_AXI_DATA_WIDTH) begin : gen_pre_fifo_same_width
+			fifo_2clk_for_vifo async_fifo_2clk_al_inst_pre (
+				.rst(fifo_rst),
+				.wr_clk(fifo_clk),
+				.rd_clk(M_AXI_ACLK),
+				.din(fifo_pre_din),
+				.wr_en(fifo_pre_wr_en),
+				.rd_en(fifo_pre_rd_en),
+				.dout(fifo_pre_dout),
+				.full(fifo_pre_full),
+				.empty(fifo_pre_empty),
+				.rd_data_count(fifo_pre_rd_count),
+				.wr_data_count(fifo_pre_wr_count),
+				.wr_rst_busy(),
+				.rd_rst_busy()
+			);
+		end else begin : gen_pre_fifo_width_conv
+			xpm_fifo_async #(
+				.CDC_SYNC_STAGES     (2),
+				.DOUT_RESET_VALUE    ("0"),
+				.ECC_MODE            ("no_ecc"),
+				.FIFO_MEMORY_TYPE    ("auto"),
+				.FIFO_READ_LATENCY   (0),
+				.FIFO_WRITE_DEPTH    (FIFO_PRE_WR_DEPTH),
+				.FULL_RESET_VALUE    (0),
+				.PROG_FULL_THRESH    (FIFO_PRE_WR_DEPTH - (FIFO_PRE_WR_DEPTH >> 2)),
+				.RD_DATA_COUNT_WIDTH (FIFO_PRE_RD_DATA_COUNT_WIDTH),
+				.READ_DATA_WIDTH     (C_M_AXI_DATA_WIDTH),
+				.READ_MODE           ("fwft"),
+				.RELATED_CLOCKS      (0),
+				.USE_ADV_FEATURES    ("0707"),
+				.WAKEUP_TIME         (0),
+				.WRITE_DATA_WIDTH    (FIFO_DATA_WIDTH),
+				.WR_DATA_COUNT_WIDTH (log2_fifo_words)
+			) async_fifo_2clk_al_inst_pre (
+				.almost_empty        (),
+				.almost_full         (),
+				.data_valid          (),
+				.dbiterr             (),
+				.dout                (fifo_pre_dout),
+				.empty               (fifo_pre_empty),
+				.full                (fifo_pre_full),
+				.overflow            (),
+				.rd_data_count       (fifo_pre_rd_count),
+				.rd_rst_busy         (),
+				.sbiterr             (),
+				.underflow           (),
+				.wr_ack              (),
+				.wr_data_count       (fifo_pre_wr_count),
+				.wr_rst_busy         (),
+				.din                 (fifo_pre_din),
+				.injectdbiterr       (1'b0),
+				.injectsbiterr       (1'b0),
+				.rd_clk              (M_AXI_ACLK),
+				.rd_en               (fifo_pre_rd_en),
+				.rst                 (fifo_rst),
+				.sleep               (1'b0),
+				.wr_clk              (fifo_clk),
+				.wr_en               (fifo_pre_wr_en)
+			);
+		end
+	endgenerate
 
 	// xpm_fifo_async #(
 	// 	.CDC_SYNC_STAGES	(2),       
@@ -359,21 +435,69 @@ module deepfifo_module
 	// );
 
 
-	fifo_2clk_for_vifo async_fifo_2clk_al_inst_post (
-		.rst(fifo_rst),                      // input wire rst
-		.wr_clk(fifo_clk),                // input wire wr_clk
-		.rd_clk(M_AXI_ACLK),                // input wire rd_clk
-		.din(fifo_post_din),                      // input wire [63 : 0] din
-		.wr_en(fifo_post_wr_en),                  // input wire wr_en
-		.rd_en(fifo_post_rd_en),                  // input wire rd_en
-		.dout(fifo_post_dout),                    // output wire [63 : 0] dout
-		.full(fifo_post_full),                    // output wire full
-		.empty(fifo_post_empty),                  // output wire empty
-		.rd_data_count(fifo_post_rd_count),  // output wire [9 : 0] rd_data_count
-		.wr_data_count(fifo_post_wr_count),  // output wire [9 : 0] wr_data_count
-		.wr_rst_busy(),      // output wire wr_rst_busy
-		.rd_rst_busy()      // output wire rd_rst_busy
-	);
+	generate
+		if (FIFO_DATA_WIDTH == C_M_AXI_DATA_WIDTH) begin : gen_post_fifo_same_width
+			fifo_2clk_for_vifo async_fifo_2clk_al_inst_post (
+				.rst(fifo_rst),
+				.wr_clk(fifo_clk),
+				.rd_clk(M_AXI_ACLK),
+				.din(fifo_post_din),
+				.wr_en(fifo_post_wr_en),
+				.rd_en(fifo_post_rd_en),
+				.dout(fifo_post_dout),
+				.full(fifo_post_full),
+				.empty(fifo_post_empty),
+				.rd_data_count(fifo_post_rd_count),
+				.wr_data_count(fifo_post_wr_count),
+				.wr_rst_busy(),
+				.rd_rst_busy()
+			);
+		end else begin : gen_post_fifo_width_conv
+			xpm_fifo_async #(
+				.CDC_SYNC_STAGES     (2),
+				.DOUT_RESET_VALUE    ("0"),
+				.ECC_MODE            ("no_ecc"),
+				.FIFO_MEMORY_TYPE    ("auto"),
+				.FIFO_READ_LATENCY   (0),
+				.FIFO_WRITE_DEPTH    (FIFO_POST_WR_DEPTH),
+				.FULL_RESET_VALUE    (0),
+				.PROG_FULL_THRESH    (FIFO_POST_WR_DEPTH - (FIFO_POST_WR_DEPTH >> 2)),
+				.RD_DATA_COUNT_WIDTH (log2_fifo_words),
+				.READ_DATA_WIDTH     (FIFO_DATA_WIDTH),
+				.READ_MODE           ("fwft"),
+				.RELATED_CLOCKS      (0),
+				.USE_ADV_FEATURES    ("0707"),
+				.WAKEUP_TIME         (0),
+				.WRITE_DATA_WIDTH    (C_M_AXI_DATA_WIDTH),
+				.WR_DATA_COUNT_WIDTH (FIFO_POST_WR_DATA_COUNT_WIDTH)
+			) async_fifo_2clk_al_inst_post (
+				.almost_empty        (),
+				.almost_full         (),
+				.data_valid          (),
+				.dbiterr             (),
+				.dout                (fifo_post_dout),
+				.empty               (fifo_post_empty),
+				.full                (fifo_post_full),
+				.overflow            (),
+				.rd_data_count       (fifo_post_rd_count),
+				.rd_rst_busy         (),
+				.sbiterr             (),
+				.underflow           (),
+				.wr_ack              (),
+				.wr_data_count       (fifo_post_wr_count),
+				.wr_rst_busy         (),
+				.din                 (fifo_post_din),
+				.injectdbiterr       (1'b0),
+				.injectsbiterr       (1'b0),
+				.rd_clk              (fifo_clk),
+				.rd_en               (fifo_post_rd_en),
+				.rst                 (fifo_rst),
+				.sleep               (1'b0),
+				.wr_clk              (M_AXI_ACLK),
+				.wr_en               (fifo_post_wr_en)
+			);
+		end
+	endgenerate
 
 
 	// xpm_fifo_async #(
@@ -430,7 +554,10 @@ module deepfifo_module
 	assign i_tvalid = (~fifo_post_empty);
 	assign i_tdata = fifo_post_dout;
 
-	defrmaer_from_vfifo u_defrmaer_from_vfifo(
+	defrmaer_from_vfifo #(
+		.PACKET_TYPE_DATA ( VFIFO_PACKET_TYPE ),
+		.DATA_SID         ( VFIFO_PACKET_SID  )
+	) u_defrmaer_from_vfifo(
 		.clk        ( fifo_clk        ),
 		.rst        ( fifo_rst        ),
 		.i_tdata    ( i_tdata    ),

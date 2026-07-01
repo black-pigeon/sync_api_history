@@ -19,6 +19,7 @@ module rx_framer_v2 (
     input   wire    [31:0]  rx_sample_bytes,
     input   wire    [31:0]  max_sample_bytes_per_packet,
     input   wire    [15:0]  dma_s2mm_pkt_per_burst,
+    input   wire            packet_pause,
     output  wire            rx_tvalid,
     output  wire    [63:0]  rx_tdata,
     output  wire            rx_tlast,
@@ -26,6 +27,8 @@ module rx_framer_v2 (
 );
     localparam BYTES_PER_WORD = 8;
     localparam PACKET_GATE_SIZE = 12;
+    localparam [10:0] DATA_RESUME_LEVEL = 11'd512;
+    localparam [5:0]  META_RESUME_LEVEL = 6'd8;
 
     wire request_active;
     wire request_start;
@@ -95,7 +98,11 @@ module rx_framer_v2 (
                              (counter_request_start ? (rx_sample_bytes != 32'd0) : (sample_left_in_bytes != 32'd0));
     wire packet_start_blocked = request_active && request_has_bytes && !packet_open &&
                                 cpack_valid && !mode_exit && packet_gap_active;
-    wire packet_start_pressure = !packet_open && soft_fifo_pressure;
+    wire packet_start_pressure = !packet_open && (soft_fifo_pressure || packet_pause);
+    wire packet_gap_resume = !packet_open && !packet_pause && !soft_fifo_pressure && !hard_fifo_full &&
+                             (data_usedw <= DATA_RESUME_LEVEL) &&
+                             (head_usedw <= META_RESUME_LEVEL) &&
+                             (time_usedw <= META_RESUME_LEVEL);
     wire payload_candidate = request_active && request_has_bytes &&
                              cpack_valid && !mode_exit && !start_clear && !packet_start_pressure && !hard_fifo_full &&
                              (packet_open || !packet_gap_active);
@@ -291,11 +298,11 @@ module rx_framer_v2 (
         if (rst || upstream_clear) begin
             packet_gap_active <= 1'b0;
         end else if ((payload_ends_packet || abort_close_packet) &&
-                     (soft_fifo_pressure || hard_fifo_full)) begin
+                     (packet_pause || soft_fifo_pressure || hard_fifo_full)) begin
             packet_gap_active <= 1'b1;
         end else if (!packet_open && packet_start_pressure) begin
             packet_gap_active <= 1'b1;
-        end else if (packet_gap_active) begin
+        end else if (packet_gap_active && packet_gap_resume) begin
             packet_gap_active <= 1'b0;
         end
     end
@@ -346,71 +353,71 @@ module rx_framer_v2 (
                           unused_packet_count | unused_packet_start_blocked;
 
 
-`ifndef SIMULATION
-    ila_0 u_ila_0 (
-        .clk(clk), // input wire clk
+// `ifndef SIMULATION
+//     ila_0 u_ila_0 (
+//         .clk(clk), // input wire clk
 
 
-        .probe0({
-            header_word,
-            rx_tdata,
-            cpack_data[23:0],
-            data_usedw,
-            time_usedw,
-            head_usedw,
-            sample_left_in_bytes[15:0],
-            packet_count_in_bytes[15:0],
-            current_mode,
-            request_has_bytes,
-            payload_candidate,
-            packet_start_pressure,
-            packet_start_blocked,
-            payload_accept,
-            payload_starts_packet,
-            payload_ends_packet,
-            payload_ends_request,
-            packet_open,
-            timestamp_gap,
-            soft_fifo_pressure,
-            hard_fifo_full,
-            request_abort_next,
-            request_abort,
-            request_start,
-            counter_request_start,
-            start_clear,
-            request_start_after_clear,
-            stream_empty_restart,
-            rx_mode_strobe,
-            mode_exit,
-            stream_start,
-            capture_one_block,
-            request_active,
-            request_done,
-            cpack_ready,
-            cpack_valid,
-            rx_tlast,
-            rx_tready,
-            rx_tvalid,
-            head_almost_full,
-            time_almost_full,
-            data_almost_full,
-            head_empty,
-            time_empty,
-            data_empty,
-            head_fifo_rd,
-            time_fifo_rd,
-            data_fifo_rd,
-            asm_tvalid,
-            asm_tready,
-            asm_tlast,
-            asm_terror,
-            gate_clear,
-            gate_clear_pending,
-            downstream_packet_open,
-            packet_gap_active
-        }) // input wire [255:0] probe0
-    );
-`endif
+//         .probe0({
+//             header_word,
+//             rx_tdata,
+//             cpack_data[23:0],
+//             data_usedw,
+//             time_usedw,
+//             head_usedw,
+//             sample_left_in_bytes[15:0],
+//             packet_count_in_bytes[15:0],
+//             current_mode,
+//             request_has_bytes,
+//             payload_candidate,
+//             packet_start_pressure,
+//             packet_start_blocked,
+//             payload_accept,
+//             payload_starts_packet,
+//             payload_ends_packet,
+//             payload_ends_request,
+//             packet_open,
+//             timestamp_gap,
+//             soft_fifo_pressure,
+//             hard_fifo_full,
+//             request_abort_next,
+//             request_abort,
+//             request_start,
+//             counter_request_start,
+//             start_clear,
+//             request_start_after_clear,
+//             stream_empty_restart,
+//             rx_mode_strobe,
+//             mode_exit,
+//             stream_start,
+//             capture_one_block,
+//             request_active,
+//             request_done,
+//             cpack_ready,
+//             cpack_valid,
+//             rx_tlast,
+//             rx_tready,
+//             rx_tvalid,
+//             head_almost_full,
+//             time_almost_full,
+//             data_almost_full,
+//             head_empty,
+//             time_empty,
+//             data_empty,
+//             head_fifo_rd,
+//             time_fifo_rd,
+//             data_fifo_rd,
+//             asm_tvalid,
+//             asm_tready,
+//             asm_tlast,
+//             asm_terror,
+//             gate_clear,
+//             gate_clear_pending,
+//             downstream_packet_open,
+//             packet_gap_active
+//         }) // input wire [255:0] probe0
+//     );
+// `endif
 endmodule
 
 `default_nettype wire

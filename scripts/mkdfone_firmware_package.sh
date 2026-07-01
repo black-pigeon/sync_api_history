@@ -3,7 +3,7 @@ set -euo pipefail
 
 if [ "$#" -lt 3 ]; then
     echo "usage: $0 <out.frm> <mode> <payload-dir> [version]" >&2
-    echo "  mode: emmc | qspi" >&2
+    echo "  mode: emmc | qspi | sd" >&2
     exit 1
 fi
 
@@ -11,9 +11,10 @@ out_frm="$1"
 mode="$2"
 payload_dir="$3"
 version="${4:-unknown}"
+board="${FIRMWARE_BOARD:-dfone}"
 
 case "${mode}" in
-    emmc|qspi)
+    emmc|qspi|sd)
         ;;
     *)
         echo "unsupported firmware package mode: ${mode}" >&2
@@ -51,16 +52,28 @@ if [ "${mode}" = "emmc" ]; then
         require_file "${payload_dir}/${f}"
         cp "${payload_dir}/${f}" "${payload_root}/files/${f}"
     done
-else
+elif [ "${mode}" = "qspi" ]; then
     for f in BOOT.BIN image.ub; do
         require_file "${payload_dir}/${f}"
         cp "${payload_dir}/${f}" "${payload_root}/files/${f}"
+    done
+else
+    shopt -s nullglob
+    files=("${payload_dir}"/*)
+    if [ "${#files[@]}" -eq 0 ]; then
+        echo "missing SD package input files in: ${payload_dir}" >&2
+        exit 1
+    fi
+    for file in "${files[@]}"; do
+        [ -f "${file}" ] || continue
+        require_file "${file}"
+        cp "${file}" "${payload_root}/files/$(basename "${file}")"
     done
 fi
 
 {
     echo "format=dfone-firmware-v1"
-    echo "board=dfone"
+    echo "board=${board}"
     echo "mode=${mode}"
     echo "version=${version}"
     echo "created_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"

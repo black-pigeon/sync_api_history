@@ -1,0 +1,4 @@
+config BR2_PACKAGE_E206_FIRMWARE_UPDATED
+	bool "e206-firmware-updated"
+	help
+	  TCP firmware update service and QSPI update script for ANTSDR E206.

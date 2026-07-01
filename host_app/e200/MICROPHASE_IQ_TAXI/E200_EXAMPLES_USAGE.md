@@ -1,6 +1,6 @@
-# E200 上位机示例程序使用说明
+# IQTAXI 上位机示例程序使用说明
 
-本文说明 `host_app/e200/MICROPHASE_IQ_TAXI/src/example` 里 E200 相关示例程序的常用运行方法，覆盖单通道接收、单通道发送、单通道全双工、双通道接收、IQ 录制和 IQ 回放。
+本文说明 `host_app/e200/MICROPHASE_IQ_TAXI/src/example` 里 IQTAXI 相关示例程序的常用运行方法，覆盖单通道接收、单通道发送、单通道全双工、双通道接收、IQ 录制和 IQ 回放。当前 E206 可直接使用这些示例。
 
 默认示例里的设备 IP 为 `192.168.1.10`，如果你的板卡地址不同，运行命令时用 `--addr` 改掉即可。
 
@@ -14,25 +14,17 @@ sudo ip link set eth0 up
 ping 192.168.1.10
 ```
 
-E200 板端需要先启动 AD9361 和控制服务：
+E206 板端需要先启动 MP2021/GC080X 和控制服务：
 
 ```bash
-NO_OS_GPIOCHIP=/dev/gpiochip0 /usr/sbin/e200_v25_server
+/usr/sbin/e206_v25_server
 ```
 
-`e200_v25_server` 会初始化 AD9361，并启动兼容 E100 控制协议的 UDP 命令服务。 bring-up 时如果只想单独初始化 AD9361，也可以用：
-
-```bash
-NO_OS_GPIOCHIP=/dev/gpiochip0 /usr/sbin/init_ad9361 \
-  --rx-lo 2400000000 \
-  --tx-lo 2400000000 \
-  --sample-rate 30720000 \
-  --bandwidth 18000000
-```
+`e206_v25_server` 会先做 legacy authorization 校验，通过后初始化 MP2021/GC080X，并启动兼容 IQTAXI 控制协议的 UDP 命令服务。
 
 ## 编译示例程序
 
-在主机上编译 E200 上位机程序：
+在主机上编译 IQTAXI 上位机程序：
 
 ```bash
 cd host_app/e200/MICROPHASE_IQ_TAXI
@@ -52,6 +44,28 @@ cd build/src/example
 ```
 
 如果本机已经安装 GNU Radio 相关依赖，也可以不加 `-DENABLE_GNURADIO_IQTAXI=OFF`。当前 `src/example` 里还会编译 `e100_gui`，所以系统需要有 OpenGL、GLFW3、GLEW 这些开发库；如果 CMake 在 GUI 依赖处失败，先安装对应开发包再重新配置。
+
+## GNU Radio IQTAXI
+
+`src/gnuradio` 里提供 `IQTAXI RX Source` 和 `IQTAXI TX Sink` 两个 GRC block，`Device` 下拉框支持：
+
+- `E100`
+- `E200`
+- `E206`
+- `M300_XDMA`
+- `FNIC_XDMA`
+
+E206 可以直接打开示例工程：
+
+```bash
+gnuradio-companion src/gnuradio/e206_test.grc
+```
+
+或者直接运行生成好的 Python 示例：
+
+```bash
+python3 src/gnuradio/e206_test.py
+```
 
 ## 数据格式
 

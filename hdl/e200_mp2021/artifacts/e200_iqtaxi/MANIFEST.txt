@@ -1,6 +1,0 @@
-format=e200-iqtaxi-fpga-artifacts-v1
-project_file=/home/wcc/vm_box/xilinx_image_builder/hdl/antsdr_e200/vivado/project/e200_iqtaxi/e200_iqtaxi.xpr
-vivado_version=2022.2
-bitstream=/home/wcc/vm_box/xilinx_image_builder/hdl/antsdr_e200/artifacts/e200_iqtaxi/e200_iqtaxi.bit
-xsa=/home/wcc/vm_box/xilinx_image_builder/hdl/antsdr_e200/artifacts/e200_iqtaxi/e200_iqtaxi.xsa
-generated_at=2026-06-24T14:30:57+0800

@@ -1,0 +1,136 @@
+#!/bin/sh
+
+PIDFILE="${E206_STATUS_LED_PIDFILE:-/var/run/e206-status-led.pid}"
+GPIO_LINE="${E206_STATUS_LED_GPIO_LINE:-0}"
+ACTIVE_LOW="${E206_STATUS_LED_ACTIVE_LOW:-0}"
+
+gpio_number=""
+
+find_gpio_number() {
+	if [ -n "${E206_STATUS_LED_GPIO:-}" ]; then
+		echo "$E206_STATUS_LED_GPIO"
+		return 0
+	fi
+
+	for chip in /sys/class/gpio/gpiochip*; do
+		[ -d "$chip" ] || continue
+		label="$(cat "$chip/label" 2>/dev/null || true)"
+		ngpio="$(cat "$chip/ngpio" 2>/dev/null || echo 0)"
+		base="$(cat "$chip/base" 2>/dev/null || echo -1)"
+		case "$label" in
+			*zynq*|*e000a000*)
+				if [ "$base" -ge 0 ] 2>/dev/null && [ "$ngpio" -gt "$GPIO_LINE" ] 2>/dev/null; then
+					echo $((base + GPIO_LINE))
+					return 0
+				fi
+				;;
+		esac
+	done
+
+	for chip in /sys/class/gpio/gpiochip*; do
+		[ -d "$chip" ] || continue
+		ngpio="$(cat "$chip/ngpio" 2>/dev/null || echo 0)"
+		base="$(cat "$chip/base" 2>/dev/null || echo -1)"
+		if [ "$base" -ge 0 ] 2>/dev/null && [ "$ngpio" -gt "$GPIO_LINE" ] 2>/dev/null; then
+			echo $((base + GPIO_LINE))
+			return 0
+		fi
+	done
+
+	return 1
+}
+
+setup_gpio() {
+	gpio_number="$(find_gpio_number)" || return 1
+	if [ ! -d "/sys/class/gpio/gpio${gpio_number}" ]; then
+		echo "$gpio_number" > /sys/class/gpio/export 2>/dev/null || true
+	fi
+	[ -d "/sys/class/gpio/gpio${gpio_number}" ] || return 1
+	echo out > "/sys/class/gpio/gpio${gpio_number}/direction" 2>/dev/null || true
+	return 0
+}
+
+write_led() {
+	value="$1"
+	if [ "$ACTIVE_LOW" = "1" ]; then
+		if [ "$value" = "1" ]; then
+			value=0
+		else
+			value=1
+		fi
+	fi
+	echo "$value" > "/sys/class/gpio/gpio${gpio_number}/value" 2>/dev/null || true
+}
+
+delay_us() {
+	if command -v usleep >/dev/null 2>&1; then
+		usleep "$1"
+	else
+		case "$1" in
+			80000|100000|120000) sleep 0.1 ;;
+			720000) sleep 0.7 ;;
+			*) sleep 1 ;;
+		esac
+	fi
+}
+
+stop_led() {
+	if [ -f "$PIDFILE" ]; then
+		pid="$(cat "$PIDFILE" 2>/dev/null || true)"
+		if [ -n "$pid" ]; then
+			kill "$pid" 2>/dev/null || true
+		fi
+		rm -f "$PIDFILE"
+	fi
+}
+
+run_loop() {
+	mode="$1"
+	setup_gpio || exit 0
+	case "$mode" in
+		heartbeat)
+			while true; do
+				write_led 1; delay_us 80000
+				write_led 0; delay_us 120000
+				write_led 1; delay_us 80000
+				write_led 0; delay_us 720000
+			done
+			;;
+		fast)
+			while true; do
+				write_led 1; delay_us 100000
+				write_led 0; delay_us 100000
+			done
+			;;
+		on)
+			write_led 1
+			while true; do sleep 3600; done
+			;;
+		off)
+			write_led 0
+			while true; do sleep 3600; done
+			;;
+		*)
+			exit 2
+			;;
+	esac
+}
+
+case "${1:-}" in
+	heartbeat|fast|on|off)
+		stop_led
+		mkdir -p "$(dirname "$PIDFILE")"
+		(run_loop "$1") &
+		echo "$!" > "$PIDFILE"
+		;;
+	stop)
+		stop_led
+		if setup_gpio; then
+			write_led 0
+		fi
+		;;
+	*)
+		echo "Usage: $0 {heartbeat|fast|on|off|stop}" >&2
+		exit 2
+		;;
+esac

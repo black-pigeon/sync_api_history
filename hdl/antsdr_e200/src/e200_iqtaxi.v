@@ -270,6 +270,43 @@ module e200_iqtaxi(
     wire            m_axi_vfifo_us5_rvalid  ;
     wire            m_axi_vfifo_us5_rready  ;
 
+    assign m_axi_vfifo_us5_bid = 4'd0;
+    assign m_axi_vfifo_us5_rid = 4'd0;
+
+    wire [31:0]     m_axi_vfifo_rx_awaddr   ;
+    wire [7:0]      m_axi_vfifo_rx_awlen    ;
+    wire [2:0]      m_axi_vfifo_rx_awsize   ;
+    wire [1:0]      m_axi_vfifo_rx_awburst  ;
+    wire [0:0]      m_axi_vfifo_rx_awlock   ;
+    wire [3:0]      m_axi_vfifo_rx_awcache  ;
+    wire [2:0]      m_axi_vfifo_rx_awprot   ;
+    wire [3:0]      m_axi_vfifo_rx_awqos    ;
+    wire            m_axi_vfifo_rx_awvalid  ;
+    wire            m_axi_vfifo_rx_awready  ;
+    wire [63:0]     m_axi_vfifo_rx_wdata    ;
+    wire [7:0]      m_axi_vfifo_rx_wstrb    ;
+    wire            m_axi_vfifo_rx_wlast    ;
+    wire            m_axi_vfifo_rx_wvalid   ;
+    wire            m_axi_vfifo_rx_wready   ;
+    wire [1:0]      m_axi_vfifo_rx_bresp    ;
+    wire            m_axi_vfifo_rx_bvalid   ;
+    wire            m_axi_vfifo_rx_bready   ;
+    wire [31:0]     m_axi_vfifo_rx_araddr   ;
+    wire [7:0]      m_axi_vfifo_rx_arlen    ;
+    wire [2:0]      m_axi_vfifo_rx_arsize   ;
+    wire [1:0]      m_axi_vfifo_rx_arburst  ;
+    wire [0:0]      m_axi_vfifo_rx_arlock   ;
+    wire [3:0]      m_axi_vfifo_rx_arcache  ;
+    wire [2:0]      m_axi_vfifo_rx_arprot   ;
+    wire [3:0]      m_axi_vfifo_rx_arqos    ;
+    wire            m_axi_vfifo_rx_arvalid  ;
+    wire            m_axi_vfifo_rx_arready  ;
+    wire [63:0]     m_axi_vfifo_rx_rdata    ;
+    wire [1:0]      m_axi_vfifo_rx_rresp    ;
+    wire            m_axi_vfifo_rx_rlast    ;
+    wire            m_axi_vfifo_rx_rvalid   ;
+    wire            m_axi_vfifo_rx_rready   ;
+
     wire [2:0]      m_axi_record_awid       ;
     wire [31:0]     m_axi_record_awaddr     ;
     wire [7:0]      m_axi_record_awlen      ;
@@ -281,8 +318,8 @@ module e200_iqtaxi(
     wire [3:0]      m_axi_record_awqos      ;
     wire            m_axi_record_awvalid    ;
     wire            m_axi_record_awready    ;
-    wire [31:0]     m_axi_record_wdata      ;
-    wire [3:0]      m_axi_record_wstrb      ;
+    wire [63:0]     m_axi_record_wdata      ;
+    wire [7:0]      m_axi_record_wstrb      ;
     wire            m_axi_record_wlast      ;
     wire            m_axi_record_wvalid     ;
     wire            m_axi_record_wready     ;
@@ -302,7 +339,7 @@ module e200_iqtaxi(
     wire            m_axi_record_arvalid    ;
     wire            m_axi_record_arready    ;
     wire [2:0]      m_axi_record_rid        ;
-    wire [31:0]     m_axi_record_rdata      ;
+    wire [63:0]     m_axi_record_rdata      ;
     wire [1:0]      m_axi_record_rresp      ;
     wire            m_axi_record_rlast      ;
     wire            m_axi_record_rvalid     ;
@@ -319,8 +356,8 @@ module e200_iqtaxi(
     wire [3:0]      m_axi_replay_awqos      ;
     wire            m_axi_replay_awvalid    ;
     wire            m_axi_replay_awready    ;
-    wire [31:0]     m_axi_replay_wdata      ;
-    wire [3:0]      m_axi_replay_wstrb      ;
+    wire [63:0]     m_axi_replay_wdata      ;
+    wire [7:0]      m_axi_replay_wstrb      ;
     wire            m_axi_replay_wlast      ;
     wire            m_axi_replay_wvalid     ;
     wire            m_axi_replay_wready     ;
@@ -340,19 +377,19 @@ module e200_iqtaxi(
     wire            m_axi_replay_arvalid    ;
     wire            m_axi_replay_arready    ;
     wire [2:0]      m_axi_replay_rid        ;
-    wire [31:0]     m_axi_replay_rdata      ;
+    wire [63:0]     m_axi_replay_rdata      ;
     wire [1:0]      m_axi_replay_rresp      ;
     wire            m_axi_replay_rlast      ;
     wire            m_axi_replay_rvalid     ;
     wire            m_axi_replay_rready     ;
 
-    wire [31:0]     axis_record_rx_tdata    ;
-    wire [3:0]      axis_record_rx_tkeep    ;
+    wire [63:0]     axis_record_rx_tdata    ;
+    wire [7:0]      axis_record_rx_tkeep    ;
     wire            axis_record_rx_tlast    ;
     wire            axis_record_rx_tready   ;
     wire            axis_record_rx_tvalid   ;
-    wire [31:0]     axis_replay_tx_tdata    ;
-    wire [3:0]      axis_replay_tx_tkeep    ;
+    wire [63:0]     axis_replay_tx_tdata    ;
+    wire [7:0]      axis_replay_tx_tkeep    ;
     wire            axis_replay_tx_tlast    ;
     wire            axis_replay_tx_tready   ;
     wire            axis_replay_tx_tvalid   ;
@@ -398,6 +435,13 @@ module e200_iqtaxi(
     wire                                tx2vfifo_tready             ;
     wire                                tx2vfifo_tvalid             ;
 
+    wire               [  63: 0]        rx_deepfifo_tdata           ;
+    wire                                rx_deepfifo_tlast           ;
+    wire                                rx_deepfifo_tready          ;
+    wire                                rx_deepfifo_tvalid          ;
+    wire               [  31: 0]        rx_deepfifo_buffer_used     ;
+    reg                                 rx_deepfifo_pause           ;
+
     wire               [  63: 0]        iq_frame_rx_tdata           ;
     wire                                iq_frame_rx_tlast           ;
     wire                                iq_frame_rx_tready          ;
@@ -410,6 +454,10 @@ module e200_iqtaxi(
 
     wire                                get_current_vita_time       ;
     wire                                get_lastpps_vita_time       ;
+    localparam [31:0] DEEPFIFO_PAUSE_HIGH = 32'd3670016;
+    localparam [31:0] DEEPFIFO_PAUSE_LOW  = 32'd2097152;
+    localparam [31:0] RX_DEEPFIFO_PAUSE_HIGH = 32'd3670016;
+    localparam [31:0] RX_DEEPFIFO_PAUSE_LOW  = 32'd2097152;
     wire               [  63: 0]        vita_time                   ;
     wire               [  63: 0]        vita_time_last_pps          ;
     wire               [  63: 0]        set_vita_timestamp          ;
@@ -645,7 +693,7 @@ module e200_iqtaxi(
         .C_M00_AXI_BURST_LEN                ( 256                          ),
         .C_M00_AXI_ID_WIDTH                 ( 3                           ),
         .C_M00_AXI_ADDR_WIDTH               ( 32                          ),
-        .C_M00_AXI_DATA_WIDTH               ( 32                          ),
+        .C_M00_AXI_DATA_WIDTH               ( 64                          ),
         .C_M00_AXI_AWUSER_WIDTH             ( 1                           ),
         .C_M00_AXI_ARUSER_WIDTH             ( 1                           ),
         .C_M00_AXI_WUSER_WIDTH              ( 1                           ),
@@ -758,7 +806,7 @@ module e200_iqtaxi(
         .C_M00_AXI_BURST_LEN                ( 256                          ),
         .C_M00_AXI_ID_WIDTH                 ( 3                           ),
         .C_M00_AXI_ADDR_WIDTH               ( 32                          ),
-        .C_M00_AXI_DATA_WIDTH               ( 32                          ),
+        .C_M00_AXI_DATA_WIDTH               ( 64                          ),
         .C_M00_AXI_AWUSER_WIDTH             ( 1                           ),
         .C_M00_AXI_ARUSER_WIDTH             ( 1                           ),
         .C_M00_AXI_WUSER_WIDTH              ( 1                           ),
@@ -837,6 +885,16 @@ module e200_iqtaxi(
     assign rx_iq_tlast = iq_frame_rx_tlast;
     assign rx_iq_tvalid = iq_frame_rx_tvalid;
 
+    always @(posedge bus_clk) begin
+        if (bus_rst) begin
+            rx_deepfifo_pause <= 1'b0;
+        end else if (rx_deepfifo_buffer_used >= RX_DEEPFIFO_PAUSE_HIGH) begin
+            rx_deepfifo_pause <= 1'b1;
+        end else if (rx_deepfifo_buffer_used <= RX_DEEPFIFO_PAUSE_LOW) begin
+            rx_deepfifo_pause <= 1'b0;
+        end
+    end
+
     iq_framework_wrapper u_iq_framework_wrapper(
         .radio_clk                          (radio_clk                 ),
         .bus_clk                            (bus_clk                   ), 
@@ -874,6 +932,7 @@ module e200_iqtaxi(
         .rx_mode_strobe_b                   (rx_mode_strobe            ),
         .mode_exit_b                        (mode_exit                 ),
         .stream_start_b                     (stream_start              ),
+        .rx_packet_pause_b                  (rx_deepfifo_pause         ),
         .channel_enable_b                   (channel_enable            ),
         .rx_sample_bytes_b                  (rx_sample_bytes           ),
         .max_sample_bytes_per_packet_b      (max_sample_bytes_per_packet),
@@ -900,7 +959,7 @@ module e200_iqtaxi(
     );
 
     axi_mux#(
-        .PRIO                               (0                         ),
+        .PRIO                               (1                         ),
         .WIDTH                              (64                        ),
         .PRE_FIFO_SIZE                      (6                         ),
         .SIZE                               (2                         ) 
@@ -908,10 +967,10 @@ module e200_iqtaxi(
         .clk                                (bus_clk                   ),
         .reset                              (bus_rst                   ),
         .clear                              (1'b0                      ),
-        .i_tdata                            ({rx_iq_tdata, fc_tdata}   ),
-        .i_tlast                            ({rx_iq_tlast, fc_tlast}   ),
-        .i_tvalid                           ({rx_iq_tvalid, fc_tvalid} ),
-        .i_tready                           ({rx_iq_tready, fc_tready} ),
+        .i_tdata                            ({rx_deepfifo_tdata, fc_tdata}),
+        .i_tlast                            ({rx_deepfifo_tlast, fc_tlast}),
+        .i_tvalid                           ({rx_deepfifo_tvalid, fc_tvalid}),
+        .i_tready                           ({rx_deepfifo_tready, fc_tready}),
         .o_tdata                            (rx_tdata                  ),
         .o_tlast                            (rx_tlast                  ),
         .o_tvalid                           (rx_tvalid                 ),
@@ -997,6 +1056,9 @@ module e200_iqtaxi(
         .fifo_pre_threshold                 (128                       ),
         .fifo_post_threshold                (128                       ),
         .FIFO_DATA_WIDTH                    (64                        ),
+        .INPUT_PAUSE_ENABLE                 (0                         ),
+        .INPUT_PAUSE_LEVEL                  (DEEPFIFO_PAUSE_HIGH       ),
+        .INPUT_RESUME_LEVEL                 (DEEPFIFO_PAUSE_LOW        ),
         .C_M_AXI_TARGET_SLAVE_BASE_ADDR     (32'h18000000              ),
         .C_M_AXI_BURST_LEN                  (256                        ),
         .C_M_AXI_ID_WIDTH                   (4                         ),
@@ -1065,6 +1127,87 @@ module e200_iqtaxi(
         .M_AXI_RUSER                        (                          ),
         .M_AXI_RVALID                       (m_axi_vfifo_us5_rvalid    ),
         .M_AXI_RREADY                       (m_axi_vfifo_us5_rready    ) 
+    );
+
+    deepfifo_module # (
+        .log2_ram_size_addr                 (22                        ),
+        .log2_fifo_words                    (9                         ),
+        .fifo_pre_threshold                 (128                       ),
+        .fifo_post_threshold                (128                       ),
+        .FIFO_DATA_WIDTH                    (64                        ),
+        .VFIFO_PACKET_TYPE                  (16'h5503                  ),
+        .VFIFO_PACKET_SID                   (8'hA0                     ),
+        .INPUT_PAUSE_ENABLE                 (1                         ),
+        .INPUT_PAUSE_LEVEL                  (RX_DEEPFIFO_PAUSE_HIGH    ),
+        .INPUT_RESUME_LEVEL                 (RX_DEEPFIFO_PAUSE_LOW     ),
+        .C_M_AXI_TARGET_SLAVE_BASE_ADDR     (32'h18400000              ),
+        .C_M_AXI_BURST_LEN                  (256                       ),
+        .C_M_AXI_ID_WIDTH                   (1                         ),
+        .C_M_AXI_ADDR_WIDTH                 (32                        ),
+        .C_M_AXI_DATA_WIDTH                 (64                        ),
+        .C_M_AXI_AWUSER_WIDTH               (1                         ),
+        .C_M_AXI_ARUSER_WIDTH               (1                         ),
+        .C_M_AXI_WUSER_WIDTH                (1                         ),
+        .C_M_AXI_RUSER_WIDTH                (1                         ),
+        .C_M_AXI_BUSER_WIDTH                (1                         )
+        )
+    u_rx_deepfifo_module (
+        .fifo_clk                           (bus_clk                   ),
+        .fifo_rst                           (bus_rst                   ),
+        .fifo_pre_tvalid                    (rx_iq_tvalid              ),
+        .fifo_pre_tready                    (rx_iq_tready              ),
+        .fifo_pre_tdata                     (rx_iq_tdata               ),
+        .fifo_pre_wr_count                  (                          ),
+        .fifo_post_tvalid                   (rx_deepfifo_tvalid        ),
+        .fifo_post_tready                   (rx_deepfifo_tready        ),
+        .fifo_post_tdata                    (rx_deepfifo_tdata         ),
+        .fifo_post_tlast                    (rx_deepfifo_tlast         ),
+        .fifo_post_rd_count                 (                          ),
+        .buffer_used                        (rx_deepfifo_buffer_used   ),
+        .M_AXI_ACLK                         (bus_clk                   ),
+        .M_AXI_ARESETN                      (bus_rst_n                 ),
+        .M_AXI_AWID                         (                          ),
+        .M_AXI_AWADDR                       (m_axi_vfifo_rx_awaddr     ),
+        .M_AXI_AWLEN                        (m_axi_vfifo_rx_awlen      ),
+        .M_AXI_AWSIZE                       (m_axi_vfifo_rx_awsize     ),
+        .M_AXI_AWBURST                      (m_axi_vfifo_rx_awburst    ),
+        .M_AXI_AWLOCK                       (m_axi_vfifo_rx_awlock     ),
+        .M_AXI_AWCACHE                      (m_axi_vfifo_rx_awcache    ),
+        .M_AXI_AWPROT                       (m_axi_vfifo_rx_awprot     ),
+        .M_AXI_AWQOS                        (m_axi_vfifo_rx_awqos      ),
+        .M_AXI_AWUSER                       (                          ),
+        .M_AXI_AWVALID                      (m_axi_vfifo_rx_awvalid    ),
+        .M_AXI_AWREADY                      (m_axi_vfifo_rx_awready    ),
+        .M_AXI_WDATA                        (m_axi_vfifo_rx_wdata      ),
+        .M_AXI_WSTRB                        (m_axi_vfifo_rx_wstrb      ),
+        .M_AXI_WLAST                        (m_axi_vfifo_rx_wlast      ),
+        .M_AXI_WUSER                        (                          ),
+        .M_AXI_WVALID                       (m_axi_vfifo_rx_wvalid     ),
+        .M_AXI_WREADY                       (m_axi_vfifo_rx_wready     ),
+        .M_AXI_BID                          (1'b0                      ),
+        .M_AXI_BRESP                        (m_axi_vfifo_rx_bresp      ),
+        .M_AXI_BUSER                        (1'b0                      ),
+        .M_AXI_BVALID                       (m_axi_vfifo_rx_bvalid     ),
+        .M_AXI_BREADY                       (m_axi_vfifo_rx_bready     ),
+        .M_AXI_ARID                         (                          ),
+        .M_AXI_ARADDR                       (m_axi_vfifo_rx_araddr     ),
+        .M_AXI_ARLEN                        (m_axi_vfifo_rx_arlen      ),
+        .M_AXI_ARSIZE                       (m_axi_vfifo_rx_arsize     ),
+        .M_AXI_ARBURST                      (m_axi_vfifo_rx_arburst    ),
+        .M_AXI_ARLOCK                       (m_axi_vfifo_rx_arlock     ),
+        .M_AXI_ARCACHE                      (m_axi_vfifo_rx_arcache    ),
+        .M_AXI_ARPROT                       (m_axi_vfifo_rx_arprot     ),
+        .M_AXI_ARQOS                        (m_axi_vfifo_rx_arqos      ),
+        .M_AXI_ARUSER                       (                          ),
+        .M_AXI_ARVALID                      (m_axi_vfifo_rx_arvalid    ),
+        .M_AXI_ARREADY                      (m_axi_vfifo_rx_arready    ),
+        .M_AXI_RID                          (1'b0                      ),
+        .M_AXI_RDATA                        (m_axi_vfifo_rx_rdata      ),
+        .M_AXI_RRESP                        (m_axi_vfifo_rx_rresp      ),
+        .M_AXI_RLAST                        (m_axi_vfifo_rx_rlast      ),
+        .M_AXI_RUSER                        (1'b0                      ),
+        .M_AXI_RVALID                       (m_axi_vfifo_rx_rvalid     ),
+        .M_AXI_RREADY                       (m_axi_vfifo_rx_rready     )
     );
 
 // `ifndef SIMULATION
@@ -1370,7 +1513,6 @@ module e200_iqtaxi(
         .s_axi_vfifo_araddr     (m_axi_vfifo_us5_araddr  ),
         .s_axi_vfifo_arburst    (m_axi_vfifo_us5_arburst ),
         .s_axi_vfifo_arcache    (m_axi_vfifo_us5_arcache ),
-        .s_axi_vfifo_arid       (m_axi_vfifo_us5_arid    ),
         .s_axi_vfifo_arlen      (m_axi_vfifo_us5_arlen   ),
         .s_axi_vfifo_arlock     (m_axi_vfifo_us5_arlock  ),
         .s_axi_vfifo_arprot     (m_axi_vfifo_us5_arprot  ),
@@ -1381,7 +1523,6 @@ module e200_iqtaxi(
         .s_axi_vfifo_awaddr     (m_axi_vfifo_us5_awaddr  ),
         .s_axi_vfifo_awburst    (m_axi_vfifo_us5_awburst ),
         .s_axi_vfifo_awcache    (m_axi_vfifo_us5_awcache ),
-        .s_axi_vfifo_awid       (m_axi_vfifo_us5_awid    ),
         .s_axi_vfifo_awlen      (m_axi_vfifo_us5_awlen   ),
         .s_axi_vfifo_awlock     (m_axi_vfifo_us5_awlock  ),
         .s_axi_vfifo_awprot     (m_axi_vfifo_us5_awprot  ),
@@ -1389,12 +1530,10 @@ module e200_iqtaxi(
         .s_axi_vfifo_awready    (m_axi_vfifo_us5_awready ),
         .s_axi_vfifo_awsize     (m_axi_vfifo_us5_awsize  ),
         .s_axi_vfifo_awvalid    (m_axi_vfifo_us5_awvalid ),
-        .s_axi_vfifo_bid        (m_axi_vfifo_us5_bid     ),
         .s_axi_vfifo_bready     (m_axi_vfifo_us5_bready  ),
         .s_axi_vfifo_bresp      (m_axi_vfifo_us5_bresp   ),
         .s_axi_vfifo_bvalid     (m_axi_vfifo_us5_bvalid  ),
         .s_axi_vfifo_rdata      (m_axi_vfifo_us5_rdata   ),
-        .s_axi_vfifo_rid        (m_axi_vfifo_us5_rid     ),
         .s_axi_vfifo_rlast      (m_axi_vfifo_us5_rlast   ),
         .s_axi_vfifo_rready     (m_axi_vfifo_us5_rready  ),
         .s_axi_vfifo_rresp      (m_axi_vfifo_us5_rresp   ),
@@ -1404,6 +1543,41 @@ module e200_iqtaxi(
         .s_axi_vfifo_wready     (m_axi_vfifo_us5_wready  ),
         .s_axi_vfifo_wstrb      (m_axi_vfifo_us5_wstrb   ),
         .s_axi_vfifo_wvalid     (m_axi_vfifo_us5_wvalid  ),
+
+        // RX DDR-backed deep FIFO through PS HP AXI port
+        .s_axi_vfifo_rx_araddr  (m_axi_vfifo_rx_araddr   ),
+        .s_axi_vfifo_rx_arburst (m_axi_vfifo_rx_arburst  ),
+        .s_axi_vfifo_rx_arcache (m_axi_vfifo_rx_arcache  ),
+        .s_axi_vfifo_rx_arlen   (m_axi_vfifo_rx_arlen    ),
+        .s_axi_vfifo_rx_arlock  (m_axi_vfifo_rx_arlock   ),
+        .s_axi_vfifo_rx_arprot  (m_axi_vfifo_rx_arprot   ),
+        .s_axi_vfifo_rx_arqos   (m_axi_vfifo_rx_arqos    ),
+        .s_axi_vfifo_rx_arready (m_axi_vfifo_rx_arready  ),
+        .s_axi_vfifo_rx_arsize  (m_axi_vfifo_rx_arsize   ),
+        .s_axi_vfifo_rx_arvalid (m_axi_vfifo_rx_arvalid  ),
+        .s_axi_vfifo_rx_awaddr  (m_axi_vfifo_rx_awaddr   ),
+        .s_axi_vfifo_rx_awburst (m_axi_vfifo_rx_awburst  ),
+        .s_axi_vfifo_rx_awcache (m_axi_vfifo_rx_awcache  ),
+        .s_axi_vfifo_rx_awlen   (m_axi_vfifo_rx_awlen    ),
+        .s_axi_vfifo_rx_awlock  (m_axi_vfifo_rx_awlock   ),
+        .s_axi_vfifo_rx_awprot  (m_axi_vfifo_rx_awprot   ),
+        .s_axi_vfifo_rx_awqos   (m_axi_vfifo_rx_awqos    ),
+        .s_axi_vfifo_rx_awready (m_axi_vfifo_rx_awready  ),
+        .s_axi_vfifo_rx_awsize  (m_axi_vfifo_rx_awsize   ),
+        .s_axi_vfifo_rx_awvalid (m_axi_vfifo_rx_awvalid  ),
+        .s_axi_vfifo_rx_bready  (m_axi_vfifo_rx_bready   ),
+        .s_axi_vfifo_rx_bresp   (m_axi_vfifo_rx_bresp    ),
+        .s_axi_vfifo_rx_bvalid  (m_axi_vfifo_rx_bvalid   ),
+        .s_axi_vfifo_rx_rdata   (m_axi_vfifo_rx_rdata    ),
+        .s_axi_vfifo_rx_rlast   (m_axi_vfifo_rx_rlast    ),
+        .s_axi_vfifo_rx_rready  (m_axi_vfifo_rx_rready   ),
+        .s_axi_vfifo_rx_rresp   (m_axi_vfifo_rx_rresp    ),
+        .s_axi_vfifo_rx_rvalid  (m_axi_vfifo_rx_rvalid   ),
+        .s_axi_vfifo_rx_wdata   (m_axi_vfifo_rx_wdata    ),
+        .s_axi_vfifo_rx_wlast   (m_axi_vfifo_rx_wlast    ),
+        .s_axi_vfifo_rx_wready  (m_axi_vfifo_rx_wready   ),
+        .s_axi_vfifo_rx_wstrb   (m_axi_vfifo_rx_wstrb    ),
+        .s_axi_vfifo_rx_wvalid  (m_axi_vfifo_rx_wvalid   ),
 
         .s_record_araddr        (m_axi_record_araddr     ),
         .s_record_arburst       (m_axi_record_arburst    ),

@@ -6,8 +6,10 @@ flags: throttle
 parameters:
 - id: device
   label: Device
-  dtype: string
-  default: '"E100"'
+  dtype: enum
+  default: '"E206"'
+  options: ['"E100"', '"E200"', '"E206"', '"M300_XDMA"', '"FNIC_XDMA"']
+  option_labels: [E100 (GC080x), E200 (AD9361), E206 (MP2021), M300 (PCIe), FNIC (PCIe)]
 - id: addr
   label: Address
   dtype: string

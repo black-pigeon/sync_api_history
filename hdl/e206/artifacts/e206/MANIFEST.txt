@@ -1,0 +1,11 @@
+format=e206-fpga-artifacts-v1
+project_file=/home/wcc/vm_box/xilinx_image_builder/hdl/e206/vivado/project/e206/e206.xpr
+vivado_version=2022.2
+top=e206
+source_bitstream=/home/wcc/vm_box/xilinx_image_builder/hdl/e206/vivado/project/e206/e206.runs/impl_1/e206.bit
+bitstream=/home/wcc/vm_box/xilinx_image_builder/hdl/e206/artifacts/e206/e206.bit
+xsa=/home/wcc/vm_box/xilinx_image_builder/hdl/e206/artifacts/e206/e206.xsa
+git_branch=dfone_2022.2
+git_commit=a4f08ad8f86b4364b448d16a45c53c77645fb397
+git_dirty=1
+generated_at=2026-07-01T11:33:08+0800

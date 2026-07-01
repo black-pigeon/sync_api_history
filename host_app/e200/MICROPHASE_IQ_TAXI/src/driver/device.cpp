@@ -1,7 +1,7 @@
 #include "include/sdr/api/Device.hpp"
 #include "./E100/e100_impl.hpp"
 #include "./E200/e200_impl.hpp"
-#include "./E200_MP2021/e200_mp2021_impl.hpp"
+#include "./E206/e206_impl.hpp"
 #ifndef _WIN32
 #include "./M300/m300_xdma_impl.hpp"
 #endif
@@ -16,10 +16,10 @@ namespace sdr::api {
             if(dev->isInitialSuccess())
                 return dev;
         }
-        else if(device == "E200_MP2021" || device == "e200_mp2021" ||
-                device == "E200-MP2021" || device == "ANTSDR_E200_MP2021" ||
-                device == "ANTSDR-E200-MP2021"){
-            auto dev = std::make_shared<E200Mp2021Impl>(addr);
+        else if(device == "E206" || device == "e206" ||
+                device == "ANTSDR_E206" ||
+                device == "ANTSDR-E206"){
+            auto dev = std::make_shared<E206Impl>(addr);
             if(dev->isInitialSuccess())
                 return dev;
         }

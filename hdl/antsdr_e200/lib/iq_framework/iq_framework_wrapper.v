@@ -41,6 +41,7 @@ module iq_framework_wrapper(
     input   wire            rx_mode_strobe_b                ,
     input   wire            mode_exit_b                     ,
     input   wire            stream_start_b                  ,
+    input   wire            rx_packet_pause_b               ,
     input   wire    [7:0]   channel_enable_b                ,
     input   wire    [15:0]  dma_s2mm_pkt_per_burst_b        ,
     input   wire    [31:0]  tx_samples_per_packet_b         , // how many samples one packet have, for all the modes
@@ -173,6 +174,45 @@ module iq_framework_wrapper(
     reg     [31:0]  fc_window_dd1               ;
     reg             sync_in_dd1                 ;
 
+    reg     [31:0]  rx_sample_bytes_ub_dd0      ;
+    reg     [31:0]  max_sample_bytes_per_packet_ub_dd0;
+    reg             capture_one_block_ub_dd0    ;
+    reg     [63:0]  rx_sync_timestamp_ub_dd0    ;
+    reg             rx_sync_timestamp_strobe_ub_dd0;
+    reg     [1:0]   rx_mode_ub_dd0              ;
+    reg             rx_mode_strobe_ub_dd0       ;
+    reg     [7:0]   channel_enable_ub_dd0       ;
+    reg             mode_exit_ub_dd0            ;
+    reg             stream_start_ub_dd0         ;
+    reg             rx_packet_pause_ub_dd0      ;
+    reg     [15:0]  dma_s2mm_pkt_per_burst_ub_dd0;
+
+    reg     [31:0]  rx_sample_bytes_ub_dd1      ;
+    reg     [31:0]  max_sample_bytes_per_packet_ub_dd1;
+    reg             capture_one_block_ub_dd1    ;
+    reg     [63:0]  rx_sync_timestamp_ub_dd1    ;
+    reg             rx_sync_timestamp_strobe_ub_dd1;
+    reg     [1:0]   rx_mode_ub_dd1              ;
+    reg             rx_mode_strobe_ub_dd1       ;
+    reg     [7:0]   channel_enable_ub_dd1       ;
+    reg             mode_exit_ub_dd1            ;
+    reg             stream_start_ub_dd1         ;
+    reg             rx_packet_pause_ub_dd1      ;
+    reg     [15:0]  dma_s2mm_pkt_per_burst_ub_dd1;
+
+    wire    [31:0]  rx_sample_bytes_ub          ;
+    wire    [31:0]  max_sample_bytes_per_packet_ub;
+    wire            capture_one_block_ub        ;
+    wire    [63:0]  rx_sync_timestamp_ub        ;
+    wire            rx_sync_timestamp_strobe_ub ;
+    wire    [1:0]   rx_mode_ub                  ;
+    wire            rx_mode_strobe_ub           ;
+    wire    [7:0]   channel_enable_ub           ;
+    wire            mode_exit_ub                ;
+    wire            stream_start_ub             ;
+    wire            rx_packet_pause_ub          ;
+    wire    [15:0]  dma_s2mm_pkt_per_burst_ub   ;
+
     reg [1:0]       get_current_vita_time_b_dd;
     reg [1:0]       get_lastpps_vita_time_b_dd;
     assign hb_filter_des_valid = ch0_adc_valid;
@@ -258,6 +298,50 @@ module iq_framework_wrapper(
         vita_time_last_pps_dd1 <= vita_time_last_pps_dd0;
     end
 
+    // Keep rx_framer_v2 controls in the same clock domain as rx_framer_v2.
+    // The source strobes from axi_center_control are level-stretched, so a
+    // two-flop synchronizer plus edge detect is sufficient here.
+    always @(posedge user_bus_clk ) begin
+        rx_sample_bytes_ub_dd0 <= rx_sample_bytes_b;
+        max_sample_bytes_per_packet_ub_dd0 <= max_sample_bytes_per_packet_b;
+        capture_one_block_ub_dd0 <= capture_one_block_b;
+        rx_sync_timestamp_ub_dd0 <= rx_sync_timestamp_b;
+        rx_sync_timestamp_strobe_ub_dd0 <= rx_sync_timestamp_strobe_b;
+        rx_mode_ub_dd0 <= rx_mode_b;
+        rx_mode_strobe_ub_dd0 <= rx_mode_strobe_b;
+        mode_exit_ub_dd0 <= mode_exit_b;
+        stream_start_ub_dd0 <= stream_start_b;
+        rx_packet_pause_ub_dd0 <= rx_packet_pause_b;
+        channel_enable_ub_dd0 <= channel_enable_b;
+        dma_s2mm_pkt_per_burst_ub_dd0 <= dma_s2mm_pkt_per_burst_b;
+
+        rx_sample_bytes_ub_dd1 <= rx_sample_bytes_ub_dd0;
+        max_sample_bytes_per_packet_ub_dd1 <= max_sample_bytes_per_packet_ub_dd0;
+        capture_one_block_ub_dd1 <= capture_one_block_ub_dd0;
+        rx_sync_timestamp_ub_dd1 <= rx_sync_timestamp_ub_dd0;
+        rx_sync_timestamp_strobe_ub_dd1 <= rx_sync_timestamp_strobe_ub_dd0;
+        rx_mode_ub_dd1 <= rx_mode_ub_dd0;
+        rx_mode_strobe_ub_dd1 <= rx_mode_strobe_ub_dd0;
+        mode_exit_ub_dd1 <= mode_exit_ub_dd0;
+        stream_start_ub_dd1 <= stream_start_ub_dd0;
+        rx_packet_pause_ub_dd1 <= rx_packet_pause_ub_dd0;
+        channel_enable_ub_dd1 <= channel_enable_ub_dd0;
+        dma_s2mm_pkt_per_burst_ub_dd1 <= dma_s2mm_pkt_per_burst_ub_dd0;
+    end
+
+    assign rx_sample_bytes_ub = rx_sample_bytes_ub_dd1;
+    assign max_sample_bytes_per_packet_ub = max_sample_bytes_per_packet_ub_dd1;
+    assign capture_one_block_ub = (~capture_one_block_ub_dd1 & capture_one_block_ub_dd0);
+    assign rx_sync_timestamp_ub = rx_sync_timestamp_ub_dd1;
+    assign rx_sync_timestamp_strobe_ub = rx_sync_timestamp_strobe_ub_dd1;
+    assign rx_mode_ub = rx_mode_ub_dd1;
+    assign rx_mode_strobe_ub = (~rx_mode_strobe_ub_dd1 & rx_mode_strobe_ub_dd0);
+    assign mode_exit_ub = (~mode_exit_ub_dd1 & mode_exit_ub_dd0);
+    assign stream_start_ub = stream_start_ub_dd1;
+    assign rx_packet_pause_ub = rx_packet_pause_ub_dd1;
+    assign channel_enable_ub = channel_enable_ub_dd1;
+    assign dma_s2mm_pkt_per_burst_ub = dma_s2mm_pkt_per_burst_ub_dd1;
+
     // 检测上升沿
     always @(posedge user_bus_clk ) begin
         get_current_vita_time_b_dd <= {get_current_vita_time_b_dd[0], get_current_vita_time_b};
@@ -337,17 +421,18 @@ module iq_framework_wrapper(
         .cpack_data                     ( rx_cpack_bus_data[63:0]       ),
         .cpack_valid                    ( rx_cpack_bus_valid            ),
         .cpack_ready                    ( rx_framer_cpack_ready         ),
-        .channel_enable                 ( channel_enable                ),
-        .rx_mode                        ( rx_mode                       ),
-        .rx_mode_strobe                 ( rx_mode_strobe                ),
-        .mode_exit                      ( mode_exit                     ),
-        .stream_start                   ( stream_start                  ),
-        .rx_sync_timestamp              ( rx_sync_timestamp             ),
-        .rx_sync_timestamp_strobe       ( rx_sync_timestamp_strobe      ),
-        .capture_one_block              ( capture_one_block             ),
-        .dma_s2mm_pkt_per_burst         ( dma_s2mm_pkt_per_burst        ),
-        .rx_sample_bytes                ( rx_sample_bytes               ),
-        .max_sample_bytes_per_packet    ( max_sample_bytes_per_packet   ),
+        .channel_enable                 ( channel_enable_ub             ),
+        .rx_mode                        ( rx_mode_ub                    ),
+        .rx_mode_strobe                 ( rx_mode_strobe_ub             ),
+        .mode_exit                      ( mode_exit_ub                  ),
+        .stream_start                   ( stream_start_ub               ),
+        .rx_sync_timestamp              ( rx_sync_timestamp_ub          ),
+        .rx_sync_timestamp_strobe       ( rx_sync_timestamp_strobe_ub   ),
+        .capture_one_block              ( capture_one_block_ub          ),
+        .dma_s2mm_pkt_per_burst         ( dma_s2mm_pkt_per_burst_ub     ),
+        .packet_pause                   ( rx_packet_pause_ub            ),
+        .rx_sample_bytes                ( rx_sample_bytes_ub            ),
+        .max_sample_bytes_per_packet    ( max_sample_bytes_per_packet_ub),
         .rx_tvalid                      ( rx_tvalid                     ),
         .rx_tdata                       ( rx_tdata                      ),
         .rx_tlast                       ( rx_tlast                      ),

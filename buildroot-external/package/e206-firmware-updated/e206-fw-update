@@ -1,0 +1,314 @@
+#!/bin/sh
+set -eu
+
+BOARD_NAME="e206"
+FORMAT_NAME="dfone-firmware-v1"
+DEFAULT_BOOT_MTD="qspi-boot"
+DEFAULT_IMAGE_MTD="qspi-image"
+
+frm_file=""
+mode="qspi"
+yes=0
+reboot_after=0
+defer_reboot=0
+
+usage() {
+	echo "Usage: $0 --file <e206-qspi.frm|e206-sd.frm> [--mode qspi|sd] [--yes] [--reboot]" >&2
+}
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--file)
+			frm_file="${2:-}"
+			shift 2
+			;;
+		--mode)
+			mode="${2:-}"
+			shift 2
+			;;
+		--yes)
+			yes=1
+			shift
+			;;
+		--reboot)
+			reboot_after=1
+			shift
+			;;
+		--defer-rootfs-reboot)
+			defer_reboot=1
+			shift
+			;;
+		-h|--help)
+			usage
+			exit 0
+			;;
+		*)
+			if [ -z "$frm_file" ] && [ -f "$1" ]; then
+				frm_file="$1"
+				shift
+			else
+				usage
+				exit 2
+			fi
+			;;
+	esac
+done
+
+[ "$yes" -eq 1 ] || {
+	echo "Refuse to update without --yes" >&2
+	exit 2
+}
+[ "$mode" = "qspi" ] || [ "$mode" = "sd" ] || {
+	echo "Unsupported update mode: $mode" >&2
+	exit 2
+}
+[ -n "$frm_file" ] && [ -s "$frm_file" ] || {
+	echo "Firmware package is missing or empty: ${frm_file:-<none>}" >&2
+	exit 2
+}
+
+need_tool() {
+	command -v "$1" >/dev/null 2>&1 || {
+		echo "Missing required tool: $1" >&2
+		exit 2
+	}
+}
+
+need_tool awk
+need_tool gzip
+need_tool head
+need_tool md5sum
+need_tool sha256sum
+need_tool tail
+need_tool tar
+need_tool wc
+if [ "$mode" = "qspi" ]; then
+	need_tool flashcp
+fi
+
+tmpdir="$(mktemp -d /tmp/e206-fw-update.XXXXXX)"
+sd_mnt=""
+mounted_here=0
+cleanup() {
+	if [ "$mounted_here" -eq 1 ] && [ -n "$sd_mnt" ]; then
+		umount "$sd_mnt" 2>/dev/null || true
+	fi
+	rm -rf "$tmpdir"
+}
+trap cleanup EXIT
+
+payload="$tmpdir/payload.tar.gz"
+payload_md5="$tmpdir/payload.md5"
+manifest="$tmpdir/payload/manifest"
+
+file_size() {
+	wc -c < "$1" | awk '{print $1}'
+}
+
+frm_size="$(file_size "$frm_file")"
+if [ "$frm_size" -le 33 ]; then
+	echo "Firmware package is too small" >&2
+	exit 2
+fi
+payload_size=$((frm_size - 33))
+
+head -c "$payload_size" "$frm_file" > "$payload"
+tail -c 33 "$frm_file" > "$payload_md5"
+expected_md5="$(tr -d '[:space:]' < "$payload_md5")"
+actual_md5="$(md5sum "$payload" | awk '{print $1}')"
+if [ "$expected_md5" != "$actual_md5" ]; then
+	echo "Package MD5 mismatch: expected=$expected_md5 actual=$actual_md5" >&2
+	exit 2
+fi
+
+mkdir -p "$tmpdir/payload"
+gzip -dc "$payload" | tar -xf - -C "$tmpdir/payload"
+[ -f "$manifest" ] || {
+	echo "Package manifest is missing" >&2
+	exit 2
+}
+
+manifest_get() {
+	awk -F= -v key="$1" '$1 == key {print substr($0, length(key) + 2); exit}' "$manifest"
+}
+
+pkg_format="$(manifest_get format)"
+pkg_board="$(manifest_get board)"
+pkg_mode="$(manifest_get mode)"
+[ "$pkg_format" = "$FORMAT_NAME" ] || {
+	echo "Unsupported package format: $pkg_format" >&2
+	exit 2
+}
+[ "$pkg_board" = "$BOARD_NAME" ] || {
+	echo "Package is for board '$pkg_board', expected '$BOARD_NAME'" >&2
+	exit 2
+}
+[ "$pkg_mode" = "$mode" ] || {
+	echo "Package mode is '$pkg_mode', expected '$mode'" >&2
+	exit 2
+}
+
+verify_file() {
+	name="$1"
+	path="$tmpdir/payload/files/$name"
+	[ -s "$path" ] || {
+		echo "Package file is missing or empty: $name" >&2
+		exit 2
+	}
+	expected_size="$(manifest_get "file.$name.size")"
+	expected_sha="$(manifest_get "file.$name.sha256")"
+	actual_size="$(file_size "$path")"
+	actual_sha="$(sha256sum "$path" | awk '{print $1}')"
+	[ "$expected_size" = "$actual_size" ] || {
+		echo "$name size mismatch: expected=$expected_size actual=$actual_size" >&2
+		exit 2
+	}
+	[ "$expected_sha" = "$actual_sha" ] || {
+		echo "$name sha256 mismatch" >&2
+		exit 2
+	}
+}
+
+manifest_files() {
+	awk -F= '/^file\..*\.size=/ {
+		name = $1
+		sub(/^file\./, "", name)
+		sub(/\.size$/, "", name)
+		print name
+	}' "$manifest"
+}
+
+mtd_by_name() {
+	label="$1"
+	for name in /sys/class/mtd/mtd*/name; do
+		[ -f "$name" ] || continue
+		if [ "$(cat "$name")" = "$label" ]; then
+			echo "/dev/$(basename "$(dirname "$name")")"
+			return 0
+		fi
+	done
+	return 1
+}
+
+print_mtd_layout() {
+	echo "Available MTD devices:" >&2
+	if [ -r /proc/mtd ]; then
+		cat /proc/mtd >&2
+	else
+		echo "  /proc/mtd is not available" >&2
+	fi
+}
+
+check_fits_partition() {
+	image="$1"
+	mtd="$2"
+	size_file="/sys/class/mtd/$(basename "$mtd")/size"
+	[ -f "$size_file" ] || {
+		echo "Cannot read MTD size for $mtd" >&2
+		exit 2
+	}
+	image_size="$(file_size "$image")"
+	part_size="$(cat "$size_file")"
+	[ "$image_size" -le "$part_size" ] || {
+		echo "$image is too large for $mtd: image=$image_size partition=$part_size" >&2
+		exit 2
+	}
+}
+
+if [ "$mode" = "qspi" ]; then
+	verify_file BOOT.BIN
+	verify_file image.ub
+
+	boot_mtd="$(mtd_by_name "$DEFAULT_BOOT_MTD" || true)"
+	image_mtd="$(mtd_by_name "$DEFAULT_IMAGE_MTD" || true)"
+	[ -n "$boot_mtd" ] || {
+		echo "Cannot find MTD partition '$DEFAULT_BOOT_MTD'" >&2
+		print_mtd_layout
+		exit 2
+	}
+	[ -n "$image_mtd" ] || {
+		echo "Cannot find MTD partition '$DEFAULT_IMAGE_MTD'" >&2
+		print_mtd_layout
+		exit 2
+	}
+
+	boot_image="$tmpdir/payload/files/BOOT.BIN"
+	linux_image="$tmpdir/payload/files/image.ub"
+	check_fits_partition "$boot_image" "$boot_mtd"
+	check_fits_partition "$linux_image" "$image_mtd"
+
+	echo "This will update E206 QSPI flash:"
+	echo "  BOOT.BIN -> $boot_mtd"
+	echo "  image.ub -> $image_mtd"
+	echo "Verifying streamed payload complete"
+	sync
+
+	echo "Writing BOOT.BIN"
+	flashcp -v "$boot_image" "$boot_mtd"
+	sync
+
+	echo "Writing image.ub"
+	flashcp -v "$linux_image" "$image_mtd"
+	sync
+else
+	for f in BOOT.BIN uEnv.txt zImage devicetree.dtb rootfs.cpio.gz; do
+		verify_file "$f"
+	done
+	for f in $(manifest_files); do
+		verify_file "$f"
+	done
+
+	find_sd_boot_dev() {
+		for dev in /dev/mmcblk0p1 /dev/mmcblk1p1; do
+			[ -b "$dev" ] || continue
+			echo "$dev"
+			return 0
+		done
+		return 1
+	}
+
+	mountpoint_for_dev() {
+		dev="$1"
+		awk -v dev="$dev" '$1 == dev { print $2; exit }' /proc/mounts
+	}
+
+	sd_dev="$(find_sd_boot_dev || true)"
+	[ -n "$sd_dev" ] || {
+		echo "Cannot find SD BOOT partition /dev/mmcblk?p1" >&2
+		exit 2
+	}
+
+	sd_mnt="$(mountpoint_for_dev "$sd_dev")"
+	if [ -z "$sd_mnt" ]; then
+		sd_mnt="/mnt/e206-sd-boot"
+		mkdir -p "$sd_mnt"
+		mount -t vfat "$sd_dev" "$sd_mnt"
+		mounted_here=1
+	fi
+
+	echo "This will update E206 SD BOOT partition:"
+	echo "  $sd_dev -> $sd_mnt"
+	echo "Verifying streamed payload complete"
+	sync
+
+	for f in $(manifest_files); do
+		src="$tmpdir/payload/files/$f"
+		dst="$sd_mnt/$f"
+		echo "Writing $f"
+		cp "$src" "$dst.tmp"
+		sync
+		mv "$dst.tmp" "$dst"
+	done
+	sync
+
+	if [ "$mounted_here" -eq 1 ]; then
+		umount "$sd_mnt"
+		mounted_here=0
+	fi
+fi
+
+echo "E206 firmware update complete."
+if [ "$reboot_after" -eq 1 ] && [ "$defer_reboot" -eq 0 ]; then
+	echo "Rebooting"
+	reboot -f
+fi

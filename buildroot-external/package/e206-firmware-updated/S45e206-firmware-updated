@@ -1,0 +1,46 @@
+#!/bin/sh
+
+PATH="/usr/sbin:/usr/bin:/sbin:/bin${PATH:+:$PATH}"
+export PATH
+
+DAEMON="/usr/sbin/e206-firmware-updated"
+PIDFILE="/var/run/e206-firmware-updated.pid"
+PORT="${E206_FIRMWARE_UPDATE_PORT:-49312}"
+SCRIPT="${E206_FIRMWARE_UPDATE_SCRIPT:-/usr/sbin/e206-fw-update}"
+UPLOAD_DIR="${E206_FIRMWARE_UPDATE_UPLOAD_DIR:-/tmp/e206-fw-update}"
+
+start() {
+	[ -x "$DAEMON" ] || exit 0
+	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+		return 0
+	fi
+	echo "Starting E206 firmware update service"
+	mkdir -p "$UPLOAD_DIR"
+	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- \
+		-p "$PORT" -s "$SCRIPT" -d "$UPLOAD_DIR"
+}
+
+stop() {
+	echo "Stopping E206 firmware update service"
+	start-stop-daemon -K -q -p "$PIDFILE"
+	rm -f "$PIDFILE"
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart|reload)
+		stop
+		start
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart}"
+		exit 1
+		;;
+esac
+
+exit 0

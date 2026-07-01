@@ -1,0 +1,73 @@
+#!/bin/sh
+
+DAEMON="/usr/sbin/e206_v25_server"
+PIDFILE="/var/run/e206_v25_server.pid"
+READYFILE="/var/run/e100-v25-server.ready"
+LOGFILE="${E206_INIT_GC080X_LOG:-/var/log/e206_v25_server.log}"
+ARGS="${E206_INIT_GC080X_ARGS:-}"
+
+start() {
+	if [ ! -x "$DAEMON" ]; then
+		echo "missing $DAEMON"
+		return 1
+	fi
+	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+		echo "e206_v25_server already running"
+		return 0
+	fi
+
+	printf "Starting e206_v25_server: "
+	mkdir -p "$(dirname "$PIDFILE")" "$(dirname "$LOGFILE")"
+	rm -f "$READYFILE"
+	if ! start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$DAEMON" -- \
+		$ARGS >>"$LOGFILE" 2>&1; then
+		echo "FAIL"
+		tail -n 40 "$LOGFILE" 2>/dev/null || true
+		return 1
+	fi
+
+	sleep 1
+	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+		echo "OK"
+		return 0
+	fi
+
+	echo "FAIL"
+	tail -n 80 "$LOGFILE" 2>/dev/null || true
+	rm -f "$PIDFILE"
+	return 1
+}
+
+stop() {
+	printf "Stopping e206_v25_server: "
+	start-stop-daemon -K -q -p "$PIDFILE" -x "$DAEMON" 2>/dev/null || true
+	rm -f "$PIDFILE" "$READYFILE"
+	echo "OK"
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart|reload)
+		stop
+		start
+		;;
+	status)
+		if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+			echo "e206_v25_server running"
+			exit 0
+		fi
+		echo "e206_v25_server stopped"
+		exit 1
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart|status}"
+		exit 1
+		;;
+esac
+
+exit 0

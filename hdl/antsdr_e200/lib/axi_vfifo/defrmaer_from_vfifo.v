@@ -12,7 +12,10 @@
 // -----------------------------------------------------------------------------
 `default_nettype none
 `timescale 1ns / 1ps
-module defrmaer_from_vfifo(
+module defrmaer_from_vfifo #(
+    parameter [15:0] PACKET_TYPE_DATA = 16'h5504,
+    parameter [7:0]  DATA_SID         = 8'h50
+) (
     input   wire            clk     ,
     input   wire            rst     ,
 
@@ -37,9 +40,6 @@ module defrmaer_from_vfifo(
     localparam CHECK_HEAD   = 3'b010;
     localparam DATA_PKT     = 3'b100;
 
-    parameter TX_DATA_SID_H2C = 8'h50;
-
-
     localparam PACKET_TYPE_CTRL         = 16'h5501;
     localparam PACKET_TYPE_RESP         = 16'h5502;
     localparam PACKET_TYPE_RX_IQ        = 16'h5503;
@@ -55,7 +55,8 @@ module defrmaer_from_vfifo(
 
     reg     [15:0]  pkt_len         ;
     reg     [15:0]  cnt_tx_data     ;
-    wire    [15:0]  pkt_length_in_bytes     ;
+    wire    [23:0]  pkt_length_in_bytes     ;
+    wire    [20:0]  pkt_len_words           ;
     wire    [7:0]   pkt_sid                 ;
     wire            pkt_is_resp_packet      ;
     wire            pkt_is_resp_err_packet  ;
@@ -71,11 +72,12 @@ module defrmaer_from_vfifo(
     assign packet_type = {i_tdata[63:48]};
     assign pkt_length_in_bytes =  i_tdata[23:0];
     assign pkt_sid = i_tdata[31:24];
+    assign pkt_len_words = i_tdata[23:3] + {20'd0, |i_tdata[2:0]};
 
 
 
-    assign pkt_is_data_packet = (packet_type == PACKET_TYPE_TX_IQ) &
-        ((pkt_sid == TX_DATA_SID_H2C)) ;
+    assign pkt_is_data_packet = (packet_type == PACKET_TYPE_DATA) &
+        (pkt_sid == DATA_SID) ;
 
     assign sending_data_packet = tx_tready & tx_tvalid;
 
@@ -126,7 +128,7 @@ module defrmaer_from_vfifo(
             pkt_len <= 'd0;
         end
         else if (state == CHECK_HEAD &&  pkt_is_data_packet) begin
-            pkt_len <= i_tdata[23:3] + (|i_tdata[2:0]);
+            pkt_len <= pkt_len_words[15:0];
         end
     end
 

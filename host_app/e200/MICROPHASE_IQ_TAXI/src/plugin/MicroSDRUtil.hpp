@@ -40,7 +40,7 @@ typedef std::vector<Kwargs> KwargsList;
 #define    MICROPHASE_NAME_BR0 "e100"
 #define    MICROPHASE_NAME_E100 "E100"
 #define    MICROPHASE_NAME_E200 "E200"
-#define    MICROPHASE_NAME_E200_MP2021 "E200_MP2021"
+#define    MICROPHASE_NAME_E206 "E206"
 
 #pragma pack(push,1)
 typedef struct{

@@ -1,6 +1,0 @@
-config BR2_PACKAGE_E200_MP2021_INIT_GC080X
-	bool "e200-mp2021-init-gc080x"
-	depends on BR2_TOOLCHAIN_HAS_THREADS
-	help
-	  Userspace MP2021/GC080X initialization and control utility for ANTSDR
-	  E200 MP2021.
