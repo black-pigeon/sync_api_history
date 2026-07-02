@@ -1,0 +1,4 @@
+config BR2_PACKAGE_E200_FIRMWARE_UPDATED
+	bool "e200-firmware-updated"
+	help
+	  TCP firmware update service and SD BOOT update script for ANTSDR E200.

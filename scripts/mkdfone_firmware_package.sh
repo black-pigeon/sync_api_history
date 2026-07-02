@@ -12,6 +12,7 @@ mode="$2"
 payload_dir="$3"
 version="${4:-unknown}"
 board="${FIRMWARE_BOARD:-dfone}"
+format="${FIRMWARE_FORMAT:-dfone-firmware-v1}"
 
 case "${mode}" in
     emmc|qspi|sd)
@@ -72,7 +73,7 @@ else
 fi
 
 {
-    echo "format=dfone-firmware-v1"
+    echo "format=${format}"
     echo "board=${board}"
     echo "mode=${mode}"
     echo "version=${version}"

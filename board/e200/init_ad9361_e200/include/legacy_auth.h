@@ -12,4 +12,8 @@ int legacy_auth_check(axi_sdr_ctrl *sdr_ctrl,
                       uint8_t serial[LEGACY_AUTH_SERIAL_LEN],
                       uint8_t version[LEGACY_AUTH_VERSION_LEN]);
 
+int legacy_auth_program(axi_sdr_ctrl *sdr_ctrl,
+                        const uint8_t version[LEGACY_AUTH_VERSION_LEN],
+                        uint8_t serial[LEGACY_AUTH_SERIAL_LEN]);
+
 #endif

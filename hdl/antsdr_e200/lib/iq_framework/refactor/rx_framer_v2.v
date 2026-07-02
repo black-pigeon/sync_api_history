@@ -133,6 +133,7 @@ module rx_framer_v2 (
     wire asm_tlast;
     wire asm_terror;
     wire asm_tready;
+    wire [2:0] mode_fsm_state;
 
     assign request_done = payload_ends_request;
     assign stream_repeat = (current_mode == 2'd1);
@@ -157,7 +158,8 @@ module rx_framer_v2 (
         .request_active(request_active),
         .request_start(request_start),
         .current_mode(current_mode),
-        .mode_idle(mode_idle)
+        .mode_idle(mode_idle),
+        .debug_state(mode_fsm_state)
     );
 
     rx_packet_counter #(
@@ -353,71 +355,63 @@ module rx_framer_v2 (
                           unused_packet_count | unused_packet_start_blocked;
 
 
-// `ifndef SIMULATION
-//     ila_0 u_ila_0 (
-//         .clk(clk), // input wire clk
+`ifndef SIMULATION
+    wire [255:0] probe0;
+    assign probe0 = {
+        cpack_data,                         // [255:192]
+        rx_tdata,                           // [191:128]
+        rx_sample_bytes[15:0],              // [127:112]
+        max_sample_bytes_per_packet[15:0],  // [111:96]
+        sample_left_in_bytes[15:0],         // [95:80]
+        packet_count_in_bytes[15:0],        // [79:64]
+        data_usedw,                         // [63:53]
+        time_usedw,                         // [52:47]
+        head_usedw,                         // [46:41]
+        current_mode,                       // [40:39]
+        mode_fsm_state,                     // [38:36]
+        rst,                                // [35]
+        config_valid,                       // [34]
+        rx_mode_strobe,                     // [33]
+        mode_exit,                          // [32]
+        stream_start,                       // [31]
+        capture_one_block,                  // [30]
+        request_active,                     // [29]
+        request_start,                      // [28]
+        counter_request_start,              // [27]
+        request_done,                       // [26]
+        request_abort,                      // [25]
+        request_abort_next,                 // [24]
+        request_has_bytes,                  // [23]
+        payload_candidate,                  // [22]
+        payload_accept,                     // [21]
+        payload_starts_packet,              // [20]
+        payload_ends_packet,                // [19]
+        payload_ends_request,               // [18]
+        packet_open,                        // [17]
+        packet_start_pressure,              // [16]
+        packet_start_blocked,               // [15]
+        packet_gap_active,                  // [14]
+        timestamp_gap,                      // [13]
+        packet_pause,                       // [12]
+        soft_fifo_pressure,                 // [11]
+        hard_fifo_full,                     // [10]
+        cpack_valid,                        // [9]
+        cpack_ready,                        // [8]
+        data_wr,                            // [7]
+        head_wr,                            // [6]
+        time_wr,                            // [5]
+        asm_tvalid,                         // [4]
+        asm_tready,                         // [3]
+        asm_tlast,                          // [2]
+        rx_tvalid,                          // [1]
+        rx_tready                           // [0]
+    };
 
-
-//         .probe0({
-//             header_word,
-//             rx_tdata,
-//             cpack_data[23:0],
-//             data_usedw,
-//             time_usedw,
-//             head_usedw,
-//             sample_left_in_bytes[15:0],
-//             packet_count_in_bytes[15:0],
-//             current_mode,
-//             request_has_bytes,
-//             payload_candidate,
-//             packet_start_pressure,
-//             packet_start_blocked,
-//             payload_accept,
-//             payload_starts_packet,
-//             payload_ends_packet,
-//             payload_ends_request,
-//             packet_open,
-//             timestamp_gap,
-//             soft_fifo_pressure,
-//             hard_fifo_full,
-//             request_abort_next,
-//             request_abort,
-//             request_start,
-//             counter_request_start,
-//             start_clear,
-//             request_start_after_clear,
-//             stream_empty_restart,
-//             rx_mode_strobe,
-//             mode_exit,
-//             stream_start,
-//             capture_one_block,
-//             request_active,
-//             request_done,
-//             cpack_ready,
-//             cpack_valid,
-//             rx_tlast,
-//             rx_tready,
-//             rx_tvalid,
-//             head_almost_full,
-//             time_almost_full,
-//             data_almost_full,
-//             head_empty,
-//             time_empty,
-//             data_empty,
-//             head_fifo_rd,
-//             time_fifo_rd,
-//             data_fifo_rd,
-//             asm_tvalid,
-//             asm_tready,
-//             asm_tlast,
-//             asm_terror,
-//             gate_clear,
-//             gate_clear_pending,
-//             downstream_packet_open,
-//             packet_gap_active
-//         }) // input wire [255:0] probe0
-//     );
-// `endif
+    ila_0 u_ila_rx_framer_v2 (
+        .clk(clk),
+        .probe0(probe0)
+    );
+`endif
 endmodule
 
 `default_nettype wire

@@ -2,8 +2,16 @@
 
 DAEMON="/usr/sbin/e200_v25_server"
 PIDFILE="/var/run/e200_v25_server.pid"
+READYFILE="/var/run/e200-v25-server.ready"
 LOGFILE="${E200_INIT_AD9361_LOG:-/var/log/e200_v25_server.log}"
+LED_TOOL="${E200_STATUS_LED_TOOL:-/usr/sbin/e200-status-led}"
 ARGS="${E200_INIT_AD9361_ARGS:-}"
+
+set_led() {
+	if [ -x "$LED_TOOL" ]; then
+		"$LED_TOOL" "$1" >/dev/null 2>&1 || true
+	fi
+}
 
 start() {
 	if [ ! -x "$DAEMON" ]; then
@@ -15,17 +23,38 @@ start() {
 		return 0
 	fi
 
-	echo "Starting e200_v25_server..."
+	printf "Starting e200_v25_server: "
 	mkdir -p "$(dirname "$PIDFILE")" "$(dirname "$LOGFILE")"
-	NO_OS_GPIOCHIP="${NO_OS_GPIOCHIP:-/dev/gpiochip0}" \
-	start-stop-daemon -S -b -m -p "$PIDFILE" -x "$DAEMON" -- \
-		$ARGS >>"$LOGFILE" 2>&1
+	rm -f "$READYFILE"
+	set_led on
+	if ! NO_OS_GPIOCHIP="${NO_OS_GPIOCHIP:-/dev/gpiochip0}" \
+		start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$DAEMON" -- \
+			$ARGS >>"$LOGFILE" 2>&1; then
+		echo "FAIL"
+		set_led stop
+		tail -n 40 "$LOGFILE" 2>/dev/null || true
+		return 1
+	fi
+
+	sleep 1
+	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+		echo "OK"
+		return 0
+	fi
+
+	echo "FAIL"
+	set_led stop
+	tail -n 80 "$LOGFILE" 2>/dev/null || true
+	rm -f "$PIDFILE"
+	return 1
 }
 
 stop() {
-	echo "Stopping e200_v25_server..."
-	start-stop-daemon -K -p "$PIDFILE" -x "$DAEMON" 2>/dev/null || true
-	rm -f "$PIDFILE"
+	printf "Stopping e200_v25_server: "
+	start-stop-daemon -K -q -p "$PIDFILE" -x "$DAEMON" 2>/dev/null || true
+	rm -f "$PIDFILE" "$READYFILE"
+	set_led stop
+	echo "OK"
 }
 
 case "$1" in

@@ -27,13 +27,20 @@ cmake -S board/e200/init_ad9361_e200 -B build/e200/init_ad9361_e200
 cmake --build build/e200/init_ad9361_e200
 ```
 
-The image build installs both `init_ad9361` and `e200_v25_server` through the
-Buildroot package `e200-init-ad9361`.
+The image build installs `init_ad9361`, `e200_v25_server`, the init script, and
+`e200-status-led` through the Buildroot package `e200-init-ad9361`.
 
 ## Runtime
 
-During bring-up, no AD9361 userspace program is started automatically. Launch
-the E100-compatible command server manually when needed:
+The system image starts the E100-compatible command server automatically through
+`/etc/init.d/S46init-ad9361`:
+
+```sh
+/etc/init.d/S46init-ad9361 status
+/etc/init.d/S46init-ad9361 restart
+```
+
+For manual debugging, launch the server directly:
 
 ```sh
 NO_OS_GPIOCHIP=/dev/gpiochip0 /usr/sbin/e200_v25_server
@@ -42,6 +49,14 @@ NO_OS_GPIOCHIP=/dev/gpiochip0 /usr/sbin/e200_v25_server
 `e200_v25_server` initializes the E200 AD9361, binds the E100-compatible UDP
 command port `49208`, and programs the FPGA IQ transport defaults for the
 shared TX IQ / TX flow-control UDP path.
+
+`e200-status-led` follows the same simple modes as E206:
+
+```sh
+/usr/sbin/e200-status-led heartbeat
+/usr/sbin/e200-status-led fast
+/usr/sbin/e200-status-led stop
+```
 
 Manual examples:
 

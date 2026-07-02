@@ -37,7 +37,7 @@ constexpr std::size_t kLogLimitBytes = 512u * 1024u;
 struct GuiState {
     char host[128] = "192.168.1.10";
     char qspi_package_path[1024] = "/home/wcc/vm_box/xilinx_image_builder/build/e206/firmware/e206-qspi.frm";
-    char sd_package_path[1024] = "/home/wcc/vm_box/xilinx_image_builder/build/e206/firmware/e206-sd.frm";
+    char sd_package_path[1024] = "/home/wcc/vm_box/xilinx_image_builder/build/e200/firmware/e200-sd.frm";
     int port = kDefaultPort;
     int device_index = 0;
     bool reboot = true;
@@ -201,6 +201,11 @@ static bool path_contains_token(const std::string& path, const std::string& toke
     return lower.find(token) != std::string::npos;
 }
 
+static bool is_e200_device(const std::string& device)
+{
+    return device == "E200";
+}
+
 static std::uint64_t file_size(const std::string& path)
 {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -337,11 +342,17 @@ static void send_status_request(GuiState& state, std::string host, int port)
 }
 
 static void send_update_request(GuiState& state, std::string host, int port,
+                                std::string device,
                                 std::string package_path, std::string mode, bool reboot)
 {
     try {
         if (mode != "qspi" && mode != "sd") {
             throw std::runtime_error("unsupported firmware update mode");
+        }
+        if (is_e200_device(device) && mode == "qspi") {
+            throw std::runtime_error(
+                "E200 does not support QSPI firmware updates; use SD update. "
+                "QSPI is intentionally left for the PlutoSDR-compatible firmware.");
         }
         if (!path_contains_token(package_path, mode)) {
             throw std::runtime_error("selected FRM path does not look like a " + mode + " package");
@@ -361,7 +372,7 @@ static void send_update_request(GuiState& state, std::string host, int port,
             state.error = false;
             state.status = "connecting";
         }
-        append_log(state, "$ UPDATE " + mode + " " + host + ":" + std::to_string(port) +
+        append_log(state, "$ UPDATE " + device + " " + mode + " " + host + ":" + std::to_string(port) +
                           " " + package_path + "\n");
 
         TcpClient client(host, port);
@@ -427,7 +438,8 @@ static void send_update_request(GuiState& state, std::string host, int port,
             }
             if (line.rfind("LOG ", 0) == 0) {
                 const std::string log = read_sized_payload(client, line, "log");
-                if (log.find("E206 firmware update complete") != std::string::npos) {
+                if (log.find("E206 firmware update complete") != std::string::npos ||
+                    log.find("E200 firmware update complete") != std::string::npos) {
                     script_reported_complete = true;
                 }
                 append_log(state, log);
@@ -487,6 +499,8 @@ static void render_gui(GuiState& state)
     ImGui::SameLine(92.0f);
     ImGui::SetNextItemWidth(140.0f);
     ImGui::Combo("##Device", &state.device_index, devices, IM_ARRAYSIZE(devices));
+    const std::string selected_device = devices[state.device_index];
+    const bool e200_selected = is_e200_device(selected_device);
 
     ImGui::TextUnformatted("Address");
     ImGui::SameLine(92.0f);
@@ -501,6 +515,9 @@ static void render_gui(GuiState& state)
     ImGui::TextUnformatted("QSPI FRM");
     ImGui::SameLine(92.0f);
     ImGui::SetNextItemWidth(-92.0f);
+    if (e200_selected) {
+        ImGui::BeginDisabled();
+    }
     ImGui::InputText("##QspiPackage", state.qspi_package_path, sizeof(state.qspi_package_path));
     ImGui::SameLine();
     if (ImGui::Button("Browse##Qspi")) {
@@ -510,6 +527,11 @@ static void render_gui(GuiState& state)
         } else {
             append_log(state, "file dialog unavailable or canceled\n");
         }
+    }
+    if (e200_selected) {
+        ImGui::EndDisabled();
+        ImGui::TextColored(ImVec4(0.95f, 0.60f, 0.18f, 1.0f),
+                           "E200 QSPI update is disabled; use SD update.");
     }
 
     ImGui::TextUnformatted("SD FRM");
@@ -542,23 +564,34 @@ static void render_gui(GuiState& state)
         });
     }
     ImGui::SameLine();
+    if (e200_selected) {
+        ImGui::BeginDisabled();
+    }
     if (ImGui::Button("Update QSPI")) {
         const std::string host = state.host;
         const int port = state.port;
+        const std::string device = selected_device;
         const std::string package_path = state.qspi_package_path;
         const bool reboot = state.reboot;
-        start_worker(state, [&state, host, port, package_path, reboot]() {
-            send_update_request(state, host, port, package_path, "qspi", reboot);
+        start_worker(state, [&state, host, port, device, package_path, reboot]() {
+            send_update_request(state, host, port, device, package_path, "qspi", reboot);
         });
+    }
+    if (e200_selected) {
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("E200 only supports SD firmware update.");
+        }
     }
     ImGui::SameLine();
     if (ImGui::Button("Update SD")) {
         const std::string host = state.host;
         const int port = state.port;
+        const std::string device = selected_device;
         const std::string package_path = state.sd_package_path;
         const bool reboot = state.reboot;
-        start_worker(state, [&state, host, port, package_path, reboot]() {
-            send_update_request(state, host, port, package_path, "sd", reboot);
+        start_worker(state, [&state, host, port, device, package_path, reboot]() {
+            send_update_request(state, host, port, device, package_path, "sd", reboot);
         });
     }
     if (busy) {

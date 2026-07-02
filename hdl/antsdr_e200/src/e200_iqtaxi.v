@@ -1005,6 +1005,59 @@ module e200_iqtaxi(
         .fc_tready                          (fc_tready                 ) 
     );
 
+`ifndef SIMULATION
+    wire [255:0] probe0;
+    assign probe0 = {
+        rx_iq_tdata,                        // [255:192]
+        rx_deepfifo_tdata,                  // [191:128]
+        rx_deepfifo_buffer_used,            // [127:96]
+        m_axi_vfifo_rx_awaddr[15:0],        // [95:80]
+        m_axi_vfifo_rx_araddr[15:0],        // [79:64]
+        m_axi_vfifo_rx_awlen,               // [63:56]
+        m_axi_vfifo_rx_arlen,               // [55:48]
+        13'd0,                              // [47:35]
+        rx_mode,                            // [34:33]
+        bus_rst,                            // [32]
+        bus_rst_n,                          // [31]
+        rx_deepfifo_pause,                  // [30]
+        rx_mode_strobe,                     // [29]
+        mode_exit,                          // [28]
+        stream_start,                       // [27]
+        rx_iq_tvalid,                       // [26]
+        rx_iq_tready,                       // [25]
+        rx_iq_tlast,                        // [24]
+        rx_deepfifo_tvalid,                 // [23]
+        rx_deepfifo_tready,                 // [22]
+        rx_deepfifo_tlast,                  // [21]
+        rx_tvalid,                          // [20]
+        rx_tready,                          // [19]
+        rx_tlast,                           // [18]
+        rx_v2x_tvalid,                      // [17]
+        rx_v2x_tready,                      // [16]
+        rx_v2x_tlast,                       // [15]
+        fc_tvalid,                          // [14]
+        fc_tready,                          // [13]
+        fc_tlast,                           // [12]
+        m_axi_vfifo_rx_awvalid,             // [11]
+        m_axi_vfifo_rx_awready,             // [10]
+        m_axi_vfifo_rx_wvalid,              // [9]
+        m_axi_vfifo_rx_wready,              // [8]
+        m_axi_vfifo_rx_wlast,               // [7]
+        m_axi_vfifo_rx_bvalid,              // [6]
+        m_axi_vfifo_rx_bready,              // [5]
+        m_axi_vfifo_rx_arvalid,             // [4]
+        m_axi_vfifo_rx_arready,             // [3]
+        m_axi_vfifo_rx_rvalid,              // [2]
+        m_axi_vfifo_rx_rready,              // [1]
+        m_axi_vfifo_rx_rlast                // [0]
+    };
+
+    ila_0 u_ila_uoe_rx_deepfifo (
+        .clk(bus_clk),
+        .probe0(probe0)
+    );
+`endif
+
 // `ifndef SIMULATION
 //     generate
 //         if (1) begin : gen_ila_uoe_rx_path

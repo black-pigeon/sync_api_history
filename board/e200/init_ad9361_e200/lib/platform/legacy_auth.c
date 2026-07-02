@@ -99,3 +99,47 @@ int legacy_auth_check(axi_sdr_ctrl *sdr_ctrl,
            (unsigned long long)dna);
     return 1;
 }
+
+int legacy_auth_program(axi_sdr_ctrl *sdr_ctrl,
+                        const uint8_t version[LEGACY_AUTH_VERSION_LEN],
+                        uint8_t serial[LEGACY_AUTH_SERIAL_LEN])
+{
+    uint8_t password[LEGACY_AUTH_SERIAL_LEN];
+    uint64_t dna;
+
+    if (sdr_ctrl == NULL) {
+        return -1;
+    }
+
+    dna = axi_sdr_ctrl_get_dna(sdr_ctrl);
+    if (dna == 0ull) {
+        fprintf(stderr, "legacy auth: invalid FPGA DNA\n");
+        return -1;
+    }
+
+    legacy_auth_make_password(dna, password);
+    if (axi_sdr_ctrl_eeprom_write(sdr_ctrl,
+                                  (uint16_t)LEGACY_AUTH_PASSWORD_OFFSET,
+                                  (uint8_t)LEGACY_AUTH_SERIAL_LEN,
+                                  password) != 0) {
+        fprintf(stderr, "legacy auth: EEPROM password write failed\n");
+        return -1;
+    }
+
+    if (version != NULL &&
+        axi_sdr_ctrl_eeprom_write(sdr_ctrl,
+                                  (uint16_t)LEGACY_AUTH_VERSION_OFFSET,
+                                  (uint8_t)LEGACY_AUTH_VERSION_LEN,
+                                  version) != 0) {
+        fprintf(stderr, "legacy auth: EEPROM version write failed\n");
+        return -1;
+    }
+
+    if (serial != NULL) {
+        memcpy(serial, password, LEGACY_AUTH_SERIAL_LEN);
+    }
+
+    printf("legacy auth: programmed, FPGA DNA=0x%016llX\n",
+           (unsigned long long)dna);
+    return 0;
+}

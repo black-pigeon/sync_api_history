@@ -10,6 +10,7 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/epoll.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "ad9361_api.h"
@@ -48,6 +49,7 @@
 #define E200_RECORD_STATUS_ACTIVE 0x2u
 #define E200_RECORD_STATUS_ERROR 0x4u
 #define E200_READY_FILE "/var/run/e200-v25-server.ready"
+#define E200_STATUS_LED_TOOL "/usr/sbin/e200-status-led"
 
 typedef struct e200_rf {
 	struct ad9361_rf_phy *phy;
@@ -744,6 +746,26 @@ static void mark_server_ready(void)
 	close(fd);
 }
 
+static void set_status_led(const char *mode)
+{
+	pid_t pid;
+
+	if (mode == NULL || access(E200_STATUS_LED_TOOL, X_OK) != 0)
+		return;
+
+	pid = fork();
+	if (pid < 0)
+		return;
+	if (pid == 0) {
+		execl(E200_STATUS_LED_TOOL, E200_STATUS_LED_TOOL, mode, (char *)NULL);
+		_exit(127);
+	}
+	while (waitpid(pid, NULL, 0) < 0) {
+		if (errno != EINTR)
+			break;
+	}
+}
+
 static void apply_fpga_static_defaults(axi_sdr_ctrl *sdr_ctrl)
 {
 	uint64_t dna = axi_sdr_ctrl_get_dna(sdr_ctrl);
@@ -939,6 +961,7 @@ int main(void)
 	}
 
 	mark_server_ready();
+	set_status_led("heartbeat");
 	printf("e200_v25_server ready on UDP ctrl port %u, IQ data port %u, discovery port %u\n",
 	       CMD_PORT, DATA_PORT, DISCOVERY_PORT);
 
@@ -955,6 +978,7 @@ int main(void)
 	e100_exit(&e100_dev);
 	axi_sdr_ctrl_exit(&sdr_ctrl);
 	unlink(E200_READY_FILE);
+	set_status_led("stop");
 	return 0;
 }
 

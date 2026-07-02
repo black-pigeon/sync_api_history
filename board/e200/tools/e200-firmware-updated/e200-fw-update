@@ -1,0 +1,120 @@
+#!/bin/sh
+set -eu
+
+BOARD_NAME="e200"
+FORMAT_NAME="e200-firmware-v1"
+DEFAULT_BOOT_PARTITION="/dev/mmcblk0p1"
+
+frm_file=""
+mode="sd"
+yes=0
+reboot_after=0
+
+usage() {
+	echo "Usage: $0 --file <e200-sd.frm> [--mode sd] [--yes] [--reboot]" >&2
+}
+
+while [ "$#" -gt 0 ]; do
+	case "$1" in
+		--file) frm_file="${2:-}"; shift 2 ;;
+		--mode) mode="${2:-}"; shift 2 ;;
+		--yes) yes=1; shift ;;
+		--reboot) reboot_after=1; shift ;;
+		-h|--help) usage; exit 0 ;;
+		*) if [ -z "$frm_file" ] && [ -f "$1" ]; then frm_file="$1"; shift; else usage; exit 2; fi ;;
+	esac
+done
+
+[ "$yes" -eq 1 ] || { echo "Refuse to update without --yes" >&2; exit 2; }
+if [ "$mode" = "qspi" ]; then
+	echo "E200 does not support QSPI firmware updates; use SD update. QSPI is intentionally left for the PlutoSDR-compatible firmware." >&2
+	exit 2
+fi
+[ "$mode" = "sd" ] || { echo "Unsupported E200 update mode: $mode" >&2; exit 2; }
+[ -n "$frm_file" ] && [ -s "$frm_file" ] || { echo "Firmware package is missing or empty: ${frm_file:-<none>}" >&2; exit 2; }
+
+need_tool() { command -v "$1" >/dev/null 2>&1 || { echo "Missing required tool: $1" >&2; exit 2; }; }
+
+need_tool awk
+need_tool gzip
+need_tool head
+need_tool md5sum
+need_tool sha256sum
+need_tool tail
+need_tool tar
+need_tool wc
+
+tmpdir="$(mktemp -d /tmp/e200-fw-update.XXXXXX)"
+cleanup() { rm -rf "$tmpdir"; }
+trap cleanup EXIT
+
+payload="$tmpdir/payload.tar.gz"
+payload_md5="$tmpdir/payload.md5"
+manifest="$tmpdir/payload/manifest"
+
+file_size() { wc -c < "$1" | awk '{print $1}'; }
+frm_size="$(file_size "$frm_file")"
+[ "$frm_size" -gt 33 ] || { echo "Firmware package is too small" >&2; exit 2; }
+payload_size=$((frm_size - 33))
+
+head -c "$payload_size" "$frm_file" > "$payload"
+tail -c 33 "$frm_file" > "$payload_md5"
+expected_md5="$(tr -d '[:space:]' < "$payload_md5")"
+actual_md5="$(md5sum "$payload" | awk '{print $1}')"
+[ "$expected_md5" = "$actual_md5" ] || { echo "Package MD5 mismatch" >&2; exit 2; }
+
+mkdir -p "$tmpdir/payload"
+gzip -dc "$payload" | tar -xf - -C "$tmpdir/payload"
+[ -f "$manifest" ] || { echo "Package manifest is missing" >&2; exit 2; }
+
+manifest_get() { awk -F= -v key="$1" '$1 == key {print substr($0, length(key) + 2); exit}' "$manifest"; }
+pkg_format="$(manifest_get format)"
+pkg_board="$(manifest_get board)"
+pkg_mode="$(manifest_get mode)"
+
+[ "$pkg_format" = "$FORMAT_NAME" ] || { echo "Unsupported package format: $pkg_format" >&2; exit 2; }
+[ "$pkg_board" = "$BOARD_NAME" ] || { echo "Package is for board '$pkg_board', expected '$BOARD_NAME'" >&2; exit 2; }
+[ "$pkg_mode" = "$mode" ] || { echo "Package mode is '$pkg_mode', expected '$mode'" >&2; exit 2; }
+
+verify_file() {
+	name="$1"
+	path="$tmpdir/payload/files/$name"
+	[ -s "$path" ] || { echo "Package file is missing or empty: $name" >&2; exit 2; }
+	expected_size="$(manifest_get "file.$name.size")"
+	expected_sha="$(manifest_get "file.$name.sha256")"
+	actual_size="$(file_size "$path")"
+	actual_sha="$(sha256sum "$path" | awk '{print $1}')"
+	[ "$expected_size" = "$actual_size" ] || { echo "$name size mismatch" >&2; exit 2; }
+	[ "$expected_sha" = "$actual_sha" ] || { echo "$name sha256 mismatch" >&2; exit 2; }
+}
+
+for f in BOOT.BIN uEnv.txt zImage devicetree.dtb rootfs.cpio.gz; do
+	verify_file "$f"
+done
+
+boot_dev="$DEFAULT_BOOT_PARTITION"
+[ -b "$boot_dev" ] || { echo "Missing SD boot partition: $boot_dev" >&2; exit 2; }
+
+tmp_mount="/mnt/e200-sd-boot"
+mounted_here=0
+if ! awk -v dev="$boot_dev" '$1 == dev { exit 0 } END { exit 1 }' /proc/mounts; then
+	mkdir -p "$tmp_mount"
+	mount -t vfat "$boot_dev" "$tmp_mount"
+	mounted_here=1
+else
+	tmp_mount="$(awk -v dev="$boot_dev" '$1 == dev { print $2; exit }' /proc/mounts)"
+fi
+
+for f in BOOT.BIN uEnv.txt zImage devicetree.dtb rootfs.cpio.gz; do
+	cp "$tmpdir/payload/files/$f" "$tmp_mount/$f.tmp"
+	sync
+	mv "$tmp_mount/$f.tmp" "$tmp_mount/$f"
+done
+sync
+
+if [ "$mounted_here" -eq 1 ]; then
+	umount "$tmp_mount"
+fi
+
+echo "E200 firmware update complete."
+[ "$reboot_after" -eq 1 ] && reboot -f

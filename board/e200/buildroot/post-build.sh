@@ -27,7 +27,3 @@ EOF
 cat > "${TARGET_DIR}/etc/default/dropbear" <<'EOF'
 DROPBEAR_ARGS=""
 EOF
-
-# During E200 bring-up, the AD9361 control server is installed for manual
-# launch only. Remove stale init scripts left by earlier incremental builds.
-rm -f "${TARGET_DIR}/etc/init.d/S46init-ad9361"

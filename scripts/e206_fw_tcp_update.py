@@ -62,16 +62,43 @@ def read_sized_payload(sock, header, context):
     return recv_exact(sock, size).decode("utf-8", errors="replace")
 
 
-def status(args):
-    with socket.create_connection((args.host, args.port), timeout=args.timeout) as sock:
-        sock.settimeout(args.timeout)
+def parse_key_value_payload(payload):
+    values = {}
+    for line in payload.splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            values[key.strip()] = value.strip()
+    return values
+
+
+def read_status_payload(host, port, timeout):
+    with socket.create_connection((host, port), timeout=timeout) as sock:
+        sock.settimeout(timeout)
         sock.sendall(b"STATUS\n")
         header = recv_line(sock)
         if header.startswith("ERR "):
             raise RuntimeError(header[4:])
         if not header.startswith("OK "):
             raise RuntimeError(f"unexpected status response: {header}")
-        print(read_sized_payload(sock, header, "status"), end="")
+        return read_sized_payload(sock, header, "status")
+
+
+def preflight_update(args):
+    if args.mode != "qspi":
+        return
+
+    payload = read_status_payload(args.host, args.port, args.timeout)
+    status = parse_key_value_payload(payload)
+    if status.get("qspi_supported") == "no" or status.get("format") == "e200-firmware-update-status-v1":
+        message = status.get(
+            "qspi_message",
+            "E200 does not support QSPI firmware updates; use SD update.",
+        )
+        raise RuntimeError(message)
+
+
+def status(args):
+    print(read_status_payload(args.host, args.port, args.timeout), end="")
 
 
 def update(args):
@@ -82,6 +109,8 @@ def update(args):
         raise RuntimeError(f"firmware package not found: {package}")
     if package.stat().st_size == 0:
         raise RuntimeError(f"firmware package is empty: {package}")
+
+    preflight_update(args)
 
     size = package.stat().st_size
     reboot_flag = 1 if args.reboot else 0
@@ -119,12 +148,12 @@ def update(args):
         if not final_output.endswith("\n"):
             final_output += "\n"
         print(final_output, end="")
-    print("E206 TCP firmware update complete.")
+    print("TCP firmware update complete.")
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="E206 host-side TCP firmware update client"
+        description="E200/E206 host-side TCP firmware update client"
     )
     parser.add_argument("--host", default=os.environ.get("E206_HOST", "192.168.1.10"))
     parser.add_argument(
@@ -140,7 +169,7 @@ def main():
     status_parser.set_defaults(func=status)
 
     update_parser = sub.add_parser("update", help="upload and install firmware package")
-    update_parser.add_argument("package", help="path to e206-qspi.frm or e206-sd.frm")
+    update_parser.add_argument("package", help="path to a board firmware .frm package")
     update_parser.add_argument("--mode", choices=("qspi", "sd"), default="qspi")
     update_parser.add_argument("--reboot", action="store_true")
     update_parser.add_argument("--no-progress", dest="progress", action="store_false")

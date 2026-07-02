@@ -126,11 +126,53 @@ uint64_t axi_sdr_ctrl_get_vita_time_last_pps(axi_sdr_ctrl *device)
 
 uint64_t axi_sdr_ctrl_get_dna(axi_sdr_ctrl *device)
 {
-    uint64_t dna_low, dna_high;
-    dna_low = axi_sdr_ctrl_peek(device, GET_DNA_LOW);
-    dna_high = axi_sdr_ctrl_peek(device, GET_DNA_HIGH);
+    int32_t fd_dna;
+    volatile uint32_t *dna_map;
+    uint32_t dna_low;
+    uint32_t dna_high;
+    uint64_t dna = 0u;
+    uint32_t i;
+    (void)device;
 
-    return ((dna_high << 32) | dna_low);
+    fd_dna = open("/dev/mem", O_RDWR | O_SYNC);
+    if (fd_dna < 0)
+    {
+        perror("open /dev/mem for DNA failed");
+        return 0;
+    }
+
+    dna_map = (volatile uint32_t *)mmap(NULL,
+                                        GET_DNA_RANGE,
+                                        PROT_READ | PROT_WRITE,
+                                        MAP_SHARED,
+                                        fd_dna,
+                                        GET_DNA_BASE_ADDR);
+    if (dna_map == MAP_FAILED)
+    {
+        perror("mmap DNA failed");
+        close(fd_dna);
+        return 0;
+    }
+
+    for (i = 0u; i < 100u; i++)
+    {
+        dna_low = dna_map[0];
+        dna_high = dna_map[1];
+        dna = (((uint64_t)dna_high) << 32) | (uint64_t)dna_low;
+        if (dna != 0ull)
+        {
+            break;
+        }
+        usleep(1000u);
+    }
+
+    if (munmap((void *)dna_map, GET_DNA_RANGE) == -1)
+    {
+        perror("munmap DNA failed");
+    }
+    close(fd_dna);
+
+    return dna;
 }
 
 // void dump_all_reg(axi_sdr_ctrl * device){

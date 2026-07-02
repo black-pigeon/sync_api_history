@@ -637,58 +637,58 @@ assign fifo_post_rd_en = tx_cyclic_valid;
 
 assign transfered_len = rd_ram_addr;
 
-`ifndef SIMULATION
-	wire [255:0] probe0;
-	assign probe0 = {
-		7'd0,
-		transfered_len,
-		cyclic_length_ff2,
-		wr_ram_addr,
-		rd_ram_addr,
-		dma_tdata,
-		fifo_pre_rd_count,
-		fifo_pre_wr_count,
-		fifo_post_wr_count,
-		fifo_post_rd_count,
-		cnt_wr_burst,
-		cnt_rd_burst,
-		state,
-		tx_cyclic_valid,
-		cyclic_update_rpls,
-		cyclic_update,
-		cyclic_stop_rpls,
-		cyclic_stop,
-		dma_tready,
-		dma_tvalid,
-		dma_tlast,
-		fifo_pre_rd_en,
-		fifo_pre_wr_en,
-		fifo_pre_empty,
-		fifo_pre_full,
-		fifo_post_wr_en,
-		fifo_post_rd_en,
-		fifo_post_empty,
-		fifo_post_full,
-		wr_burst_start,
-		axi_wr_work_on,
-		axi_awvalid,
-		M_AXI_AWREADY,
-		axi_wvalid,
-		M_AXI_WREADY,
-		axi_wlast,
-		end_cnt_wr_burst,
-		rd_burst_start,
-		axi_rd_work_on,
-		axi_arvalid,
-		M_AXI_ARREADY,
-		axi_rready,
-		M_AXI_RVALID
-	};
+// `ifndef SIMULATION
+// 	wire [255:0] probe0;
+// 	assign probe0 = {
+// 		7'd0,
+// 		transfered_len,
+// 		cyclic_length_ff2,
+// 		wr_ram_addr,
+// 		rd_ram_addr,
+// 		dma_tdata,
+// 		fifo_pre_rd_count,
+// 		fifo_pre_wr_count,
+// 		fifo_post_wr_count,
+// 		fifo_post_rd_count,
+// 		cnt_wr_burst,
+// 		cnt_rd_burst,
+// 		state,
+// 		tx_cyclic_valid,
+// 		cyclic_update_rpls,
+// 		cyclic_update,
+// 		cyclic_stop_rpls,
+// 		cyclic_stop,
+// 		dma_tready,
+// 		dma_tvalid,
+// 		dma_tlast,
+// 		fifo_pre_rd_en,
+// 		fifo_pre_wr_en,
+// 		fifo_pre_empty,
+// 		fifo_pre_full,
+// 		fifo_post_wr_en,
+// 		fifo_post_rd_en,
+// 		fifo_post_empty,
+// 		fifo_post_full,
+// 		wr_burst_start,
+// 		axi_wr_work_on,
+// 		axi_awvalid,
+// 		M_AXI_AWREADY,
+// 		axi_wvalid,
+// 		M_AXI_WREADY,
+// 		axi_wlast,
+// 		end_cnt_wr_burst,
+// 		rd_burst_start,
+// 		axi_rd_work_on,
+// 		axi_arvalid,
+// 		M_AXI_ARREADY,
+// 		axi_rready,
+// 		M_AXI_RVALID
+// 	};
 
-	ila_0 u_ila_replay_m00_axi (
-		.clk(M_AXI_ACLK),
-		.probe0(probe0)
-	);
-`endif
+// 	ila_0 u_ila_replay_m00_axi (
+// 		.clk(M_AXI_ACLK),
+// 		.probe0(probe0)
+// 	);
+// `endif
 
 endmodule

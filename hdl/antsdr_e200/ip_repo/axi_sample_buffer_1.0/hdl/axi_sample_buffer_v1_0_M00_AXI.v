@@ -665,50 +665,50 @@
         end
     end
 
-`ifndef SIMULATION
-	wire [255:0] probe0;
-	assign probe0 = {
-		8'd0,
-		transfered_len,
-		dram_is_ready,
-		dram_is_empty,
-		tx_to_ram_tdata,
-		tx_to_ram_tready,
-		tx_to_ram_tvalid,
-		fifo_pre_rd_count,
-		fifo_pre_wr_count,
-		fifo_pre_rd_en,
-		fifo_pre_wr_en,
-		fifo_pre_empty,
-		fifo_pre_full,
-		M_AXI_BRESP,
-		axi_bready,
-		M_AXI_BVALID,
-		cnt_wr_burst,
-		end_cnt_wr_burst,
-		add_cnt_wr_burst,
-		M_AXI_WDATA,
-		axi_wlast,
-		M_AXI_WREADY,
-		axi_wvalid,
-		M_AXI_AWADDR,
-		M_AXI_AWREADY,
-		axi_awvalid,
-		axi_wr_work_on,
-		wr_burst_start,
-		wr_ram_addr,
-		cyclic_length_ff2,
-		cyclic_update_rpls,
-		cyclic_update,
-		state,
-		M_AXI_ARESETN,
-		radio_rst
-	};
+// `ifndef SIMULATION
+// 	wire [255:0] probe0;
+// 	assign probe0 = {
+// 		8'd0,
+// 		transfered_len,
+// 		dram_is_ready,
+// 		dram_is_empty,
+// 		tx_to_ram_tdata,
+// 		tx_to_ram_tready,
+// 		tx_to_ram_tvalid,
+// 		fifo_pre_rd_count,
+// 		fifo_pre_wr_count,
+// 		fifo_pre_rd_en,
+// 		fifo_pre_wr_en,
+// 		fifo_pre_empty,
+// 		fifo_pre_full,
+// 		M_AXI_BRESP,
+// 		axi_bready,
+// 		M_AXI_BVALID,
+// 		cnt_wr_burst,
+// 		end_cnt_wr_burst,
+// 		add_cnt_wr_burst,
+// 		M_AXI_WDATA,
+// 		axi_wlast,
+// 		M_AXI_WREADY,
+// 		axi_wvalid,
+// 		M_AXI_AWADDR,
+// 		M_AXI_AWREADY,
+// 		axi_awvalid,
+// 		axi_wr_work_on,
+// 		wr_burst_start,
+// 		wr_ram_addr,
+// 		cyclic_length_ff2,
+// 		cyclic_update_rpls,
+// 		cyclic_update,
+// 		state,
+// 		M_AXI_ARESETN,
+// 		radio_rst
+// 	};
 
-	ila_0 u_ila_record_m00_axi (
-		.clk(M_AXI_ACLK),
-		.probe0(probe0)
-	);
-`endif
+// 	ila_0 u_ila_record_m00_axi (
+// 		.clk(M_AXI_ACLK),
+// 		.probe0(probe0)
+// 	);
+// `endif
 
 endmodule

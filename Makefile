@@ -600,6 +600,7 @@ qspi: check-source-board $(QSPI_IMAGE) $(QSPI_BOOT_BIN_FILE) $(QSPI_IMAGE_UB_FIL
 
 $(EMMC_FRM): scripts/mkdfone_firmware_package.sh emmc-package | $(FIRMWARE_DIR)
 	FIRMWARE_BOARD="$(BOARD)" \
+	FIRMWARE_FORMAT="$(FIRMWARE_FORMAT)" \
 		scripts/mkdfone_firmware_package.sh "$@" emmc "$(EMMC_DIR)" "$(shell git describe --abbrev=8 --dirty --always --tags 2>/dev/null || echo unknown)"
 
 $(QSPI_FRM): scripts/mkdfone_firmware_package.sh qspi | $(FIRMWARE_DIR)
@@ -607,10 +608,12 @@ $(QSPI_FRM): scripts/mkdfone_firmware_package.sh qspi | $(FIRMWARE_DIR)
 	QSPI_IMAGE_OFFSET="$(QSPI_IMAGE_OFFSET)" \
 	QSPI_TOTAL_SIZE="$(QSPI_TOTAL_SIZE)" \
 	FIRMWARE_BOARD="$(BOARD)" \
+	FIRMWARE_FORMAT="$(FIRMWARE_FORMAT)" \
 		scripts/mkdfone_firmware_package.sh "$@" qspi "$(QSPI_DIR)" "$(shell git describe --abbrev=8 --dirty --always --tags 2>/dev/null || echo unknown)"
 
 $(SD_FRM): scripts/mkdfone_firmware_package.sh sd | $(FIRMWARE_DIR)
 	FIRMWARE_BOARD="$(BOARD)" \
+	FIRMWARE_FORMAT="$(FIRMWARE_FORMAT)" \
 		scripts/mkdfone_firmware_package.sh "$@" sd "$(SD_DIR)" "$(shell git describe --abbrev=8 --dirty --always --tags 2>/dev/null || echo unknown)"
 
 firmware-emmc-frm dfone-emmc-frm: check-source-board $(EMMC_FRM)
