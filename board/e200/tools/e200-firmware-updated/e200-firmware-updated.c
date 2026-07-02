@@ -15,6 +15,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #ifndef PATH_MAX
@@ -157,13 +158,14 @@ static bool ensure_parent_dir(const char *path)
 static bool receive_file_to_path(int fd, const char *path, unsigned long long data_len)
 {
 	int out_fd = -1;
-	char buf[4096];
+	char buf[64 * 1024];
 	unsigned long long remaining = data_len;
+	bool ok = true;
 
 	if (!path || !ensure_parent_dir(path))
 		return false;
 
-	out_fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+	out_fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
 	if (out_fd < 0)
 		return false;
 
@@ -173,22 +175,40 @@ static bool receive_file_to_path(int fd, const char *path, unsigned long long da
 		if (n < 0) {
 			if (errno == EINTR)
 				continue;
-			close(out_fd);
-			return false;
+			ok = false;
+			break;
 		}
 		if (n == 0) {
-			close(out_fd);
-			return false;
+			ok = false;
+			break;
 		}
-		if (write(out_fd, buf, (size_t)n) != n) {
-			close(out_fd);
-			return false;
+		size_t written = 0;
+		while (written < (size_t)n) {
+			ssize_t nw = write(out_fd, buf + written, (size_t)n - written);
+			if (nw < 0) {
+				if (errno == EINTR)
+					continue;
+				ok = false;
+				break;
+			}
+			if (nw == 0) {
+				ok = false;
+				break;
+			}
+			written += (size_t)nw;
 		}
+		if (!ok)
+			break;
 		remaining -= (unsigned long long)n;
 	}
 
-	close(out_fd);
-	return true;
+	if (ok && fsync(out_fd) != 0)
+		ok = false;
+	if (close(out_fd) != 0)
+		ok = false;
+	if (!ok)
+		unlink(path);
+	return ok;
 }
 
 static bool valid_mode(const char *mode)
@@ -240,6 +260,43 @@ static void append_output(char *output, size_t output_size, size_t *used,
 	output[*used] = '\0';
 }
 
+struct script_progress_state {
+	unsigned int percent;
+};
+
+static const char *progress_message(const struct script_progress_state *state)
+{
+	(void)state;
+	return "Installing firmware";
+}
+
+static void progress_for_log(const char *data, struct script_progress_state *state)
+{
+	if (strstr(data, "Package MD5 mismatch") || strstr(data, "Unsupported"))
+		return;
+
+	if (strstr(data, "Verifying streamed payload complete"))
+		state->percent = state->percent < 58 ? 58 : state->percent;
+	if (strstr(data, "This will update E200 SD BOOT partition"))
+		state->percent = state->percent < 62 ? 62 : state->percent;
+	if (strstr(data, "Mounting "))
+		state->percent = state->percent < 64 ? 64 : state->percent;
+	if (strstr(data, "Writing BOOT.BIN"))
+		state->percent = state->percent < 70 ? 70 : state->percent;
+	if (strstr(data, "Writing uEnv.txt"))
+		state->percent = state->percent < 74 ? 74 : state->percent;
+	if (strstr(data, "Writing zImage"))
+		state->percent = state->percent < 80 ? 80 : state->percent;
+	if (strstr(data, "Writing devicetree.dtb"))
+		state->percent = state->percent < 86 ? 86 : state->percent;
+	if (strstr(data, "Writing rootfs.cpio.gz"))
+		state->percent = state->percent < 92 ? 92 : state->percent;
+	if (strstr(data, "Unmounting "))
+		state->percent = state->percent < 96 ? 96 : state->percent;
+	if (strstr(data, "E200 firmware update complete"))
+		state->percent = 100;
+}
+
 static void schedule_reboot(void)
 {
 	pid_t pid = fork();
@@ -264,7 +321,10 @@ static int run_update_script(int fd, const char *mode, const char *frm_path,
 	pid_t pid;
 	int status = 0;
 	size_t used = 0;
-	unsigned int progress = 55;
+	struct script_progress_state progress = {
+		.percent = 55,
+	};
+	time_t last_heartbeat = 0;
 
 	if (output_size > 0)
 		output[0] = '\0';
@@ -291,7 +351,7 @@ static int run_update_script(int fd, const char *mode, const char *frm_path,
 	}
 
 	close(pipefd[1]);
-	send_progress(fd, progress, "Installing firmware");
+	send_progress(fd, progress.percent, progress_message(&progress));
 	while (true) {
 		fd_set rfds;
 		struct timeval tv;
@@ -307,11 +367,7 @@ static int run_update_script(int fd, const char *mode, const char *frm_path,
 				continue;
 			break;
 		}
-		if (sel == 0) {
-			send_progress(fd, progress, "Installing firmware");
-			continue;
-		}
-		if (FD_ISSET(pipefd[0], &rfds)) {
+		if (sel > 0 && FD_ISSET(pipefd[0], &rfds)) {
 			char buf[4096];
 			ssize_t nread = read(pipefd[0], buf, sizeof(buf));
 			if (nread < 0) {
@@ -324,16 +380,47 @@ static int run_update_script(int fd, const char *mode, const char *frm_path,
 
 			append_output(output, output_size, &used, buf, (size_t)nread);
 			send_update_data(fd, "LOG", buf, (size_t)nread);
-			if (progress < 90)
-				progress += 5;
-			send_progress(fd, progress, "Installing firmware");
+			{
+				char text[4097];
+				size_t text_len = (size_t)nread < sizeof(text) - 1 ?
+					(size_t)nread : sizeof(text) - 1;
+				memcpy(text, buf, text_len);
+				text[text_len] = '\0';
+				progress_for_log(text, &progress);
+			}
+			send_progress(fd, progress.percent, progress_message(&progress));
+			last_heartbeat = time(NULL);
+			continue;
+		}
+
+		if (time(NULL) - last_heartbeat >= 2) {
+			send_progress(fd, progress.percent, progress_message(&progress));
+			last_heartbeat = time(NULL);
 		}
 	}
+	if (used + 1 == output_size) {
+		const char *truncated = "\n[output truncated]\n";
+		const size_t tlen = strlen(truncated);
+		if (output_size > tlen + 1) {
+			used = output_size - tlen - 1;
+			memcpy(output + used, truncated, tlen);
+			used += tlen;
+		}
+	}
+	if (output_size > 0)
+		output[used] = '\0';
 	close(pipefd[0]);
-	(void)waitpid(pid, &status, 0);
+	while (waitpid(pid, &status, 0) < 0) {
+		if (errno != EINTR) {
+			set_status_led("heartbeat");
+			return -1;
+		}
+	}
 	set_status_led("heartbeat");
 	if (WIFEXITED(status))
 		return WEXITSTATUS(status);
+	if (WIFSIGNALED(status))
+		return 128 + WTERMSIG(status);
 	return -1;
 }
 

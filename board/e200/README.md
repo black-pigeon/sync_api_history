@@ -404,15 +404,22 @@ python3 src/gnuradio/e100_test.py
 
 ## 14. 常见问题
 
-### make sd 好像没有触发更新
+### make sd / firmware-sd-frm 好像没有触发更新
 
-如果只是重新运行 `make sd BOARD=e200`，Make 会根据依赖时间戳判断是否需要重建。修改本地 Buildroot 包、板端程序或 `board/e200/` 后，当前 Makefile 会通过本地包 stamp 触发 rootfs 重建。若仍怀疑产物未刷新，可清理对应 stamp：
+`make sd BOARD=e200` 会依赖 `rootfs.cpio.gz`，`make firmware-sd-frm BOARD=e200` 又会依赖 `sd`，所以这两个目标都会自动经过 Buildroot 本地包构建流程。E200 当前的本地包包括：
+
+- `e200-init-ad9361`：下位机主程序，包括 `e200_v25_server`、`e200_auth`、`e200_get_dna`、`init_ad9361`
+- `e200-firmware-updated`：固件更新服务，包括 `e200-firmware-updated` 和 `e200-fw-update`
+
+Make 会根据 stamp 判断是否需要 rebuild。修改本地 Buildroot 包、板端程序或 `board/e200/` 后，当前 Makefile 理论上会通过本地包 stamp 触发 rootfs 重建。若仍怀疑产物未刷新，可清理对应 stamp 后再构建：
 
 ```sh
 rm -f buildroot-xilinx/output/e200/.local-package-e200-init-ad9361.stamp
 rm -f buildroot-xilinx/output/e200/.local-package-e200-firmware-updated.stamp
-make sd BOARD=e200
+make firmware-sd-frm BOARD=e200
 ```
+
+如果只修改了固件更新服务，通常清理 `.local-package-e200-firmware-updated.stamp` 即可；如果修改了下位机主程序或授权/DNA 工具，则清理 `.local-package-e200-init-ad9361.stamp`。
 
 ### SD 在线更新失败
 

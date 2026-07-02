@@ -48,6 +48,7 @@ struct GuiState {
     std::mutex mutex;
     std::string status = "idle";
     std::string log;
+    std::string last_progress_log_line;
     int progress = 0;
     bool error = false;
 };
@@ -368,6 +369,7 @@ static void send_update_request(GuiState& state, std::string host, int port,
         {
             std::lock_guard<std::mutex> lock(state.mutex);
             state.log.clear();
+            state.last_progress_log_line.clear();
             state.progress = 0;
             state.error = false;
             state.status = "connecting";
@@ -433,7 +435,16 @@ static void send_update_request(GuiState& state, std::string host, int port,
                     reboot_progress_seen = true;
                 }
                 set_status(state, message.empty() ? "updating firmware" : message, false, pct);
-                append_log(state, line + "\n");
+                {
+                    std::lock_guard<std::mutex> lock(state.mutex);
+                    if (state.last_progress_log_line != line) {
+                        state.log += line + "\n";
+                        state.last_progress_log_line = line;
+                        if (state.log.size() > kLogLimitBytes) {
+                            state.log.erase(0, state.log.size() - kLogLimitBytes);
+                        }
+                    }
+                }
                 continue;
             }
             if (line.rfind("LOG ", 0) == 0) {
@@ -601,6 +612,7 @@ static void render_gui(GuiState& state)
     if (ImGui::Button("Clear Log")) {
         std::lock_guard<std::mutex> lock(state.mutex);
         state.log.clear();
+        state.last_progress_log_line.clear();
         state.progress = 0;
         state.status = "idle";
         state.error = false;

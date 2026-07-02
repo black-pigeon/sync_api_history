@@ -45,7 +45,14 @@ need_tool tar
 need_tool wc
 
 tmpdir="$(mktemp -d /tmp/e200-fw-update.XXXXXX)"
-cleanup() { rm -rf "$tmpdir"; }
+sd_mnt=""
+mounted_here=0
+cleanup() {
+	if [ "$mounted_here" -eq 1 ] && [ -n "$sd_mnt" ]; then
+		umount "$sd_mnt" 2>/dev/null || true
+	fi
+	rm -rf "$tmpdir"
+}
 trap cleanup EXIT
 
 payload="$tmpdir/payload.tar.gz"
@@ -88,32 +95,58 @@ verify_file() {
 	[ "$expected_sha" = "$actual_sha" ] || { echo "$name sha256 mismatch" >&2; exit 2; }
 }
 
+manifest_files() {
+	awk -F= '/^file\..*\.size=/ {
+		name = $1
+		sub(/^file\./, "", name)
+		sub(/\.size$/, "", name)
+		print name
+	}' "$manifest"
+}
+
 for f in BOOT.BIN uEnv.txt zImage devicetree.dtb rootfs.cpio.gz; do
+	verify_file "$f"
+done
+for f in $(manifest_files); do
 	verify_file "$f"
 done
 
 boot_dev="$DEFAULT_BOOT_PARTITION"
 [ -b "$boot_dev" ] || { echo "Missing SD boot partition: $boot_dev" >&2; exit 2; }
 
-tmp_mount="/mnt/e200-sd-boot"
-mounted_here=0
-if ! awk -v dev="$boot_dev" '$1 == dev { exit 0 } END { exit 1 }' /proc/mounts; then
-	mkdir -p "$tmp_mount"
-	mount -t vfat "$boot_dev" "$tmp_mount"
+mountpoint_for_dev() {
+	dev="$1"
+	awk -v dev="$dev" '$1 == dev { print $2; exit }' /proc/mounts
+}
+
+sd_mnt="$(mountpoint_for_dev "$boot_dev")"
+if [ -z "$sd_mnt" ]; then
+	sd_mnt="/mnt/e200-sd-boot"
+	mkdir -p "$sd_mnt"
+	echo "Mounting $boot_dev on $sd_mnt"
+	mount -t vfat "$boot_dev" "$sd_mnt"
 	mounted_here=1
-else
-	tmp_mount="$(awk -v dev="$boot_dev" '$1 == dev { print $2; exit }' /proc/mounts)"
 fi
 
-for f in BOOT.BIN uEnv.txt zImage devicetree.dtb rootfs.cpio.gz; do
-	cp "$tmpdir/payload/files/$f" "$tmp_mount/$f.tmp"
+echo "This will update E200 SD BOOT partition:"
+echo "  $boot_dev -> $sd_mnt"
+echo "Verifying streamed payload complete"
+sync
+
+for f in $(manifest_files); do
+	src="$tmpdir/payload/files/$f"
+	dst="$sd_mnt/$f"
+	echo "Writing $f"
+	cp "$src" "$dst.tmp"
 	sync
-	mv "$tmp_mount/$f.tmp" "$tmp_mount/$f"
+	mv "$dst.tmp" "$dst"
 done
 sync
 
 if [ "$mounted_here" -eq 1 ]; then
-	umount "$tmp_mount"
+	echo "Unmounting $sd_mnt"
+	umount "$sd_mnt"
+	mounted_here=0
 fi
 
 echo "E200 firmware update complete."
