@@ -43,8 +43,8 @@
 		input 	wire 				dma_tready 		,
 		output 	wire 				dma_tvalid		,
 		output 	wire 				dma_tlast		,
-		output 	wire 	[31:0]		dma_tdata		,
-		output 	wire 	[3:0]		dma_tkeep		,
+		output 	wire 	[63:0]		dma_tdata		,
+		output 	wire 	[7:0]		dma_tkeep		,
 
 		input 	wire 	[31:0]		dma_block_size	,
 		output 	reg 	[31:0]		transfered_len  ,
@@ -195,7 +195,7 @@
 	parameter log2_fifo_words = 9;
 	parameter fifo_pre_threshold = C_M_AXI_BURST_LEN-2;
 	parameter fifo_post_threshold = C_M_AXI_BURST_LEN;
-	parameter FIFO_DATA_WIDTH = 32;
+	parameter FIFO_DATA_WIDTH = C_M_AXI_DATA_WIDTH;
 	localparam FIFO_PRE_WR_DEPTH = 1 << log2_fifo_words;
 	localparam FIFO_PRE_RD_DEPTH = FIFO_PRE_WR_DEPTH*FIFO_DATA_WIDTH/C_M_AXI_DATA_WIDTH;
 	localparam FIFO_PRE_RD_DATA_COUNT_WIDTH = clogb2(FIFO_PRE_WR_DEPTH*FIFO_DATA_WIDTH/C_M_AXI_DATA_WIDTH)+1;
@@ -318,10 +318,28 @@
 	wire 			fifo_post_wr_rst_busy;
 	wire 			fifo_post_rd_rst_busy;
 
+	reg             tx_pack_half_valid;
+	reg [31:0]      tx_pack_first_word;
+	wire            tx_to_ram_fire;
 
-	assign fifo_pre_wr_en = cyclic_mode_en ? tx_to_ram_tvalid & tx_to_ram_tready : 1'b0;
 	assign tx_to_ram_tready = ~fifo_pre_full;
-	assign fifo_pre_din = tx_to_ram_tdata;
+	assign tx_to_ram_fire = cyclic_mode_en ? tx_to_ram_tvalid & tx_to_ram_tready : 1'b0;
+	assign fifo_pre_wr_en = tx_to_ram_fire & tx_pack_half_valid;
+	assign fifo_pre_din = {tx_to_ram_tdata, tx_pack_first_word};
+
+	always @(posedge radio_clk) begin
+		if (radio_rst || ~cyclic_mode_en) begin
+			tx_pack_half_valid <= 1'b0;
+			tx_pack_first_word <= 32'd0;
+		end else if (tx_to_ram_fire) begin
+			if (tx_pack_half_valid) begin
+				tx_pack_half_valid <= 1'b0;
+			end else begin
+				tx_pack_half_valid <= 1'b1;
+				tx_pack_first_word <= tx_to_ram_tdata;
+			end
+		end
+	end
 
 
 	sample_buffer_data_fifo fifo_pre (
@@ -613,40 +631,39 @@
 		.rd_rst_busy(fifo_post_rd_rst_busy)      // output wire rd_rst_busy
 	);
 
-	wire 	first_channel_last;
+	wire    dma_axis_fire;
 
-	assign dma_tdata = first_channel_last ? 32'h55aa_aa55 : fifo_post_dout;
+	assign dma_tdata = fifo_post_dout;
 	assign dma_tvalid = ~fifo_post_empty;
-    assign dma_tkeep = dma_tvalid ? 4'hF : 4'h0;
-    assign fifo_post_rd_en = dma_tvalid & dma_tready;
-    assign dma_tlast = dma_tvalid && dma_tready && (cnt_dma_burst == dma_block_size -'d4);
+    assign dma_tkeep = dma_tvalid ? 8'hFF : 8'h00;
+    assign dma_axis_fire = dma_tvalid & dma_tready;
+    assign fifo_post_rd_en = dma_axis_fire;
+    assign dma_tlast = dma_axis_fire && (cnt_dma_burst == dma_block_size -'d8);
 
     always @(posedge dma_clk ) begin
         if (M_AXI_ARESETN==1'b0) begin
             cnt_bytes_out <= 'd0;
-        end else if (dma_tvalid && dma_tready && (cnt_bytes_out == cyclic_length_ff2 -'d4)) begin
+        end else if (dma_axis_fire && (cnt_bytes_out == cyclic_length_ff2 -'d8)) begin
             cnt_bytes_out <= 'd0;
-        end else if (dma_tvalid & dma_tready )  begin
-            cnt_bytes_out <=  cnt_bytes_out + 'd4;
+        end else if (dma_axis_fire)  begin
+            cnt_bytes_out <=  cnt_bytes_out + 'd8;
         end
     end
 
     always @(posedge dma_clk ) begin
         if (M_AXI_ARESETN==1'b0) begin
             cnt_dma_burst <= 'd0;
-        end else if (dma_tvalid && dma_tready && (cnt_dma_burst == dma_block_size -'d4)) begin
+        end else if (dma_axis_fire && (cnt_dma_burst == dma_block_size -'d8)) begin
             cnt_dma_burst <= 'd0;
-        end else if (dma_tvalid & dma_tready )  begin
-            cnt_dma_burst <=  cnt_dma_burst + 'd4;
+        end else if (dma_axis_fire)  begin
+            cnt_dma_burst <=  cnt_dma_burst + 'd8;
         end
     end
-	
-	assign first_channel_last = dma_tvalid && dma_tready && (cnt_bytes_out == 'd60);
 	                                                                                                            
 	always @(posedge dma_clk ) begin
         if (M_AXI_ARESETN==1'b0) begin
             dram_is_empty <= 1'b1;
-        end else if (dma_tvalid && dma_tready && (cnt_bytes_out == cyclic_length_ff2 -'d4)) begin
+        end else if (dma_axis_fire && (cnt_bytes_out == cyclic_length_ff2 -'d8)) begin
             dram_is_empty <= 1'b1;
         end else if (state != IDLE )  begin
             dram_is_empty <=  1'b0;
@@ -660,8 +677,8 @@
 	always @(posedge dma_clk ) begin
         if (M_AXI_ARESETN==1'b0) begin
             transfered_len <= 'd0;
-        end else if (dma_tvalid && dma_tready && (cnt_dma_burst == dma_block_size -'d4)) begin
-            transfered_len <= cnt_bytes_out + 'd4;
+        end else if (dma_axis_fire && (cnt_dma_burst == dma_block_size -'d8)) begin
+            transfered_len <= cnt_bytes_out + 'd8;
         end
     end
 

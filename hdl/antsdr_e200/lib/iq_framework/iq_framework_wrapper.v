@@ -42,6 +42,7 @@ module iq_framework_wrapper(
     input   wire            mode_exit_b                     ,
     input   wire            stream_start_b                  ,
     input   wire            rx_packet_pause_b               ,
+    input   wire            dma_mode_b                      ,
     input   wire    [7:0]   channel_enable_b                ,
     input   wire    [15:0]  dma_s2mm_pkt_per_burst_b        ,
     input   wire    [31:0]  tx_samples_per_packet_b         , // how many samples one packet have, for all the modes
@@ -61,6 +62,13 @@ module iq_framework_wrapper(
     output  wire            user_bus_rx_tlast       ,
     input   wire            user_bus_rx_tready      ,
     output  wire            user_bus_rx_tvalid      ,
+
+    // RX for internal AXI DMA port
+    output  wire [63:0]     user_bus_dma_rx_tdata   ,
+    output  wire [7:0]      user_bus_dma_rx_tkeep   ,
+    output  wire            user_bus_dma_rx_tlast   ,
+    input   wire            user_bus_dma_rx_tready  ,
+    output  wire            user_bus_dma_rx_tvalid  ,
 
     // TX for DMA port
     input   wire [63:0]     user_bus_tx_tdata       ,
@@ -114,6 +122,15 @@ module iq_framework_wrapper(
     wire            rx_cpack_bus_valid              ;
     wire            rx_cpack_bus_ready              ;
     wire            rx_framer_cpack_ready           ;
+    wire            rx_dma_framer_cpack_ready       ;
+    wire            rx_uoe_tvalid                   ;
+    wire    [63:0]  rx_uoe_tdata                    ;
+    wire            rx_uoe_tlast                    ;
+    wire            rx_uoe_tready                   ;
+    wire            rx_dma_tvalid                   ;
+    wire    [63:0]  rx_dma_tdata                    ;
+    wire            rx_dma_tlast                    ;
+    wire            rx_dma_tready                   ;
 
     wire            tx_tvalid                       ;
     wire    [63:0]  tx_tdata                        ;
@@ -185,6 +202,7 @@ module iq_framework_wrapper(
     reg             mode_exit_ub_dd0            ;
     reg             stream_start_ub_dd0         ;
     reg             rx_packet_pause_ub_dd0      ;
+    reg             dma_mode_ub_dd0             ;
     reg     [15:0]  dma_s2mm_pkt_per_burst_ub_dd0;
 
     reg     [31:0]  rx_sample_bytes_ub_dd1      ;
@@ -198,6 +216,7 @@ module iq_framework_wrapper(
     reg             mode_exit_ub_dd1            ;
     reg             stream_start_ub_dd1         ;
     reg             rx_packet_pause_ub_dd1      ;
+    reg             dma_mode_ub_dd1             ;
     reg     [15:0]  dma_s2mm_pkt_per_burst_ub_dd1;
 
     wire    [31:0]  rx_sample_bytes_ub          ;
@@ -211,6 +230,7 @@ module iq_framework_wrapper(
     wire            mode_exit_ub                ;
     wire            stream_start_ub             ;
     wire            rx_packet_pause_ub          ;
+    wire            dma_mode_ub                 ;
     wire    [15:0]  dma_s2mm_pkt_per_burst_ub   ;
 
     reg [1:0]       get_current_vita_time_b_dd;
@@ -312,6 +332,7 @@ module iq_framework_wrapper(
         mode_exit_ub_dd0 <= mode_exit_b;
         stream_start_ub_dd0 <= stream_start_b;
         rx_packet_pause_ub_dd0 <= rx_packet_pause_b;
+        dma_mode_ub_dd0 <= dma_mode_b;
         channel_enable_ub_dd0 <= channel_enable_b;
         dma_s2mm_pkt_per_burst_ub_dd0 <= dma_s2mm_pkt_per_burst_b;
 
@@ -325,6 +346,7 @@ module iq_framework_wrapper(
         mode_exit_ub_dd1 <= mode_exit_ub_dd0;
         stream_start_ub_dd1 <= stream_start_ub_dd0;
         rx_packet_pause_ub_dd1 <= rx_packet_pause_ub_dd0;
+        dma_mode_ub_dd1 <= dma_mode_ub_dd0;
         channel_enable_ub_dd1 <= channel_enable_ub_dd0;
         dma_s2mm_pkt_per_burst_ub_dd1 <= dma_s2mm_pkt_per_burst_ub_dd0;
     end
@@ -339,6 +361,7 @@ module iq_framework_wrapper(
     assign mode_exit_ub = (~mode_exit_ub_dd1 & mode_exit_ub_dd0);
     assign stream_start_ub = stream_start_ub_dd1;
     assign rx_packet_pause_ub = rx_packet_pause_ub_dd1;
+    assign dma_mode_ub = dma_mode_ub_dd1;
     assign channel_enable_ub = channel_enable_ub_dd1;
     assign dma_s2mm_pkt_per_burst_ub = dma_s2mm_pkt_per_burst_ub_dd1;
 
@@ -416,10 +439,10 @@ module iq_framework_wrapper(
 
     rx_framer_v2 u_custom_rx_framer(
         .clk                            ( user_bus_clk                  ),
-        .rst                            ( user_bus_rst | clear          ),
+        .rst                            ( user_bus_rst | clear | dma_mode_ub),
         .vita_time_cpack                ( rx_cpack_bus_data[127:64]     ),
         .cpack_data                     ( rx_cpack_bus_data[63:0]       ),
-        .cpack_valid                    ( rx_cpack_bus_valid            ),
+        .cpack_valid                    ( rx_cpack_bus_valid & ~dma_mode_ub),
         .cpack_ready                    ( rx_framer_cpack_ready         ),
         .channel_enable                 ( channel_enable_ub             ),
         .rx_mode                        ( rx_mode_ub                    ),
@@ -433,22 +456,53 @@ module iq_framework_wrapper(
         .packet_pause                   ( rx_packet_pause_ub            ),
         .rx_sample_bytes                ( rx_sample_bytes_ub            ),
         .max_sample_bytes_per_packet    ( max_sample_bytes_per_packet_ub),
-        .rx_tvalid                      ( rx_tvalid                     ),
-        .rx_tdata                       ( rx_tdata                      ),
-        .rx_tlast                       ( rx_tlast                      ),
-        .rx_tready                      ( rx_tready                     )
+        .rx_tvalid                      ( rx_uoe_tvalid                 ),
+        .rx_tdata                       ( rx_uoe_tdata                  ),
+        .rx_tlast                       ( rx_uoe_tlast                  ),
+        .rx_tready                      ( rx_uoe_tready                 )
     );
-    assign rx_cpack_bus_ready = rx_framer_cpack_ready;
+
+    rx_dma_framer u_custom_rx_dma_framer(
+        .clk                            ( user_bus_clk                  ),
+        .rst                            ( user_bus_rst | clear | ~dma_mode_ub),
+        .vita_time_cpack                ( rx_cpack_bus_data[127:64]     ),
+        .cpack_data                     ( rx_cpack_bus_data[63:0]       ),
+        .cpack_valid                    ( rx_cpack_bus_valid & dma_mode_ub),
+        .cpack_ready                    ( rx_dma_framer_cpack_ready     ),
+        .channel_enable                 ( channel_enable_ub             ),
+        .rx_mode                        ( rx_mode_ub                    ),
+        .rx_mode_strobe                 ( rx_mode_strobe_ub             ),
+        .mode_exit                      ( mode_exit_ub                  ),
+        .stream_start                   ( stream_start_ub               ),
+        .rx_sync_timestamp              ( rx_sync_timestamp_ub          ),
+        .rx_sync_timestamp_strobe       ( rx_sync_timestamp_strobe_ub   ),
+        .capture_one_block              ( capture_one_block_ub          ),
+        .rx_sample_bytes                ( rx_sample_bytes_ub            ),
+        .max_sample_bytes_per_packet    ( max_sample_bytes_per_packet_ub),
+        .dma_s2mm_pkt_per_burst         ( dma_s2mm_pkt_per_burst_ub     ),
+        .packet_pause                   ( rx_packet_pause_ub            ),
+        .rx_tvalid                      ( rx_dma_tvalid                 ),
+        .rx_tdata                       ( rx_dma_tdata                  ),
+        .rx_tlast                       ( rx_dma_tlast                  ),
+        .rx_tready                      ( rx_dma_tready                 )
+    );
+    assign rx_cpack_bus_ready = dma_mode_ub ? rx_dma_framer_cpack_ready : rx_framer_cpack_ready;
 
 
     //====================================================
     // rx data cross clock domain
     //====================================================
-    assign rx_tready = user_bus_rx_tready;
-    assign user_bus_rx_tvalid = rx_tvalid;
-    assign user_bus_rx_tdata = rx_tdata;
-    assign user_bus_rx_tlast = rx_tlast;
-    assign user_bus_rx_tkeep = rx_tvalid ? 8'hFF : 8'd0;
+    assign rx_uoe_tready = user_bus_rx_tready;
+    assign user_bus_rx_tvalid = rx_uoe_tvalid;
+    assign user_bus_rx_tdata = rx_uoe_tdata;
+    assign user_bus_rx_tlast = rx_uoe_tlast;
+    assign user_bus_rx_tkeep = rx_uoe_tvalid ? 8'hFF : 8'd0;
+
+    assign rx_dma_tready = user_bus_dma_rx_tready;
+    assign user_bus_dma_rx_tvalid = rx_dma_tvalid;
+    assign user_bus_dma_rx_tdata = rx_dma_tdata;
+    assign user_bus_dma_rx_tlast = rx_dma_tlast;
+    assign user_bus_dma_rx_tkeep = rx_dma_tvalid ? 8'hFF : 8'd0;
 
 
     //====================================================

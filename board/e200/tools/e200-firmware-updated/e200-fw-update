@@ -9,15 +9,17 @@ frm_file=""
 mode="sd"
 yes=0
 reboot_after=0
+boot_dev="${E200_BOOT_PARTITION:-$DEFAULT_BOOT_PARTITION}"
 
 usage() {
-	echo "Usage: $0 --file <e200-sd.frm> [--mode sd] [--yes] [--reboot]" >&2
+	echo "Usage: $0 --file <e200-sd.frm> [--mode sd] [--boot-partition DEV] [--yes] [--reboot]" >&2
 }
 
 while [ "$#" -gt 0 ]; do
 	case "$1" in
 		--file) frm_file="${2:-}"; shift 2 ;;
 		--mode) mode="${2:-}"; shift 2 ;;
+		--boot-partition) boot_dev="${2:-}"; shift 2 ;;
 		--yes) yes=1; shift ;;
 		--reboot) reboot_after=1; shift ;;
 		-h|--help) usage; exit 0 ;;
@@ -111,7 +113,6 @@ for f in $(manifest_files); do
 	verify_file "$f"
 done
 
-boot_dev="$DEFAULT_BOOT_PARTITION"
 [ -b "$boot_dev" ] || { echo "Missing SD boot partition: $boot_dev" >&2; exit 2; }
 
 mountpoint_for_dev() {
@@ -136,10 +137,18 @@ sync
 for f in $(manifest_files); do
 	src="$tmpdir/payload/files/$f"
 	dst="$sd_mnt/$f"
+	expected_sha="$(manifest_get "file.$f.sha256")"
 	echo "Writing $f"
 	cp "$src" "$dst.tmp"
 	sync
 	mv "$dst.tmp" "$dst"
+	sync
+	actual_sha="$(sha256sum "$dst" | awk '{print $1}')"
+	[ "$expected_sha" = "$actual_sha" ] || {
+		echo "$f written sha256 mismatch on $boot_dev" >&2
+		exit 2
+	}
+	echo "Verified $f"
 done
 sync
 

@@ -37,8 +37,8 @@ module axi_replay_sample_v1_0_M00_AXI #
 	output 	wire 				dma_tready 		,
 	input 	wire 				dma_tvalid		,
 	input 	wire 				dma_tlast		,
-	input 	wire 	[31:0]		dma_tdata		,
-	input 	wire 	[3:0]		dma_tkeep		,
+	input 	wire 	[63:0]		dma_tdata		,
+	input 	wire 	[7:0]		dma_tkeep		,
 
 
 	input	wire 				radio_clk 			,
@@ -198,7 +198,7 @@ parameter log2_ram_size_addr = 26;
 parameter log2_fifo_words = 9;
 parameter fifo_pre_threshold = C_M_AXI_BURST_LEN-2;
 parameter fifo_post_threshold = C_M_AXI_BURST_LEN;
-parameter FIFO_DATA_WIDTH = 32;
+parameter FIFO_DATA_WIDTH = C_M_AXI_DATA_WIDTH;
 localparam FIFO_PRE_WR_DEPTH = 1 << log2_fifo_words;
 localparam FIFO_PRE_RD_DEPTH = FIFO_PRE_WR_DEPTH*FIFO_DATA_WIDTH/C_M_AXI_DATA_WIDTH;
 localparam FIFO_PRE_RD_DATA_COUNT_WIDTH = clogb2(FIFO_PRE_WR_DEPTH*FIFO_DATA_WIDTH/C_M_AXI_DATA_WIDTH)+1;
@@ -321,18 +321,20 @@ wire 			fifo_pre_rd_rst_busy;
 wire 			fifo_post_wr_rst_busy;
 wire 			fifo_post_rd_rst_busy;
 
+wire            dma_axis_fire;
 
-assign fifo_pre_wr_en = cyclic_mode_en ? dma_tvalid & dma_tready : 1'b0;
 assign dma_tready = ~fifo_pre_full;
+assign dma_axis_fire = cyclic_mode_en ? dma_tvalid & dma_tready : 1'b0;
+assign fifo_pre_wr_en = dma_axis_fire;
 assign fifo_pre_din = dma_tdata;
 
 
-// The DMA stream is 32-bit cs16 samples: {I[15:0], Q[15:0]}.
+// The DMA stream is 64-bit and carries two cs16 samples per beat.
 replay_pre_fifo fifo_pre (
 	.rst(~M_AXI_ARESETN),                      // input wire rst
 	.wr_clk(dma_clk),                // input wire wr_clk
 	.rd_clk(M_AXI_ACLK),                // input wire rd_clk
-	.din(fifo_pre_din[31:0]),                      // input wire [31 : 0] din
+	.din(fifo_pre_din),                      // input wire [63 : 0] din
 	.wr_en(fifo_pre_wr_en),                  // input wire wr_en
 	.rd_en(fifo_pre_rd_en),                  // input wire rd_en
 	.dout(fifo_pre_dout),                    // output wire [31 : 0] dout
@@ -630,10 +632,29 @@ replay_post_fifo fifo_post (
 	.rd_rst_busy(fifo_post_rd_rst_busy)      // output wire rd_rst_busy
 );
 
-assign tx_cyclic_valid = (state == CYCLIC_TX) && ~fifo_post_empty;
-assign tx_cyclic_i = fifo_post_dout[15:0];
-assign tx_cyclic_q = fifo_post_dout[31:16];
-assign fifo_post_rd_en = tx_cyclic_valid;
+reg             tx_unpack_half_valid;
+reg [31:0]      tx_unpack_high_word;
+wire [31:0]     tx_unpack_word;
+
+assign tx_cyclic_valid = (state == CYCLIC_TX) && (tx_unpack_half_valid || ~fifo_post_empty);
+assign tx_unpack_word = tx_unpack_half_valid ? tx_unpack_high_word : fifo_post_dout[31:0];
+assign tx_cyclic_i = tx_unpack_word[15:0];
+assign tx_cyclic_q = tx_unpack_word[31:16];
+assign fifo_post_rd_en = tx_cyclic_valid & ~tx_unpack_half_valid;
+
+always @(posedge radio_clk) begin
+	if (radio_rst || state != CYCLIC_TX) begin
+		tx_unpack_half_valid <= 1'b0;
+		tx_unpack_high_word <= 32'd0;
+	end else if (tx_cyclic_valid) begin
+		if (tx_unpack_half_valid) begin
+			tx_unpack_half_valid <= 1'b0;
+		end else begin
+			tx_unpack_half_valid <= 1'b1;
+			tx_unpack_high_word <= fifo_post_dout[63:32];
+		end
+	end
+end
 
 assign transfered_len = rd_ram_addr;
 

@@ -13,7 +13,7 @@
 		parameter integer C_M00_AXI_BURST_LEN	= 16,
 		parameter integer C_M00_AXI_ID_WIDTH	= 1,
 		parameter integer C_M00_AXI_ADDR_WIDTH	= 32,
-		parameter integer C_M00_AXI_DATA_WIDTH	= 32,
+		parameter integer C_M00_AXI_DATA_WIDTH	= 64,
 		parameter integer C_M00_AXI_AWUSER_WIDTH	= 0,
 		parameter integer C_M00_AXI_ARUSER_WIDTH	= 0,
 		parameter integer C_M00_AXI_WUSER_WIDTH	= 0,
@@ -38,8 +38,8 @@
 		input 	wire 				dma_rst_n 	,
 		input 	wire 				dma_tready 	,
 		output 	wire 				dma_tvalid	,
-		output 	wire 	[31:0]		dma_tdata	,
-		output 	wire 	[3:0]		dma_tkeep	,
+		output 	wire 	[63:0]		dma_tdata	,
+		output 	wire 	[7:0]		dma_tkeep	,
 		output 	wire 				dma_tlast	,
 
 		// User ports ends

@@ -1,0 +1,358 @@
+`default_nettype none
+`timescale 1 ns / 1 ps
+
+module rx_dma_framer #(
+    parameter [31:0] MAX_DMA_TRANSFER_BYTES = 32'd4194304
+) (
+    input   wire            clk,
+    input   wire            rst,
+    input   wire    [63:0]  vita_time_cpack,
+    input   wire    [63:0]  cpack_data,
+    input   wire            cpack_valid,
+    output  wire            cpack_ready,
+    input   wire    [7:0]   channel_enable,
+    input   wire    [1:0]   rx_mode,
+    input   wire            rx_mode_strobe,
+    input   wire            mode_exit,
+    input   wire            stream_start,
+    input   wire    [63:0]  rx_sync_timestamp,
+    input   wire            rx_sync_timestamp_strobe,
+    input   wire            capture_one_block,
+    input   wire    [31:0]  rx_sample_bytes,
+    input   wire    [31:0]  max_sample_bytes_per_packet,
+    input   wire    [15:0]  dma_s2mm_pkt_per_burst,
+    input   wire            packet_pause,
+    output  wire            rx_tvalid,
+    output  wire    [63:0]  rx_tdata,
+    output  wire            rx_tlast,
+    input   wire            rx_tready
+);
+    localparam BYTES_PER_WORD = 8;
+    localparam [31:0] MAX_DMA_PAYLOAD_BYTES = MAX_DMA_TRANSFER_BYTES - 32'd16;
+    localparam [10:0] DATA_RESUME_LEVEL = 11'd512;
+    localparam [5:0]  META_RESUME_LEVEL = 6'd8;
+
+    wire request_active;
+    wire request_start;
+    wire request_done;
+    reg request_abort = 1'b0;
+    wire [1:0] current_mode;
+    wire mode_idle;
+    wire stream_repeat;
+    wire [63:0] timestamp_step;
+
+    wire packet_last_word;
+    wire request_last_word;
+    wire [31:0] current_packet_payload_bytes;
+    wire [31:0] sample_left_in_bytes;
+    wire [31:0] packet_count_in_bytes;
+
+    reg packet_open = 1'b0;
+    reg [15:0] rx_seq = 16'd0;
+
+    wire [63:0] header_word;
+    wire [31:0] packet_length_in_bytes = current_packet_payload_bytes + 32'd16;
+
+    wire head_full;
+    wire head_almost_full;
+    wire head_empty;
+    wire [5:0] head_usedw;
+    wire time_full;
+    wire time_almost_full;
+    wire time_empty;
+    wire [5:0] time_usedw;
+    wire data_full;
+    wire data_almost_full;
+    wire data_empty;
+    wire [10:0] data_usedw;
+
+    wire [63:0] head_fifo_data;
+    wire [63:0] time_fifo_data;
+    wire [65:0] data_fifo_data;
+    wire head_fifo_rd;
+    wire time_fifo_rd;
+    wire data_fifo_rd;
+
+    reg [63:0] expected_next_timestamp = 64'd0;
+    reg packet_timestamp_valid = 1'b0;
+    reg start_clear = 1'b0;
+    reg request_start_after_clear = 1'b0;
+    reg packet_gap_active = 1'b0;
+
+    wire config_valid = (rx_sample_bytes != 32'd0) &&
+                        (rx_sample_bytes[2:0] == 3'd0);
+    wire soft_fifo_pressure = head_almost_full || time_almost_full || data_almost_full;
+    wire hard_fifo_full = head_full || time_full || data_full;
+    wire clear_request = mode_exit || hard_fifo_full;
+    wire upstream_clear = clear_request || start_clear;
+    wire stream_empty_restart = stream_repeat && request_active && config_valid && !request_start &&
+                                !packet_open && !start_clear && !request_start_after_clear &&
+                                (sample_left_in_bytes == 32'd0);
+    wire counter_request_start = request_start_after_clear || stream_empty_restart;
+    wire request_has_bytes = config_valid &&
+                             (counter_request_start ? (rx_sample_bytes != 32'd0) : (sample_left_in_bytes != 32'd0));
+    wire packet_start_blocked = request_active && request_has_bytes && !packet_open &&
+                                cpack_valid && !mode_exit && packet_gap_active;
+    wire packet_start_pressure = !packet_open && (soft_fifo_pressure || packet_pause);
+    wire packet_gap_resume = !packet_open && !packet_pause && !soft_fifo_pressure && !hard_fifo_full &&
+                             (data_usedw <= DATA_RESUME_LEVEL) &&
+                             (head_usedw <= META_RESUME_LEVEL) &&
+                             (time_usedw <= META_RESUME_LEVEL);
+    wire payload_candidate = request_active && request_has_bytes &&
+                             cpack_valid && !mode_exit && !start_clear && !packet_start_pressure && !hard_fifo_full &&
+                             (packet_open || !packet_gap_active);
+    wire timestamp_gap = payload_candidate && packet_open && packet_timestamp_valid &&
+                         (vita_time_cpack != expected_next_timestamp);
+    wire payload_accept = payload_candidate && !timestamp_gap;
+    wire payload_starts_packet = payload_accept && !packet_open;
+    wire payload_ends_packet = payload_accept && packet_last_word;
+    wire payload_ends_request = payload_accept && request_last_word;
+    wire start_pressure_abort = request_active && !stream_repeat && !packet_open &&
+                                cpack_valid && config_valid &&
+                                (soft_fifo_pressure || hard_fifo_full);
+    wire invalid_config_abort = request_active && !config_valid;
+    wire abort_close_packet = packet_open && !data_full &&
+                              (mode_exit || timestamp_gap);
+    wire request_abort_next = abort_close_packet || clear_request ||
+                              start_pressure_abort || invalid_config_abort;
+
+    wire head_wr = payload_starts_packet;
+    wire time_wr = payload_starts_packet;
+    wire data_wr = payload_accept || abort_close_packet;
+    wire data_tlast = abort_close_packet ? 1'b1 : payload_ends_packet;
+    wire data_terror = abort_close_packet;
+    wire [63:0] data_payload = abort_close_packet ? 64'd0 : cpack_data;
+
+    wire [2:0] mode_fsm_state;
+
+    assign request_done = payload_ends_request;
+    assign stream_repeat = (current_mode == 2'd1);
+    assign timestamp_step = (channel_enable == 8'd1) ? 64'd2 :
+                            (channel_enable == 8'd3) ? 64'd1 : 64'd1;
+    assign cpack_ready = !request_active || payload_accept || packet_start_blocked ||
+                         mode_exit || request_abort_next;
+
+    rx_mode_fsm u_mode_fsm (
+        .clk(clk),
+        .rst(rst),
+        .rx_mode(rx_mode),
+        .rx_mode_strobe(rx_mode_strobe),
+        .mode_exit(mode_exit),
+        .stream_start(stream_start),
+        .capture_one_block(capture_one_block),
+        .vita_time_cpack(vita_time_cpack),
+        .rx_sync_timestamp(rx_sync_timestamp),
+        .rx_sync_timestamp_strobe(rx_sync_timestamp_strobe),
+        .request_done(request_done),
+        .request_abort(request_abort),
+        .request_active(request_active),
+        .request_start(request_start),
+        .current_mode(current_mode),
+        .mode_idle(mode_idle),
+        .debug_state(mode_fsm_state)
+    );
+
+    rx_packet_counter #(
+        .BYTES_PER_WORD(BYTES_PER_WORD),
+        .MAX_SAMPLE_BYTES_PER_PACKET(MAX_DMA_PAYLOAD_BYTES)
+    ) u_packet_counter (
+        .clk(clk),
+        .rst(rst),
+        .request_start(counter_request_start),
+        .repeat_request(stream_repeat),
+        .mode_exit(mode_exit),
+        .request_abort(request_abort),
+        .payload_accept(payload_accept),
+        .rx_sample_bytes(rx_sample_bytes),
+        .max_sample_bytes_per_packet(MAX_DMA_PAYLOAD_BYTES),
+        .packet_last_word(packet_last_word),
+        .request_last_word(request_last_word),
+        .current_packet_payload_bytes(current_packet_payload_bytes),
+        .sample_left_in_bytes(sample_left_in_bytes),
+        .packet_count_in_bytes(packet_count_in_bytes)
+    );
+
+    rx_header_gen u_header_gen (
+        .seq(rx_seq),
+        .packet_length_in_bytes(packet_length_in_bytes),
+        .header(header_word)
+    );
+
+    rx_framer_fifo64 u_head_fifo (
+        .clk(clk),
+        .rst(rst),
+        .clear(upstream_clear),
+        .wr_en(head_wr),
+        .wr_data(header_word),
+        .rd_en(head_fifo_rd),
+        .rd_data(head_fifo_data),
+        .full(head_full),
+        .almost_full(head_almost_full),
+        .empty(head_empty),
+        .usedw(head_usedw)
+    );
+
+    rx_framer_fifo64 u_time_fifo (
+        .clk(clk),
+        .rst(rst),
+        .clear(upstream_clear),
+        .wr_en(time_wr),
+        .wr_data(vita_time_cpack),
+        .rd_en(time_fifo_rd),
+        .rd_data(time_fifo_data),
+        .full(time_full),
+        .almost_full(time_almost_full),
+        .empty(time_empty),
+        .usedw(time_usedw)
+    );
+
+    rx_framer_fifo66 u_data_fifo (
+        .clk(clk),
+        .rst(rst),
+        .clear(upstream_clear),
+        .wr_en(data_wr),
+        .wr_data({data_terror, data_tlast, data_payload}),
+        .rd_en(data_fifo_rd),
+        .rd_data(data_fifo_data),
+        .full(data_full),
+        .almost_full(data_almost_full),
+        .empty(data_empty),
+        .usedw(data_usedw)
+    );
+
+    rx_axis_packet_assembler u_assembler (
+        .clk(clk),
+        .rst(rst),
+        .clear(upstream_clear),
+        .head_fifo_data(head_fifo_data),
+        .head_fifo_empty(head_empty),
+        .head_fifo_rd(head_fifo_rd),
+        .time_fifo_data(time_fifo_data),
+        .time_fifo_empty(time_empty),
+        .time_fifo_rd(time_fifo_rd),
+        .data_fifo_data(data_fifo_data),
+        .data_fifo_empty(data_empty),
+        .data_fifo_rd(data_fifo_rd),
+        .m_tdata(rx_tdata),
+        .m_tvalid(rx_tvalid),
+        .m_tlast(rx_tlast),
+        .m_terror(),
+        .m_tready(rx_tready)
+    );
+
+    always @(posedge clk) begin
+        if (rst || upstream_clear) begin
+            packet_open <= 1'b0;
+        end else if (abort_close_packet) begin
+            packet_open <= 1'b0;
+        end else if (payload_accept) begin
+            packet_open <= !payload_ends_packet;
+        end
+    end
+
+    always @(posedge clk) begin
+        if (rst || upstream_clear || abort_close_packet) begin
+            expected_next_timestamp <= 64'd0;
+            packet_timestamp_valid <= 1'b0;
+        end else if (payload_accept) begin
+            expected_next_timestamp <= vita_time_cpack + timestamp_step;
+            packet_timestamp_valid <= !payload_ends_packet;
+        end
+    end
+
+    always @(posedge clk) begin
+        if (rst || mode_idle) begin
+            rx_seq <= 16'd0;
+        end else if (payload_ends_packet) begin
+            rx_seq <= rx_seq + 1'b1;
+        end
+    end
+
+    always @(posedge clk) begin
+        if (rst || upstream_clear) begin
+            packet_gap_active <= 1'b0;
+        end else if ((payload_ends_packet || abort_close_packet) &&
+                     (packet_pause || soft_fifo_pressure || hard_fifo_full)) begin
+            packet_gap_active <= 1'b1;
+        end else if (!packet_open && packet_start_pressure) begin
+            packet_gap_active <= 1'b1;
+        end else if (packet_gap_active && packet_gap_resume) begin
+            packet_gap_active <= 1'b0;
+        end
+    end
+
+    always @(posedge clk) begin
+        if (rst || mode_exit) begin
+            start_clear <= 1'b0;
+            request_start_after_clear <= 1'b0;
+        end else begin
+            start_clear <= request_start;
+            request_start_after_clear <= start_clear;
+        end
+    end
+
+    always @(posedge clk) begin
+        if (rst || mode_exit || start_clear) begin
+            request_abort <= 1'b0;
+        end else begin
+            request_abort <= request_abort_next;
+        end
+    end
+
+    wire unused_channel_enable = |channel_enable;
+    wire unused_max_packet = |max_sample_bytes_per_packet;
+    wire unused_burst = |dma_s2mm_pkt_per_burst;
+    wire unused_current_mode = |current_mode;
+    wire unused_packet_count = |packet_count_in_bytes;
+    wire unused_mode_fsm_state = |mode_fsm_state;
+    wire unused_silence = unused_channel_enable | unused_max_packet | unused_burst | unused_current_mode |
+                          unused_packet_count | unused_mode_fsm_state;
+
+`ifndef SIMULATION
+    wire [255:0] probe0;
+    assign probe0 = {
+        cpack_data,                         // [255:192]
+        rx_tdata,                           // [191:128]
+        rx_sample_bytes,                    // [127:96]
+        max_sample_bytes_per_packet,        // [95:64]
+        sample_left_in_bytes[15:0],         // [63:48]
+        packet_count_in_bytes[15:0],        // [47:32]
+        mode_fsm_state,                     // [31:29]
+        current_mode,                       // [28:27]
+        rst,                                // [26]
+        config_valid,                       // [25]
+        rx_mode_strobe,                     // [24]
+        mode_exit,                          // [23]
+        stream_start,                       // [22]
+        request_active,                     // [21]
+        request_start,                      // [20]
+        counter_request_start,              // [19]
+        request_done,                       // [18]
+        request_abort,                      // [17]
+        request_has_bytes,                  // [16]
+        payload_candidate,                  // [15]
+        payload_accept,                     // [14]
+        payload_starts_packet,              // [13]
+        payload_ends_packet,                // [12]
+        packet_open,                        // [11]
+        packet_start_pressure,              // [10]
+        packet_gap_active,                  // [9]
+        timestamp_gap,                      // [8]
+        packet_pause,                       // [7]
+        soft_fifo_pressure,                 // [6]
+        hard_fifo_full,                     // [5]
+        cpack_valid,                        // [4]
+        cpack_ready,                        // [3]
+        rx_tvalid,                          // [2]
+        rx_tready,                          // [1]
+        rx_tlast                            // [0]
+    };
+
+    ila_0 u_ila_rx_dma_framer (
+        .clk(clk),
+        .probe0(probe0)
+    );
+`endif
+endmodule
+
+`default_nettype wire

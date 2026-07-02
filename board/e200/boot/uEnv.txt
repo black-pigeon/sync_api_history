@@ -1,4 +1,4 @@
-bootargs=console=ttyPS0,115200 earlycon=cdns,mmio,0xe0000000 root=/dev/ram rw mem=256M
+bootargs=console=ttyPS0,115200 earlycon=cdns,mmio,0xe0000000 root=/dev/ram rw mem=256M cma=128M
 bitstream_image=e200_iqtaxi.bit
 bitstream_load_address=0x08000000
 kernel_image=zImage

@@ -3,7 +3,7 @@
 	compatible = "microphase,antsdr-e200", "xlnx,zynq-7000";
 
 	chosen {
-		bootargs = "console=ttyPS0,115200 earlycon=cdns,mmio,0xe0000000 root=/dev/ram rw mem=256M";
+		bootargs = "console=ttyPS0,115200 earlycon=cdns,mmio,0xe0000000 root=/dev/ram rw mem=256M cma=128M";
 		stdout-path = "serial0:115200n8";
 	};
 
@@ -97,5 +97,9 @@
 };
 
 &axi_dma_0 {
+	compatible = "xlnx,my-axi-dma-wrapper-1.0";
+};
+
+&axi_dma_1 {
 	compatible = "xlnx,my-axi-dma-wrapper-1.0";
 };

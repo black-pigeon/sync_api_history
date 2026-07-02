@@ -365,6 +365,7 @@ set e200_source_rel_files [list \
   "lib/iq_framework/refactor/ip/behavior/rx_framer_fifo66.v" \
   "lib/iq_framework/refactor/ip/behavior/rx_framer_packet_gate.v" \
   "lib/iq_framework/refactor/rx_axis_packet_assembler.v" \
+  "lib/iq_framework/refactor/rx_dma_framer.v" \
   "lib/iq_framework/refactor/rx_framer_v2.v" \
   "lib/iq_framework/refactor/rx_header_gen.v" \
   "lib/iq_framework/refactor/rx_mode_fsm.v" \

@@ -7,6 +7,7 @@
 #include "my-axi-dma-driver.h"
 
 #define E200_RECORD_DMA_NODE "/dev/my-axi-dma-driver_00"
+#define E200_INTERNAL_IQTAXI_DMA_NODE "/dev/my-axi-dma-driver_10"
 #define E200_DMA_BLOCK_SIZE_MAX DRIVER_DMA_SIZE_OF_ONE_BUFFER
 
 typedef struct axi_dma_control {

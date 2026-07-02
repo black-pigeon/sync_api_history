@@ -3,4 +3,4 @@ project_file=/home/wcc/vm_box/xilinx_image_builder/hdl/antsdr_e200/vivado/projec
 vivado_version=2022.2
 bitstream=/home/wcc/vm_box/xilinx_image_builder/hdl/antsdr_e200/artifacts/e200_iqtaxi/e200_iqtaxi.bit
 xsa=/home/wcc/vm_box/xilinx_image_builder/hdl/antsdr_e200/artifacts/e200_iqtaxi/e200_iqtaxi.xsa
-generated_at=2026-07-02T11:07:05+0800
+generated_at=2026-07-02T17:09:34+0800
