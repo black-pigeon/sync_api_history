@@ -13,6 +13,8 @@ source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/e200-embedded-iqtaxi/Conf
 source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/e200-waterfall-web/Config.in"
 source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/e200-firmware-updated/Config.in"
 source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/e206-init-gc080x/Config.in"
+source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/e206-embedded-iqtaxi/Config.in"
+source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/e206-waterfall-web/Config.in"
 source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/e206-firmware-updated/Config.in"
 source "$BR2_EXTERNAL_MPSOC_IMAGE_BUILDER_PATH/package/rootfs-fixups/Config.in"
 

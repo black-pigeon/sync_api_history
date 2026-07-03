@@ -15,6 +15,7 @@ const spanLabel = document.getElementById("spanLabel");
 const rangeLabel = document.getElementById("rangeLabel");
 const modeLabel = document.getElementById("modeLabel");
 const connectionLabel = document.getElementById("connectionLabel");
+const brandTitle = document.getElementById("brandTitle");
 
 const spectrumCtx = spectrumCanvas.getContext("2d");
 const waterfallCtx = waterfallCanvas.getContext("2d");
@@ -40,6 +41,7 @@ const state = {
   reconnectTimer: 0,
   configApplying: false,
   pendingConfigApply: false,
+  boardName: "IQTAXI",
 };
 
 function allowLocalSimulation() {
@@ -291,6 +293,11 @@ function clearDisplayState() {
 }
 
 function applyStatus(status) {
+  if (status.board) {
+    state.boardName = String(status.board);
+    brandTitle.textContent = `${state.boardName} Waterfall`;
+    document.title = `${state.boardName} Waterfall`;
+  }
   state.sampleRateHz = Number(status.sample_rate_hz) || state.sampleRateHz;
   state.centerFreqHz = Number(status.center_freq_hz) || state.centerFreqHz;
   state.rxGain = Number(status.rx_gain) || state.rxGain;

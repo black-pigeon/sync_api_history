@@ -53,8 +53,8 @@ module defrmaer_from_vfifo #(
     reg     [2:0]   state;
     reg     [2:0]   state_dly   ;
 
-    reg     [15:0]  pkt_len         ;
-    reg     [15:0]  cnt_tx_data     ;
+    reg     [20:0]  pkt_len         ;
+    reg     [20:0]  cnt_tx_data     ;
     wire    [23:0]  pkt_length_in_bytes     ;
     wire    [20:0]  pkt_len_words           ;
     wire    [7:0]   pkt_sid                 ;
@@ -128,7 +128,7 @@ module defrmaer_from_vfifo #(
             pkt_len <= 'd0;
         end
         else if (state == CHECK_HEAD &&  pkt_is_data_packet) begin
-            pkt_len <= pkt_len_words[15:0];
+            pkt_len <= pkt_len_words;
         end
     end
 

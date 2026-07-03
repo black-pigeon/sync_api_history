@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,9 @@
 #define MAX_LINE 256
 #define MAX_UPDATE_OUTPUT (128U * 1024U)
 #define MAX_NETWORK_CONFIG (8U * 1024U)
+#define DEFAULT_UPDATE_IDLE_TIMEOUT_SEC 300U
+#define DEFAULT_UPDATE_TOTAL_TIMEOUT_SEC 1800U
+#define UPDATE_KILL_GRACE_SEC 5U
 
 static int g_port = DEFAULT_PORT;
 static const char *g_update_script = DEFAULT_UPDATE_SCRIPT;
@@ -47,7 +51,12 @@ static bool send_all(int fd, const void *data, size_t size)
 	size_t sent = 0;
 
 	while (sent < size) {
-		ssize_t n = send(fd, ptr + sent, size - sent, 0);
+		ssize_t n;
+#ifdef MSG_NOSIGNAL
+		n = send(fd, ptr + sent, size - sent, MSG_NOSIGNAL);
+#else
+		n = send(fd, ptr + sent, size - sent, 0);
+#endif
 		if (n < 0) {
 			if (errno == EINTR)
 				continue;
@@ -58,6 +67,50 @@ static bool send_all(int fd, const void *data, size_t size)
 		sent += (size_t)n;
 	}
 	return true;
+}
+
+static unsigned int env_uint(const char *name, unsigned int default_value,
+			     unsigned int min_value, unsigned int max_value)
+{
+	const char *text = getenv(name);
+	char *end = NULL;
+	unsigned long value;
+
+	if (!text || !*text)
+		return default_value;
+	errno = 0;
+	value = strtoul(text, &end, 10);
+	if (errno != 0 || end == text || *end != '\0')
+		return default_value;
+	if (value < min_value)
+		value = min_value;
+	if (value > max_value)
+		value = max_value;
+	return (unsigned int)value;
+}
+
+static bool wait_pid_timeout(pid_t pid, int *status, unsigned int timeout_sec)
+{
+	time_t deadline = time(NULL) + (time_t)timeout_sec;
+
+	while (true) {
+		pid_t rc = waitpid(pid, status, WNOHANG);
+		if (rc == pid)
+			return true;
+		if (rc < 0)
+			return errno == ECHILD;
+		if (time(NULL) >= deadline)
+			return false;
+		sleep(1);
+	}
+}
+
+static void signal_update_process(pid_t pid, int sig)
+{
+	if (pid <= 0)
+		return;
+	if (kill(-pid, sig) != 0 && errno == ESRCH)
+		(void)kill(pid, sig);
 }
 
 static bool recv_all(int fd, void *data, size_t size)
@@ -418,11 +471,20 @@ static int run_update_script(int fd, const char *mode, const char *frm_path,
 	pid_t pid;
 	size_t used = 0;
 	int status = 0;
+	bool timed_out = false;
+	unsigned int idle_timeout_sec =
+		env_uint("E206_FW_UPDATE_IDLE_TIMEOUT_SEC",
+			 DEFAULT_UPDATE_IDLE_TIMEOUT_SEC, 30U, 3600U);
+	unsigned int total_timeout_sec =
+		env_uint("E206_FW_UPDATE_TOTAL_TIMEOUT_SEC",
+			 DEFAULT_UPDATE_TOTAL_TIMEOUT_SEC, 300U, 7200U);
 	struct script_progress_state progress = {
 		.percent = 55,
 		.rootfs_size = 0,
 		.writing_rootfs = false,
 	};
+	time_t start_time = time(NULL);
+	time_t last_activity = start_time;
 	time_t last_heartbeat = 0;
 
 	if (output_size > 0)
@@ -441,6 +503,7 @@ static int run_update_script(int fd, const char *mode, const char *frm_path,
 
 	if (pid == 0) {
 		close(pipefd[0]);
+		setsid();
 		dup2(pipefd[1], STDOUT_FILENO);
 		dup2(pipefd[1], STDERR_FILENO);
 		close(pipefd[1]);
@@ -485,6 +548,7 @@ static int run_update_script(int fd, const char *mode, const char *frm_path,
 			if (n == 0)
 				break;
 
+			last_activity = time(NULL);
 			append_output(output, output_size, &used, buf, (size_t)n);
 			send_update_data(fd, "LOG", buf, (size_t)n);
 			{
@@ -504,6 +568,21 @@ static int run_update_script(int fd, const char *mode, const char *frm_path,
 			send_progress(fd, progress.percent, progress_message(&progress));
 			last_heartbeat = time(NULL);
 		}
+
+		if ((unsigned int)(time(NULL) - last_activity) >= idle_timeout_sec) {
+			const char *msg = "\nfirmware update timed out waiting for script output\n";
+			append_output(output, output_size, &used, msg, strlen(msg));
+			send_update_payload(fd, "LOG", msg);
+			timed_out = true;
+			break;
+		}
+		if ((unsigned int)(time(NULL) - start_time) >= total_timeout_sec) {
+			const char *msg = "\nfirmware update exceeded total timeout\n";
+			append_output(output, output_size, &used, msg, strlen(msg));
+			send_update_payload(fd, "LOG", msg);
+			timed_out = true;
+			break;
+		}
 	}
 
 	if (used + 1 == output_size) {
@@ -518,6 +597,16 @@ static int run_update_script(int fd, const char *mode, const char *frm_path,
 	if (output_size > 0)
 		output[used] = '\0';
 	close(pipefd[0]);
+
+	if (timed_out) {
+		signal_update_process(pid, SIGTERM);
+		if (!wait_pid_timeout(pid, &status, UPDATE_KILL_GRACE_SEC)) {
+			signal_update_process(pid, SIGKILL);
+			(void)wait_pid_timeout(pid, &status, UPDATE_KILL_GRACE_SEC);
+		}
+		set_status_led("heartbeat");
+		return -2;
+	}
 
 	while (waitpid(pid, &status, 0) < 0) {
 		if (errno != EINTR) {
@@ -771,6 +860,8 @@ static void usage(const char *prog)
 int main(int argc, char **argv)
 {
 	int opt;
+
+	signal(SIGPIPE, SIG_IGN);
 
 	while ((opt = getopt(argc, argv, "p:s:b:d:n:h")) != -1) {
 		switch (opt) {

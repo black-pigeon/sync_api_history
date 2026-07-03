@@ -30,7 +30,9 @@
 #define DEFAULT_RUNTIME_LO_HZ 1000000000ULL
 #define DEFAULT_RUNTIME_RX_GAIN 30u
 #define DEFAULT_RUNTIME_TX_ATTEN 40u
-#define DEFAULT_MAX_SAMPLE_BYTES_PER_PACKET 4096u
+#define E206_UDP_MAX_SAMPLE_BYTES_PER_PACKET 1456u
+#define E206_DMA_MAX_SAMPLE_BYTES_PER_PACKET ((4u * 1024u * 1024u) - E100_PACKET_HEADER_BYTES)
+#define DEFAULT_MAX_SAMPLE_BYTES_PER_PACKET E206_UDP_MAX_SAMPLE_BYTES_PER_PACKET
 #define DEFAULT_RECORD_DMA_BLOCK_SIZE (4u * 1024u * 1024u)
 #define E206_RECORD_LENGTH_MAX_BYTES (240u * 1024u * 1024u)
 #define E206_RECORD_STATUS_DONE 0x1u
@@ -128,6 +130,7 @@ typedef struct server_state
     uint64_t set_tx_timestamp_high;
     uint32_t time_mode;
     uint32_t rx_mode;
+    uint32_t dma_mode;
     uint32_t rx_sample_nums;
     uint32_t max_sample_bytes_per_packet;
     uint32_t rx_sample_bytes;
@@ -152,6 +155,8 @@ static void signal_handler(int signum);
 static void server_state_init(server_state_t *state, e100_manager *e100_dev, axi_sdr_ctrl *sdr_ctrl, axi_dma_control *record_dma, e100_rf_adapter_t *rf);
 static void update_sample_bytes(server_state_t *state);
 static void update_tx_packet_bytes(server_state_t *state);
+static uint32_t clamp_rx_packet_sample_bytes(uint32_t bytes, uint32_t dma_mode);
+static void apply_rx_packet_sample_bytes(server_state_t *state);
 static void state_sync_rx_lo(server_state_t *state, uint64_t flo_hz);
 static void state_sync_tx_lo(server_state_t *state, uint64_t flo_hz);
 static void state_apply_runtime_defaults(server_state_t *state);
@@ -262,6 +267,32 @@ static void update_sample_bytes(server_state_t *state)
 static void update_tx_packet_bytes(server_state_t *state)
 {
     state->tx_sample_bytes = state->tx_sample_nums * 4u + 8u;
+}
+
+static uint32_t rx_packet_sample_bytes_limit(uint32_t dma_mode)
+{
+    return dma_mode == 1u ? E206_DMA_MAX_SAMPLE_BYTES_PER_PACKET :
+                            E206_UDP_MAX_SAMPLE_BYTES_PER_PACKET;
+}
+
+static uint32_t clamp_rx_packet_sample_bytes(uint32_t bytes, uint32_t dma_mode)
+{
+    uint32_t limit = rx_packet_sample_bytes_limit(dma_mode);
+
+    if (bytes == 0u)
+        return 0u;
+    if (bytes > limit)
+        return limit;
+    return bytes;
+}
+
+static void apply_rx_packet_sample_bytes(server_state_t *state)
+{
+    state->max_sample_bytes_per_packet =
+        clamp_rx_packet_sample_bytes(state->max_sample_bytes_per_packet,
+                                     state->dma_mode);
+    axi_sdr_ctrl_set_max_sample_bytes_per_packet(state->sdr_ctrl,
+                                                 state->max_sample_bytes_per_packet);
 }
 
 static void state_sync_rx_lo(server_state_t *state, uint64_t flo_hz)
@@ -1147,8 +1178,9 @@ static int handle_control(void *args)
         break;
 
     case CUSTOM_SET_RX_MAX_PACKET_BYTES:
-        state->max_sample_bytes_per_packet = command.data;
-        axi_sdr_ctrl_set_max_sample_bytes_per_packet(state->sdr_ctrl, state->max_sample_bytes_per_packet);
+        state->max_sample_bytes_per_packet =
+            clamp_rx_packet_sample_bytes(command.data, state->dma_mode);
+        apply_rx_packet_sample_bytes(state);
         e100_cmd_send_response(state->e100_dev, 0u);
         break;
 
@@ -1241,6 +1273,7 @@ static int handle_control(void *args)
         break;
 
     case CUSTOM_SET_DMA_MODE:
+        state->dma_mode = command.data;
         if (command.data == 0)
         {
             printf("dma uoe mode\n");
@@ -1259,6 +1292,7 @@ static int handle_control(void *args)
         }
         fflush(stdout);
         axi_sdr_ctrl_set_dma_mode(state->sdr_ctrl, command.data);
+        apply_rx_packet_sample_bytes(state);
         printf("dma mode readback: %u\n",
                axi_sdr_ctrl_peek(state->sdr_ctrl, SET_DMA_MODE));
         fflush(stdout);

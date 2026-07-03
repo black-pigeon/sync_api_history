@@ -1,0 +1,16 @@
+diff --git a/package/dropbear/dropbear.mk b/package/dropbear/dropbear.mk
+index 1cbe6368..55c7380e 100644
+--- a/package/dropbear/dropbear.mk
++++ b/package/dropbear/dropbear.mk
+@@ -29,6 +29,11 @@ DROPBEAR_MAKE = \
+ 	$(MAKE) MULTI=1 SCPPROGRESS=1 \
+ 	PROGRAMS="$(DROPBEAR_PROGRAMS)"
+ 
++ifeq ($(BR2_PACKAGE_LIBXCRYPT),y)
++DROPBEAR_DEPENDENCIES += libxcrypt
++DROPBEAR_CONF_ENV += LIBS="-lcrypt"
++endif
++
+ # With BR2_SHARED_STATIC_LIBS=y the generic infrastructure adds a
+ # --enable-static flags causing dropbear to be built as a static
+ # binary. Adding a --disable-static reverts this

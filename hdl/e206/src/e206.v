@@ -123,6 +123,8 @@ module e206(
     wire            eth_rx_rst_n;
     wire            record_replay_dma_rst_n_raw;
     wire            record_replay_dma_rst_n;
+    wire            internal_dma_rst_n_raw;
+    wire            internal_dma_rst_n;
     // ethernet to xport
     wire [31:0]     e2x_tdata;
     wire [3:0]      e2x_tkeep;
@@ -415,6 +417,16 @@ module e206(
     wire            axis_replay_tx_tlast    ;
     wire            axis_replay_tx_tready   ;
     wire            axis_replay_tx_tvalid   ;
+    wire [63:0]     internal_rx_tdata       ;
+    wire [7:0]      internal_rx_tkeep       ;
+    wire            internal_rx_tlast       ;
+    wire            internal_rx_tready      ;
+    wire            internal_rx_tvalid      ;
+    wire [63:0]     internal_tx_tdata       ;
+    wire [7:0]      internal_tx_tkeep       ;
+    wire            internal_tx_tlast       ;
+    wire            internal_tx_tready      ;
+    wire            internal_tx_tvalid      ;
 
     wire [31:0]     buffer_used             ;
 
@@ -461,13 +473,20 @@ module e206(
     wire                                rx_deepfifo_tlast           ;
     wire                                rx_deepfifo_tready          ;
     wire                                rx_deepfifo_tvalid          ;
+    wire                                rx_uoe_deepfifo_tready      ;
     wire               [  31: 0]        rx_deepfifo_buffer_used     ;
     reg                                 rx_deepfifo_pause           ;
 
     wire               [  63: 0]        iq_frame_rx_tdata           ;
+    wire               [   7: 0]        iq_frame_rx_tkeep           ;
     wire                                iq_frame_rx_tlast           ;
     wire                                iq_frame_rx_tready          ;
     wire                                iq_frame_rx_tvalid          ;
+    wire               [  63: 0]        iq_frame_dma_rx_tdata       ;
+    wire               [   7: 0]        iq_frame_dma_rx_tkeep       ;
+    wire                                iq_frame_dma_rx_tlast       ;
+    wire                                iq_frame_dma_rx_tready      ;
+    wire                                iq_frame_dma_rx_tvalid      ;
 
     wire               [  63: 0]        iq_frame_tx_tdata           ;
     wire                                iq_frame_tx_tlast           ;
@@ -503,6 +522,8 @@ module e206(
     wire               [  31: 0]        tx_dds_freq_ctrl_word       ;
     wire               [  31: 0]        fc_window                   ;
     wire                                sync_in                     ;
+    wire               [   1: 0]        iq_frame_sor_sel            ;
+    wire                                dma_mode                    ;
     wire               [  31: 0]        replay_len                  ;
     wire                                replay_start                ;
     wire                                replay_stop                 ;
@@ -520,6 +541,15 @@ module e206(
     wire                                tx_dac_valid               ;
 
     wire                                bus_rst_n                   ;
+    wire                                rx_path_rst                 ;
+    wire                                rx_path_rst_n               ;
+    wire                                ctrl_axi_dma_rst_n          ;
+    reg                                 dma_mode_d                  ;
+    reg                [   3: 0]        rx_path_rst_shift           ;
+    reg                [   4: 0]        internal_rx_hold_count       ;
+    wire                                internal_rx_dma_valid       ;
+    wire                                internal_rx_dma_ready       ;
+    wire                                internal_rx_dma_fire        ;
     wire                                radio_clk                   ;
     wire                                radio_rst                   ;
     wire                                spi0_cs_n                   ;
@@ -634,7 +664,7 @@ module e206(
         .stream_start                       (stream_start              ),
         .channel_enable                     (channel_enable            ),
         .dma_s2mm_pkt_per_burst             (dma_s2mm_pkt_per_burst    ),
-        .axi_dma_rst_n                      (                          ),
+        .axi_dma_rst_n                      (ctrl_axi_dma_rst_n       ),
         .tx_samples_per_packet              (tx_samples_per_packet     ),
         .tx_source_sel                      (tx_source_sel             ),
         .ignore_tx_timestamps               (ignore_tx_timestamps      ),
@@ -647,7 +677,7 @@ module e206(
         .my_eth_addr                        (                          ),
         .dma_rx_bytes_len                   (                          ),
         .dma_rx_start                       (                          ),
-        .iq_frame_sor_sel                   (                          ),
+        .iq_frame_sor_sel                   (iq_frame_sor_sel          ),
         .replay_len                         (replay_len                ),
         .replay_start                       (replay_start              ),
         .replay_stop                        (replay_stop               ),
@@ -681,6 +711,31 @@ module e206(
     );
     
     assign bus_rst_n = ~bus_rst;
+    assign dma_mode = (iq_frame_sor_sel == 2'd1);
+    assign rx_path_rst = bus_rst | ~ctrl_axi_dma_rst_n | ~internal_dma_rst_n | (|rx_path_rst_shift);
+    assign rx_path_rst_n = bus_rst_n & ctrl_axi_dma_rst_n & internal_dma_rst_n & ~(|rx_path_rst_shift);
+
+    always @(posedge bus_clk) begin
+        if (bus_rst) begin
+            dma_mode_d <= 1'b0;
+            rx_path_rst_shift <= 4'hF;
+        end else begin
+            dma_mode_d <= dma_mode;
+            if (dma_mode_d ^ dma_mode) begin
+                rx_path_rst_shift <= 4'hF;
+            end else begin
+                rx_path_rst_shift <= {1'b0, rx_path_rst_shift[3:1]};
+            end
+        end
+    end
+
+    resetn_sync_extend #(
+        .MIN_LOW_CYCLES                    ( 32                        )
+    ) u_internal_dma_rstn_sync (
+        .clk                               ( eth_clk                 ),
+        .arstn_in                          ( internal_dma_rst_n_raw  ),
+        .srstn_out                         ( internal_dma_rst_n      )
+    );
 
     resetn_sync_extend #(
         .MIN_LOW_CYCLES                    ( 32                        )
@@ -945,16 +1000,37 @@ module e206(
         .m00_axi_rready                     ( m_axi_replay_rready         )
     );
 
-    // E200 IQTAXI uses only the UOE/Ethernet IQ path.
     assign iq_frame_tx_tdata = tx_tdata;
     assign iq_frame_tx_tlast = tx_tlast;
     assign iq_frame_tx_tvalid = tx_tvalid;
     assign tx_tready = iq_frame_tx_tready;
 
-    assign iq_frame_rx_tready = rx_iq_tready;
-    assign rx_iq_tdata = iq_frame_rx_tdata;
-    assign rx_iq_tlast = iq_frame_rx_tlast;
-    assign rx_iq_tvalid = iq_frame_rx_tvalid;
+    assign iq_frame_rx_tready = dma_mode ? 1'b0 : rx_iq_tready;
+    assign iq_frame_dma_rx_tready = dma_mode ? rx_iq_tready : 1'b0;
+    assign rx_iq_tdata = dma_mode ? iq_frame_dma_rx_tdata : iq_frame_rx_tdata;
+    assign rx_iq_tlast = dma_mode ? iq_frame_dma_rx_tlast : iq_frame_rx_tlast;
+    assign rx_iq_tvalid = dma_mode ? iq_frame_dma_rx_tvalid : iq_frame_rx_tvalid;
+
+    assign internal_rx_dma_valid = dma_mode & rx_path_rst_n &
+                                   rx_deepfifo_tvalid & (internal_rx_hold_count == 5'd0);
+    assign internal_rx_dma_ready = internal_rx_tready & (internal_rx_hold_count == 5'd0);
+    assign internal_rx_dma_fire = internal_rx_dma_valid & internal_rx_tready;
+
+    assign internal_rx_tdata = rx_deepfifo_tdata;
+    assign internal_rx_tkeep = internal_rx_dma_valid ? 8'hFF : 8'h00;
+    assign internal_rx_tlast = internal_rx_dma_valid & rx_deepfifo_tlast;
+    assign internal_rx_tvalid = internal_rx_dma_valid;
+    assign rx_deepfifo_tready = dma_mode ? internal_rx_dma_ready : rx_uoe_deepfifo_tready;
+
+    always @(posedge bus_clk) begin
+        if (bus_rst || rx_path_rst || !dma_mode) begin
+            internal_rx_hold_count <= 5'd0;
+        end else if (internal_rx_dma_fire && rx_deepfifo_tlast) begin
+            internal_rx_hold_count <= 5'd16;
+        end else if (internal_rx_hold_count != 5'd0) begin
+            internal_rx_hold_count <= internal_rx_hold_count - 1'b1;
+        end
+    end
 
     always @(posedge bus_clk) begin
         if (bus_rst) begin
@@ -965,6 +1041,46 @@ module e206(
             rx_deepfifo_pause <= 1'b0;
         end
     end
+
+`ifndef SIMULATION
+    wire [255:0] probe0;
+    assign probe0 = {
+        iq_frame_dma_rx_tdata,             // [255:192] DMA framer output data
+        rx_deepfifo_tdata,                 // [191:128] RX deepfifo output data
+        internal_rx_tdata,                 // [127:64]  AXI DMA S2MM input data
+        rx_deepfifo_buffer_used,           // [63:32]   RX deepfifo DDR usage
+        internal_rx_hold_count,            // [31:27]
+        channel_enable[2:0],               // [26:24]
+        rx_mode,                           // [23:22]
+        rx_mode_strobe,                    // [21]
+        mode_exit,                         // [20]
+        stream_start,                      // [19]
+        capture_one_block,                 // [18]
+        rx_deepfifo_pause,                 // [17]
+        bus_rst_n,                         // [16]
+        bus_rst,                           // [15]
+        rx_path_rst,                       // [14]
+        internal_dma_rst_n,                // [13]
+        dma_mode,                          // [12]
+        iq_frame_dma_rx_tvalid,            // [11]
+        iq_frame_dma_rx_tready,            // [10]
+        iq_frame_dma_rx_tlast,             // [9]
+        rx_deepfifo_tvalid,                // [8]
+        rx_deepfifo_tready,                // [7]
+        rx_deepfifo_tlast,                 // [6]
+        internal_rx_dma_valid,             // [5]
+        internal_rx_dma_ready,             // [4]
+        internal_rx_dma_fire,              // [3]
+        internal_rx_tvalid,                // [2]
+        internal_rx_tready,                // [1]
+        internal_rx_tlast                  // [0]
+    };
+
+    ila_0 u_ila_e206_embedded_iqtaxi_rx (
+        .clk(bus_clk),
+        .probe0(probe0)
+    );
+`endif
 
     iq_framework_wrapper u_iq_framework_wrapper(
         .radio_clk                          (radio_clk                 ),
@@ -1004,6 +1120,7 @@ module e206(
         .mode_exit_b                        (mode_exit                 ),
         .stream_start_b                     (stream_start              ),
         .rx_packet_pause_b                  (rx_deepfifo_pause         ),
+        .dma_mode_b                         (dma_mode                  ),
         .channel_enable_b                   (channel_enable            ),
         .rx_sample_bytes_b                  (rx_sample_bytes           ),
         .max_sample_bytes_per_packet_b      (max_sample_bytes_per_packet),
@@ -1018,10 +1135,15 @@ module e206(
         .user_bus_clk                       (bus_clk                   ),
         .user_bus_rst                       (bus_rst                   ),
         .user_bus_rx_tdata                  (iq_frame_rx_tdata         ),
-        .user_bus_rx_tkeep                  (                          ),
+        .user_bus_rx_tkeep                  (iq_frame_rx_tkeep         ),
         .user_bus_rx_tlast                  (iq_frame_rx_tlast         ),
         .user_bus_rx_tready                 (iq_frame_rx_tready        ),
         .user_bus_rx_tvalid                 (iq_frame_rx_tvalid        ),
+        .user_bus_dma_rx_tdata              (iq_frame_dma_rx_tdata     ),
+        .user_bus_dma_rx_tkeep              (iq_frame_dma_rx_tkeep     ),
+        .user_bus_dma_rx_tlast              (iq_frame_dma_rx_tlast     ),
+        .user_bus_dma_rx_tready             (iq_frame_dma_rx_tready    ),
+        .user_bus_dma_rx_tvalid             (iq_frame_dma_rx_tvalid    ),
         .user_bus_tx_tdata                  (iq_frame_tx_tdata         ),
         .user_bus_tx_tkeep                  (8'hff                     ),
         .user_bus_tx_tlast                  (iq_frame_tx_tlast         ),
@@ -1040,8 +1162,8 @@ module e206(
         .clear                              (1'b0                      ),
         .i_tdata                            ({rx_deepfifo_tdata, fc_tdata}),
         .i_tlast                            ({rx_deepfifo_tlast, fc_tlast}),
-        .i_tvalid                           ({rx_deepfifo_tvalid, fc_tvalid}),
-        .i_tready                           ({rx_deepfifo_tready, fc_tready}),
+        .i_tvalid                           ({rx_deepfifo_tvalid & ~dma_mode, fc_tvalid}),
+        .i_tready                           ({rx_uoe_deepfifo_tready, fc_tready}),
         .o_tdata                            (rx_tdata                  ),
         .o_tlast                            (rx_tlast                  ),
         .o_tvalid                           (rx_tvalid                 ),
@@ -1224,7 +1346,7 @@ module e206(
         )
     u_rx_deepfifo_module (
         .fifo_clk                           (bus_clk                   ),
-        .fifo_rst                           (bus_rst                   ),
+        .fifo_rst                           (rx_path_rst               ),
         .fifo_pre_tvalid                    (rx_iq_tvalid              ),
         .fifo_pre_tready                    (rx_iq_tready              ),
         .fifo_pre_tdata                     (rx_iq_tdata               ),
@@ -1236,7 +1358,7 @@ module e206(
         .fifo_post_rd_count                 (                          ),
         .buffer_used                        (rx_deepfifo_buffer_used   ),
         .M_AXI_ACLK                         (bus_clk                   ),
-        .M_AXI_ARESETN                      (bus_rst_n                 ),
+        .M_AXI_ARESETN                      (rx_path_rst_n             ),
         .M_AXI_AWID                         (                          ),
         .M_AXI_AWADDR                       (m_axi_vfifo_rx_awaddr     ),
         .M_AXI_AWLEN                        (m_axi_vfifo_rx_awlen      ),
@@ -1389,11 +1511,12 @@ module e206(
     // bus_clk is currently tied to eth_clk, so the UOE transport and packet
     // processing path are in one clock domain. Keep this path direct and leave
     // clock crossings only at the radio_clk/user_bus_clk boundary.
-    assign tx2vfifo_tdata  = x2v_tdata_x;
-    assign tx2vfifo_tuser  = x2v_tuser_x;
-    assign tx2vfifo_tlast  = x2v_tlast_x;
-    assign tx2vfifo_tvalid = x2v_tvalid_x;
-    assign x2v_tready_x    = tx2vfifo_tready;
+    assign tx2vfifo_tdata  = dma_mode ? internal_tx_tdata : x2v_tdata_x;
+    assign tx2vfifo_tuser  = dma_mode ? 1'b0 : x2v_tuser_x;
+    assign tx2vfifo_tlast  = dma_mode ? internal_tx_tlast : x2v_tlast_x;
+    assign tx2vfifo_tvalid = dma_mode ? internal_tx_tvalid : x2v_tvalid_x;
+    assign x2v_tready_x    = dma_mode ? 1'b0 : tx2vfifo_tready;
+    assign internal_tx_tready = dma_mode ? tx2vfifo_tready : 1'b0;
 
     assign v2x_tdata_x     = rx_v2x_tdata;
     assign v2x_tuser_x     = rx_v2x_tuser;
@@ -1430,6 +1553,7 @@ module e206(
         .SPI_0_0_ss_t      (                   ),
         .clk200            ( clk200      ),
         .FCLK_RESET1_N     (                  ),
+        .internal_dma_rst_n (internal_dma_rst_n_raw),
         .record_replay_dma_rst_n (record_replay_dma_rst_n_raw),
         
         .gpio_i            ( gpio_i            ),
@@ -1557,6 +1681,16 @@ module e206(
         .axis_replay_tx_tlast   (axis_replay_tx_tlast   ),
         .axis_replay_tx_tready  (axis_replay_tx_tready  ),
         .axis_replay_tx_tvalid  (axis_replay_tx_tvalid  ),
+        .internal_rx_tdata      (internal_rx_tdata      ),
+        .internal_rx_tkeep      (internal_rx_tkeep      ),
+        .internal_rx_tlast      (internal_rx_tlast      ),
+        .internal_rx_tready     (internal_rx_tready     ),
+        .internal_rx_tvalid     (internal_rx_tvalid     ),
+        .internal_tx_tdata      (internal_tx_tdata      ),
+        .internal_tx_tkeep      (internal_tx_tkeep      ),
+        .internal_tx_tlast      (internal_tx_tlast      ),
+        .internal_tx_tready     (internal_tx_tready     ),
+        .internal_tx_tvalid     (internal_tx_tvalid     ),
 
         // TX DDR-backed deep FIFO through PS HP AXI port
         .s_axi_vfifo_araddr     (m_axi_vfifo_us5_araddr  ),

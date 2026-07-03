@@ -1,0 +1,3 @@
+# Extra arguments for /usr/bin/e206_waterfall_web.
+# The default serves http://0.0.0.0:8080/ and receives E206 IQTAXI RX at 61.44 MSPS.
+E206_WATERFALL_WEB_ARGS="--host 0.0.0.0 --port 8080 --device /dev/my-axi-dma-driver_10 --sample-rate-msps 61.44 --freq 2400000000 --gain 20 --fft-size 2048 --fft-windows-per-line 1 --waterfall-lines-per-block 8 --fps 60"

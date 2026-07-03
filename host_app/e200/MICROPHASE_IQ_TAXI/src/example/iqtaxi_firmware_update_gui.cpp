@@ -37,13 +37,15 @@ constexpr std::size_t kLogLimitBytes = 512u * 1024u;
 struct GuiState {
     char host[128] = "192.168.1.10";
     char qspi_package_path[1024] = "/home/wcc/vm_box/xilinx_image_builder/build/e206/firmware/e206-qspi.frm";
-    char sd_package_path[1024] = "/home/wcc/vm_box/xilinx_image_builder/build/e200/firmware/e200-sd.frm";
+    char sd_package_path[1024] = "/home/wcc/vm_box/xilinx_image_builder/build/e206/firmware/e206-sd.frm";
     int port = kDefaultPort;
     int device_index = 0;
     bool reboot = true;
     bool auto_scroll = true;
 
     std::atomic<bool> busy{false};
+    std::atomic<bool> cancel_requested{false};
+    std::atomic<int> active_socket{-1};
     std::thread worker;
     std::mutex mutex;
     std::string status = "idle";
@@ -69,6 +71,11 @@ public:
 
     TcpClient(const TcpClient&) = delete;
     TcpClient& operator=(const TcpClient&) = delete;
+
+    int fd() const
+    {
+        return _fd;
+    }
 
     void send_all(const void* data, std::size_t size)
     {
@@ -182,6 +189,43 @@ private:
 
     int _fd = -1;
 };
+
+class ActiveSocket {
+public:
+    ActiveSocket(GuiState& state, int fd) : _state(state), _fd(fd)
+    {
+        _state.active_socket.store(fd);
+    }
+
+    ~ActiveSocket()
+    {
+        int expected = _fd;
+        _state.active_socket.compare_exchange_strong(expected, -1);
+    }
+
+    ActiveSocket(const ActiveSocket&) = delete;
+    ActiveSocket& operator=(const ActiveSocket&) = delete;
+
+private:
+    GuiState& _state;
+    int _fd = -1;
+};
+
+static void request_cancel(GuiState& state)
+{
+    state.cancel_requested.store(true);
+    const int fd = state.active_socket.load();
+    if (fd >= 0) {
+        shutdown(fd, SHUT_RDWR);
+    }
+}
+
+static void throw_if_cancelled(const GuiState& state)
+{
+    if (state.cancel_requested.load()) {
+        throw std::runtime_error("operation canceled");
+    }
+}
 
 static void glfw_error_callback(int error, const char* description)
 {
@@ -320,6 +364,8 @@ static void send_status_request(GuiState& state, std::string host, int port)
         set_status(state, "connecting", false, 0);
         append_log(state, "$ STATUS " + host + ":" + std::to_string(port) + "\n");
         TcpClient client(host, port);
+        ActiveSocket active_socket(state, client.fd());
+        throw_if_cancelled(state);
         const std::string command = "STATUS\n";
         client.send_all(command.data(), command.size());
 
@@ -337,6 +383,11 @@ static void send_status_request(GuiState& state, std::string host, int port)
         }
         set_status(state, "service ready", false, 100);
     } catch (const std::exception& ex) {
+        if (state.cancel_requested.load()) {
+            append_log(state, "operation canceled\n");
+            set_status(state, "operation canceled", false);
+            return;
+        }
         append_log(state, std::string("error: ") + ex.what() + "\n");
         set_status(state, ex.what(), true);
     }
@@ -378,6 +429,8 @@ static void send_update_request(GuiState& state, std::string host, int port,
                           " " + package_path + "\n");
 
         TcpClient client(host, port);
+        ActiveSocket active_socket(state, client.fd());
+        throw_if_cancelled(state);
         std::ostringstream header;
         header << "UPDATE " << mode << " " << (reboot ? 1 : 0) << " " << size << "\n";
         const std::string header_text = header.str();
@@ -391,6 +444,7 @@ static void send_update_request(GuiState& state, std::string host, int port,
         std::vector<char> buffer(64u * 1024u);
         std::uint64_t sent = 0;
         while (file) {
+            throw_if_cancelled(state);
             file.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
             const std::streamsize n = file.gcount();
             if (n <= 0) {
@@ -405,6 +459,7 @@ static void send_update_request(GuiState& state, std::string host, int port,
         bool script_reported_complete = false;
         bool reboot_progress_seen = false;
         while (true) {
+            throw_if_cancelled(state);
             std::string line;
             try {
                 line = client.recv_line();
@@ -474,6 +529,11 @@ static void send_update_request(GuiState& state, std::string host, int port,
             throw std::runtime_error("unexpected update response: " + line);
         }
     } catch (const std::exception& ex) {
+        if (state.cancel_requested.load()) {
+            append_log(state, "operation canceled\n");
+            set_status(state, "operation canceled", false);
+            return;
+        }
         append_log(state, std::string("error: ") + ex.what() + "\n");
         set_status(state, ex.what(), true);
     }
@@ -485,6 +545,8 @@ static void start_worker(GuiState& state, Fn&& fn)
     if (state.worker.joinable()) {
         state.worker.join();
     }
+    state.cancel_requested.store(false);
+    state.active_socket.store(-1);
     state.busy.store(true);
     state.worker = std::thread([&state, task = std::forward<Fn>(fn)]() mutable {
         task();
@@ -707,6 +769,7 @@ int main()
     }
 
     if (state.worker.joinable()) {
+        request_cancel(state);
         state.worker.join();
     }
 

@@ -30,8 +30,16 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#ifndef E200_WATERFALL_WEB_ROOT
-#define E200_WATERFALL_WEB_ROOT "/usr/share/e200-waterfall-web/web"
+#ifndef WATERFALL_WEB_ROOT
+#define WATERFALL_WEB_ROOT "/usr/share/e200-waterfall-web/web"
+#endif
+
+#ifndef WATERFALL_WEB_BOARD_NAME
+#define WATERFALL_WEB_BOARD_NAME "E200"
+#endif
+
+#ifndef WATERFALL_WEB_SOURCE_NAME
+#define WATERFALL_WEB_SOURCE_NAME "e200-iqtaxi-dma"
 #endif
 
 namespace {
@@ -129,7 +137,7 @@ std::uint32_t parse_msps_rate(const std::string& value)
 struct Config {
     std::string host = "0.0.0.0";
     std::uint16_t port = 8080;
-    std::string web_root = E200_WATERFALL_WEB_ROOT;
+    std::string web_root = WATERFALL_WEB_ROOT;
     std::size_t fft_size = 2048;
     std::size_t fft_windows_per_line = 1;
     std::size_t waterfall_lines_per_block = 8;
@@ -705,7 +713,8 @@ std::string status_json(SharedState& state)
        << "\"connected\":" << (state.error.empty() ? "true" : "false") << ","
        << "\"running\":" << (desired_running ? "true" : "false") << ","
        << "\"streaming\":" << (state.streaming ? "true" : "false") << ","
-       << "\"source\":\"e200-iqtaxi-dma\","
+       << "\"board\":\"" << WATERFALL_WEB_BOARD_NAME << "\","
+       << "\"source\":\"" << WATERFALL_WEB_SOURCE_NAME << "\","
        << "\"fft_size\":" << cfg.fft_size << ","
        << "\"fft_windows_per_line\":" << cfg.fft_windows_per_line << ","
        << "\"waterfall_lines_per_block\":" << cfg.waterfall_lines_per_block << ","
@@ -1131,7 +1140,7 @@ int create_listen_socket(const Config& cfg)
 void server_loop(const Config& cfg, SharedState& state)
 {
     const int listen_fd = create_listen_socket(cfg);
-    std::cout << "E200 waterfall web: http://" << cfg.host << ':' << cfg.port << "/\n"
+    std::cout << WATERFALL_WEB_BOARD_NAME << " waterfall web: http://" << cfg.host << ':' << cfg.port << "/\n"
               << "web root: " << cfg.web_root << "\n"
               << "websocket: /waterfall\n";
 
@@ -1180,7 +1189,7 @@ int main(int argc, char** argv)
             rx.join();
         return 0;
     } catch (const std::exception& ex) {
-        std::cerr << "e200_waterfall_web: " << ex.what() << "\n";
+        std::cerr << WATERFALL_WEB_BOARD_NAME << "_waterfall_web: " << ex.what() << "\n";
         return 1;
     }
 }

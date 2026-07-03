@@ -47,4 +47,4 @@ QSPI_BOOT_OFFSET := 0x00000000
 QSPI_IMAGE_OFFSET := 0x00400000
 QSPI_IMAGE_MAX_SIZE := 0x01c00000
 
-BUILDROOT_LOCAL_PACKAGES += e206-init-gc080x e206-firmware-updated
+BUILDROOT_LOCAL_PACKAGES += e206-init-gc080x e206-embedded-iqtaxi e206-waterfall-web e206-firmware-updated

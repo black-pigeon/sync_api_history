@@ -17,7 +17,8 @@ module rx_mode_fsm (
     output reg         request_active,
     output reg         request_start,
     output reg  [1:0]  current_mode,
-    output wire        mode_idle
+    output wire        mode_idle,
+    output wire [2:0]  debug_state
 );
     localparam [1:0] STREAM_MODE = 2'd1;
     localparam [1:0] PACKET_MODE = 2'd2;
@@ -44,6 +45,7 @@ module rx_mode_fsm (
     wire capture_one_block_ready = capture_one_block || capture_one_block_pending;
 
     assign mode_idle = (state == S_IDLE);
+    assign debug_state = state;
 
     always @(posedge clk) begin
         if (rst) begin

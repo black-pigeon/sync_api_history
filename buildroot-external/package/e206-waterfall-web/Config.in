@@ -1,0 +1,12 @@
+config BR2_PACKAGE_E206_WATERFALL_WEB
+	bool "e206-waterfall-web"
+	depends on BR2_INSTALL_LIBSTDCPP
+	depends on BR2_TOOLCHAIN_HAS_THREADS
+	select BR2_PACKAGE_E206_EMBEDDED_IQTAXI
+	select BR2_PACKAGE_FFTW
+	select BR2_PACKAGE_FFTW_SINGLE
+	help
+	  Offline E206 IQTAXI spectrum and waterfall web server.
+
+comment "e206-waterfall-web needs a toolchain w/ C++, threads"
+	depends on !BR2_INSTALL_LIBSTDCPP || !BR2_TOOLCHAIN_HAS_THREADS

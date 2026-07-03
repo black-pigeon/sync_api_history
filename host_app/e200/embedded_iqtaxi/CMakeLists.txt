@@ -21,8 +21,15 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
-set(E200_BOARD_INCLUDE "${REPO_ROOT}/board/e200/init_ad9361_e200/include"
-    CACHE PATH "Path to the E200 board support headers")
+set(EMBEDDED_IQTAXI_BOARD_INCLUDE "${REPO_ROOT}/board/e200/init_ad9361_e200/include"
+    CACHE PATH "Path to board support headers with e100_manager.h and my-axi-dma-driver.h")
+set(EMBEDDED_IQTAXI_BOARD_EXTRA_INCLUDES "${REPO_ROOT}/board/e200/init_ad9361_e200/business/chdr"
+    CACHE STRING "Additional semicolon-separated board support include paths")
+
+if(DEFINED E200_BOARD_INCLUDE)
+    set(EMBEDDED_IQTAXI_BOARD_INCLUDE "${E200_BOARD_INCLUDE}" CACHE PATH
+        "Path to board support headers with e100_manager.h and my-axi-dma-driver.h" FORCE)
+endif()
 
 add_library(embedded_iqtaxi SHARED
     src/axi_dma_channel.cpp
@@ -37,7 +44,8 @@ target_include_directories(embedded_iqtaxi
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
         "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
     PRIVATE
-    "${E200_BOARD_INCLUDE}"
+    "${EMBEDDED_IQTAXI_BOARD_INCLUDE}"
+    ${EMBEDDED_IQTAXI_BOARD_EXTRA_INCLUDES}
 )
 
 target_compile_options(embedded_iqtaxi PRIVATE
