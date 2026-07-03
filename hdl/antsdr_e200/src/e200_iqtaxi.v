@@ -525,6 +525,10 @@ module e200_iqtaxi(
     wire                                ctrl_axi_dma_rst_n          ;
     reg                                 dma_mode_d                  ;
     reg                [   3: 0]        rx_path_rst_shift           ;
+    reg                [   4: 0]        internal_rx_hold_count       ;
+    wire                                internal_rx_dma_valid       ;
+    wire                                internal_rx_dma_ready       ;
+    wire                                internal_rx_dma_fire        ;
     wire                                radio_clk                   ;
     wire                                radio_rst                   ;
     wire               [  15: 0]        sample_ext_i                ;
@@ -937,11 +941,26 @@ module e200_iqtaxi(
     assign rx_iq_tlast = dma_mode ? iq_frame_dma_rx_tlast : iq_frame_rx_tlast;
     assign rx_iq_tvalid = dma_mode ? iq_frame_dma_rx_tvalid : iq_frame_rx_tvalid;
 
+    assign internal_rx_dma_valid = dma_mode & rx_path_rst_n &
+                                   rx_deepfifo_tvalid & (internal_rx_hold_count == 5'd0);
+    assign internal_rx_dma_ready = internal_rx_tready & (internal_rx_hold_count == 5'd0);
+    assign internal_rx_dma_fire = internal_rx_dma_valid & internal_rx_tready;
+
     assign internal_rx_tdata = rx_deepfifo_tdata;
-    assign internal_rx_tkeep = (dma_mode & rx_path_rst_n & rx_deepfifo_tvalid) ? 8'hFF : 8'h00;
-    assign internal_rx_tlast = rx_deepfifo_tlast;
-    assign internal_rx_tvalid = dma_mode & rx_path_rst_n & rx_deepfifo_tvalid;
-    assign rx_deepfifo_tready = dma_mode ? internal_rx_tready : rx_uoe_deepfifo_tready;
+    assign internal_rx_tkeep = internal_rx_dma_valid ? 8'hFF : 8'h00;
+    assign internal_rx_tlast = internal_rx_dma_valid & rx_deepfifo_tlast;
+    assign internal_rx_tvalid = internal_rx_dma_valid;
+    assign rx_deepfifo_tready = dma_mode ? internal_rx_dma_ready : rx_uoe_deepfifo_tready;
+
+    always @(posedge bus_clk) begin
+        if (bus_rst || rx_path_rst || !dma_mode) begin
+            internal_rx_hold_count <= 5'd0;
+        end else if (internal_rx_dma_fire && rx_deepfifo_tlast) begin
+            internal_rx_hold_count <= 5'd16;
+        end else if (internal_rx_hold_count != 5'd0) begin
+            internal_rx_hold_count <= internal_rx_hold_count - 1'b1;
+        end
+    end
 
     always @(posedge bus_clk) begin
         if (bus_rst) begin
@@ -960,7 +979,8 @@ module e200_iqtaxi(
         rx_deepfifo_tdata,                 // [191:128] RX deepfifo output data
         internal_rx_tdata,                 // [127:64]  AXI DMA S2MM input data
         rx_deepfifo_buffer_used,           // [63:32]   RX deepfifo DDR usage
-        channel_enable,                    // [31:24]
+        internal_rx_hold_count,            // [31:27]
+        channel_enable[2:0],               // [26:24]
         rx_mode,                           // [23:22]
         rx_mode_strobe,                    // [21]
         mode_exit,                         // [20]

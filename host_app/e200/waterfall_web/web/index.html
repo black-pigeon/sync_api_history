@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>E200 Waterfall</title>
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <main class="app-shell">
+      <header class="toolbar" aria-label="Waterfall controls">
+        <div class="brand">
+          <span class="brand-mark"></span>
+          <div>
+            <h1>E200 Waterfall</h1>
+            <p id="connectionLabel">Simulated source</p>
+          </div>
+        </div>
+
+        <label class="field">
+          <span>Center MHz</span>
+          <input id="centerFreq" type="number" min="1" step="0.001" value="2400">
+        </label>
+
+        <label class="field">
+          <span>Sample Rate</span>
+          <select id="sampleRate">
+            <option value="15360000">15.36 MS/s</option>
+            <option value="30720000">30.72 MS/s</option>
+            <option value="61440000" selected>61.44 MS/s</option>
+            <option value="122880000">122.88 MS/s</option>
+          </select>
+        </label>
+
+        <label class="field short">
+          <span>FFT</span>
+          <select id="fftSize">
+            <option value="512">512</option>
+            <option value="1024">1024</option>
+            <option value="2048" selected>2048</option>
+            <option value="4096">4096</option>
+          </select>
+        </label>
+
+        <label class="field short">
+          <span>Gain</span>
+          <input id="rxGain" type="number" min="0" max="70" step="1" value="20">
+        </label>
+
+        <label class="field short">
+          <span>Smooth</span>
+          <input id="smoothFrames" type="number" min="1" max="20" step="1" value="2">
+        </label>
+
+        <button id="runButton" class="run-button" type="button" aria-pressed="true">
+          Pause
+        </button>
+      </header>
+
+      <section class="display-grid">
+        <section class="plot-panel spectrum-panel" aria-label="Spectrum display">
+          <div class="panel-heading">
+            <h2>Spectrum</h2>
+            <output id="peakLabel">Peak -- dB</output>
+          </div>
+          <canvas id="spectrumCanvas"></canvas>
+        </section>
+
+        <section class="plot-panel waterfall-panel" aria-label="Waterfall display">
+          <div class="panel-heading">
+            <h2>Waterfall</h2>
+            <output id="spanLabel">Span -- MHz</output>
+          </div>
+          <canvas id="waterfallCanvas"></canvas>
+        </section>
+      </section>
+
+      <footer class="status-bar" aria-label="Runtime status">
+        <span id="fpsLabel">0 fps</span>
+        <span id="lineLabel">0 lines</span>
+        <span id="rangeLabel">Range -120 to -20 dB</span>
+        <span id="modeLabel">Local simulation</span>
+      </footer>
+    </main>
+
+    <script src="./app.js"></script>
+  </body>
+</html>

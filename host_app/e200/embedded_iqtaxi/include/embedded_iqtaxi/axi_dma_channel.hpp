@@ -16,6 +16,7 @@ struct AxiDmaConfig {
     unsigned s2mm_buffers = 1;
     unsigned mm2s_buffers = 1;
     double timeout_sec = 1.0;
+    bool reset_before_receive = false;
 };
 
 class AxiDmaChannel {

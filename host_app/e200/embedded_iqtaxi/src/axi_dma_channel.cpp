@@ -163,6 +163,15 @@ bool AxiDmaChannel::is_open() const
 void AxiDmaChannel::receive(std::size_t bytes)
 {
     validate_transfer_size(bytes);
+    if (config_.reset_before_receive) {
+        reset();
+        ioctl_checked(IOCTL_MY_DMA_SET_NUMBER_OF_BLOCKS_TO_S2MM, 1,
+                      "IOCTL_MY_DMA_SET_NUMBER_OF_BLOCKS_TO_S2MM");
+        ioctl_checked(IOCTL_MY_DMA_SET_NUMBER_OF_BLOCKS_TO_MM2S, 1,
+                      "IOCTL_MY_DMA_SET_NUMBER_OF_BLOCKS_TO_MM2S");
+        rx_len_ = config_.block_bytes;
+        tx_len_ = config_.block_bytes;
+    }
     if (bytes != rx_len_) {
         ioctl_checked(IOCTL_MY_DMA_SET_S2MM_TRANSFER_BLOCK_SIZE,
                       static_cast<int>(bytes),

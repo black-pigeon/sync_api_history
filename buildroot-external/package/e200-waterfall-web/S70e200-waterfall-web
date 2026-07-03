@@ -1,0 +1,66 @@
+#!/bin/sh
+
+DAEMON="/usr/bin/e200_waterfall_web"
+PIDFILE="/var/run/e200_waterfall_web.pid"
+LOGFILE="${E200_WATERFALL_WEB_LOG:-/var/log/e200_waterfall_web.log}"
+DEFAULTS="/etc/default/e200-waterfall-web"
+
+[ -r "$DEFAULTS" ] && . "$DEFAULTS"
+
+ARGS="${E200_WATERFALL_WEB_ARGS:---host 0.0.0.0 --port 8080 --sample-rate-msps 61.44 --freq 2400000000 --gain 20 --fft-size 2048 --fft-windows-per-line 1 --waterfall-lines-per-block 8 --fps 60}"
+
+start() {
+	if [ ! -x "$DAEMON" ]; then
+		echo "missing $DAEMON"
+		return 1
+	fi
+	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+		echo "e200_waterfall_web already running"
+		return 0
+	fi
+
+	printf "Starting e200_waterfall_web: "
+	mkdir -p "$(dirname "$PIDFILE")" "$(dirname "$LOGFILE")"
+	if start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$DAEMON" -- \
+		$ARGS >>"$LOGFILE" 2>&1; then
+		echo "OK"
+	else
+		echo "FAIL"
+		tail -n 80 "$LOGFILE" 2>/dev/null || true
+		return 1
+	fi
+}
+
+stop() {
+	printf "Stopping e200_waterfall_web: "
+	start-stop-daemon -K -q -p "$PIDFILE" -x "$DAEMON" 2>/dev/null || true
+	rm -f "$PIDFILE"
+	echo "OK"
+}
+
+case "$1" in
+	start)
+		start
+		;;
+	stop)
+		stop
+		;;
+	restart|reload)
+		stop
+		start
+		;;
+	status)
+		if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+			echo "e200_waterfall_web running"
+			exit 0
+		fi
+		echo "e200_waterfall_web stopped"
+		exit 1
+		;;
+	*)
+		echo "Usage: $0 {start|stop|restart|status}"
+		exit 1
+		;;
+esac
+
+exit 0

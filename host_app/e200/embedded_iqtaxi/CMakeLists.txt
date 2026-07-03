@@ -13,31 +13,42 @@ if(NOT EMBEDDED_IQTAXI_USE_HOST_COMPILER AND NOT CMAKE_TOOLCHAIN_FILE)
     endif()
 endif()
 
-project(embedded_iqtaxi LANGUAGES CXX)
+project(embedded_iqtaxi VERSION 0.1.0 LANGUAGES CXX)
+
+include(GNUInstallDirs)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
-set(E200_BOARD_INCLUDE "${REPO_ROOT}/board/e200/init_ad9361_e200/include")
-set(HOST_IQTAXI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../MICROPHASE_IQ_TAXI")
+set(E200_BOARD_INCLUDE "${REPO_ROOT}/board/e200/init_ad9361_e200/include"
+    CACHE PATH "Path to the E200 board support headers")
 
-add_library(embedded_iqtaxi_dma STATIC
+add_library(embedded_iqtaxi SHARED
     src/axi_dma_channel.cpp
     src/control_client.cpp
-    src/dma_zero_copy.cpp
+    src/device.cpp
 )
 
-target_include_directories(embedded_iqtaxi_dma PUBLIC
-    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+add_library(embedded_iqtaxi_dma ALIAS embedded_iqtaxi)
+
+target_include_directories(embedded_iqtaxi
+    PUBLIC
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+        "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
+    PRIVATE
     "${E200_BOARD_INCLUDE}"
-    "${HOST_IQTAXI_DIR}"
 )
 
-target_compile_options(embedded_iqtaxi_dma PRIVATE
+target_compile_options(embedded_iqtaxi PRIVATE
     -Wall
     -Wextra
     -Wpedantic
+)
+
+set_target_properties(embedded_iqtaxi PROPERTIES
+    VERSION "${PROJECT_VERSION}"
+    SOVERSION 0
 )
 
 add_executable(embedded_iqtaxi_dma_smoke
@@ -56,6 +67,41 @@ target_link_libraries(embedded_iqtaxi_rx_capture PRIVATE
     embedded_iqtaxi_dma
 )
 
-install(TARGETS embedded_iqtaxi_dma_smoke embedded_iqtaxi_rx_capture
-    RUNTIME DESTINATION bin
+add_executable(embedded_iqtaxi_rx_stream_check
+    tools/rx_stream_check.cpp
+)
+
+target_link_libraries(embedded_iqtaxi_rx_stream_check PRIVATE
+    embedded_iqtaxi_dma
+)
+
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embedded_iqtaxi.pc.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/embedded_iqtaxi.pc"
+    @ONLY
+)
+
+install(TARGETS embedded_iqtaxi
+    LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}"
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+)
+
+install(TARGETS
+    embedded_iqtaxi_dma_smoke
+    embedded_iqtaxi_rx_capture
+    embedded_iqtaxi_rx_stream_check
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+)
+
+install(FILES
+    include/embedded_iqtaxi/axi_dma_channel.hpp
+    include/embedded_iqtaxi/control_client.hpp
+    include/embedded_iqtaxi/device.hpp
+    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/embedded_iqtaxi"
+)
+
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/embedded_iqtaxi.pc"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/pkgconfig"
 )

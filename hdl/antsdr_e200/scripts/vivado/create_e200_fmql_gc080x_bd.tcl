@@ -132,7 +132,6 @@ user.org:user:get_dna:1.0\
 xilinx.com:ip:processing_system7:5.5\
 xilinx.com:ip:proc_sys_reset:5.0\
 xilinx.com:ip:xlconcat:2.1\
-xilinx.com:ip:xlconstant:1.1\
 "
 
    set list_ips_missing ""
@@ -228,17 +227,10 @@ proc create_root_design { parentCell } {
    ] $axis_record_rx
 
   set axis_replay_tx [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:axis_rtl:1.0 axis_replay_tx ]
-  set_property -dict [ list \
-   CONFIG.HAS_TKEEP {1} \
-   CONFIG.HAS_TLAST {1} \
-   CONFIG.HAS_TREADY {1} \
-   CONFIG.HAS_TSTRB {0} \
-   CONFIG.LAYERED_METADATA {undef} \
-   CONFIG.TDATA_NUM_BYTES {8} \
-   CONFIG.TDEST_WIDTH {0} \
-   CONFIG.TID_WIDTH {0} \
-   CONFIG.TUSER_WIDTH {0} \
-   ] $axis_replay_tx
+
+  set c2x [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:axis_rtl:1.0 c2x ]
+
+  set e2x [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:axis_rtl:1.0 e2x ]
 
   set internal_rx [ create_bd_intf_port -mode Slave -vlnv xilinx.com:interface:axis_rtl:1.0 internal_rx ]
   set_property -dict [ list \
@@ -254,21 +246,6 @@ proc create_root_design { parentCell } {
    ] $internal_rx
 
   set internal_tx [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:axis_rtl:1.0 internal_tx ]
-  set_property -dict [ list \
-   CONFIG.HAS_TKEEP {1} \
-   CONFIG.HAS_TLAST {1} \
-   CONFIG.HAS_TREADY {1} \
-   CONFIG.HAS_TSTRB {0} \
-   CONFIG.LAYERED_METADATA {undef} \
-   CONFIG.TDATA_NUM_BYTES {8} \
-   CONFIG.TDEST_WIDTH {0} \
-   CONFIG.TID_WIDTH {0} \
-   CONFIG.TUSER_WIDTH {0} \
-   ] $internal_tx
-
-  set c2x [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:axis_rtl:1.0 c2x ]
-
-  set e2x [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:axis_rtl:1.0 e2x ]
 
   set phy_mdio [ create_bd_intf_port -mode Master -vlnv xilinx.com:interface:mdio_rtl:1.0 phy_mdio ]
 
@@ -475,12 +452,13 @@ proc create_root_design { parentCell } {
   set dac_valid_i0 [ create_bd_port -dir O dac_valid_i0 ]
   set eth_clk [ create_bd_port -dir O -type clk eth_clk ]
   set_property -dict [ list \
-   CONFIG.ASSOCIATED_BUSIF {e2x:x2e:x2c:c2x:axis_record_rx:axis_replay_tx:internal_rx:internal_tx:axi_sdr_ctrl:s_record:s_replay:s_axi_vfifo:s_axi_vfifo_rx:rxc_x2c:rxc_e2x:txc_c2x:txc_x2e} \
+   CONFIG.ASSOCIATED_BUSIF {e2x:x2e:x2c:c2x:axis_record_rx:axis_replay_tx:axi_sdr_ctrl:s_record:s_replay:s_axi_vfifo:s_axi_vfifo_rx:rxc_x2c:rxc_e2x:txc_c2x:txc_x2e:internal_rx:internal_tx} \
  ] $eth_clk
   set eth_rx_rst_n [ create_bd_port -dir O -type rst eth_rx_rst_n ]
   set gpio_i [ create_bd_port -dir I -from 63 -to 0 gpio_i ]
   set gpio_o [ create_bd_port -dir O -from 63 -to 0 gpio_o ]
   set gpio_t [ create_bd_port -dir O -from 63 -to 0 gpio_t ]
+  set internal_dma_rst_n [ create_bd_port -dir O -type rst internal_dma_rst_n ]
   set phy_rst_n [ create_bd_port -dir O -from 0 -to 0 -type rst phy_rst_n ]
   set_property -dict [ list \
    CONFIG.POLARITY {ACTIVE_LOW} \
@@ -512,13 +490,6 @@ proc create_root_design { parentCell } {
   set axi_ad9361_0 [ create_bd_cell -type ip -vlnv analog.com:user:axi_ad9361:1.0 axi_ad9361_0 ]
   set_property CONFIG.ADC_INIT_DELAY {29} $axi_ad9361_0
 
-  # Create instance: axi_ad9361_ctrl_const_0, and set properties
-  set axi_ad9361_ctrl_const_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:xlconstant:1.1 axi_ad9361_ctrl_const_0 ]
-  set_property -dict [list \
-    CONFIG.CONST_VAL {0} \
-    CONFIG.CONST_WIDTH {1} \
-  ] $axi_ad9361_ctrl_const_0
-
 
   # Create instance: axi_dma_0, and set properties
   set axi_dma_0 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_dma:7.1 axi_dma_0 ]
@@ -534,6 +505,7 @@ proc create_root_design { parentCell } {
     CONFIG.c_sg_length_width {26} \
   ] $axi_dma_0
 
+
   # Create instance: axi_dma_1, and set properties
   set axi_dma_1 [ create_bd_cell -type ip -vlnv xilinx.com:ip:axi_dma:7.1 axi_dma_1 ]
   set_property -dict [list \
@@ -541,7 +513,6 @@ proc create_root_design { parentCell } {
     CONFIG.c_include_s2mm_dre {1} \
     CONFIG.c_include_sg {0} \
     CONFIG.c_m_axi_mm2s_data_width {64} \
-    CONFIG.c_m_axi_s2mm_data_width {64} \
     CONFIG.c_m_axis_mm2s_tdata_width {64} \
     CONFIG.c_mm2s_burst_size {256} \
     CONFIG.c_s2mm_burst_size {256} \
@@ -909,7 +880,7 @@ proc create_root_design { parentCell } {
   connect_bd_intf_net -intf_net ps7_0_axi_periph_M03_AXI [get_bd_intf_pins axi_ethernet_0_dma/S_AXI_LITE] [get_bd_intf_pins ps7_0_axi_periph/M03_AXI]
   connect_bd_intf_net -intf_net ps7_0_axi_periph_M04_AXI [get_bd_intf_pins axi_dma_0/S_AXI_LITE] [get_bd_intf_pins ps7_0_axi_periph/M04_AXI]
   connect_bd_intf_net -intf_net ps7_0_axi_periph_M05_AXI [get_bd_intf_ports axi_sdr_ctrl] [get_bd_intf_pins ps7_0_axi_periph/M05_AXI]
-  connect_bd_intf_net -intf_net ps7_0_axi_periph_M06_AXI [get_bd_intf_pins ps7_0_axi_periph/M06_AXI] [get_bd_intf_pins axi_dma_1/S_AXI_LITE]
+  connect_bd_intf_net -intf_net ps7_0_axi_periph_M06_AXI [get_bd_intf_pins axi_dma_1/S_AXI_LITE] [get_bd_intf_pins ps7_0_axi_periph/M06_AXI]
   connect_bd_intf_net -intf_net s_axis_txc_0_1 [get_bd_intf_ports txc_x2e] [get_bd_intf_pins axi_ethernet_0/s_axis_txc]
   connect_bd_intf_net -intf_net s_axis_txd_0_1 [get_bd_intf_ports x2e] [get_bd_intf_pins axi_ethernet_0/s_axis_txd]
   connect_bd_intf_net -intf_net s_replay_1 [get_bd_intf_ports s_replay] [get_bd_intf_pins axi_mem_intercon/S02_AXI]
@@ -930,7 +901,6 @@ proc create_root_design { parentCell } {
   connect_bd_net -net axi_ad9361_0_dac_valid_i0 [get_bd_ports dac_valid_i0] [get_bd_pins axi_ad9361_0/dac_valid_i0]
   connect_bd_net -net axi_ad9361_0_l_clk [get_bd_ports ad9361_clk] [get_bd_pins axi_ad9361_0/clk] [get_bd_pins axi_ad9361_0/l_clk]
   connect_bd_net -net axi_ad9361_0_rst [get_bd_ports ad9361_rst] [get_bd_pins axi_ad9361_0/rst]
-  connect_bd_net -net axi_ad9361_ctrl_const_0_dout [get_bd_pins axi_ad9361_0/up_enable] [get_bd_pins axi_ad9361_0/up_txnrx] [get_bd_pins axi_ad9361_ctrl_const_0/dout]
   connect_bd_net -net axi_ad9361_0_tx_clk_out_n [get_bd_ports tx_clk_out_n] [get_bd_pins axi_ad9361_0/tx_clk_out_n]
   connect_bd_net -net axi_ad9361_0_tx_clk_out_p [get_bd_ports tx_clk_out_p] [get_bd_pins axi_ad9361_0/tx_clk_out_p]
   connect_bd_net -net axi_ad9361_0_tx_data_out_n [get_bd_ports tx_data_out_n] [get_bd_pins axi_ad9361_0/tx_data_out_n]
@@ -942,6 +912,7 @@ proc create_root_design { parentCell } {
   connect_bd_net -net axi_dma_0_s2mm_prmry_reset_out_n [get_bd_ports record_replay_dma_rst_n] [get_bd_pins axi_dma_0/s2mm_prmry_reset_out_n]
   connect_bd_net -net axi_dma_1_mm2s_introut [get_bd_pins axi_dma_1/mm2s_introut] [get_bd_pins xlconcat_0/In6]
   connect_bd_net -net axi_dma_1_s2mm_introut [get_bd_pins axi_dma_1/s2mm_introut] [get_bd_pins xlconcat_0/In7]
+  connect_bd_net -net axi_dma_1_s2mm_prmry_reset_out_n [get_bd_ports internal_dma_rst_n] [get_bd_pins axi_dma_1/s2mm_prmry_reset_out_n]
   connect_bd_net -net axi_ethernet_0_dma_mm2s_cntrl_reset_out_n [get_bd_pins axi_ethernet_0/axi_txc_arstn] [get_bd_pins axi_ethernet_0_dma/mm2s_cntrl_reset_out_n]
   connect_bd_net -net axi_ethernet_0_dma_mm2s_introut [get_bd_pins axi_ethernet_0_dma/mm2s_introut] [get_bd_pins xlconcat_0/In2]
   connect_bd_net -net axi_ethernet_0_dma_mm2s_prmry_reset_out_n [get_bd_pins axi_ethernet_0/axi_txd_arstn] [get_bd_pins axi_ethernet_0_dma/mm2s_prmry_reset_out_n]
@@ -1013,3 +984,5 @@ proc create_root_design { parentCell } {
 ##################################################################
 
 create_root_design ""
+
+

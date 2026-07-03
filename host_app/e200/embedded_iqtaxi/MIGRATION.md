@@ -32,4 +32,6 @@ stream transport with the internal AXI DMA device.
 - `AxiDmaChannel` wraps the E200 AXI DMA ioctl/mmap API.
 - `DmaZeroCopy` adapts `AxiDmaChannel` to the host IQTAXI `zero_copy_if`
   interface.
+- `EmbeddedIqtaxiDevice` provides the first host-like PS API for RX: open the
+  device, configure RF/PL RX settings, start RX, and receive DMA IQTAXI blocks.
 - Real RX/TX requires the PL path to be switched into DMA mode first.

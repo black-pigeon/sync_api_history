@@ -43,4 +43,4 @@ BOOT_BIN_INCLUDE_BITSTREAM := n
 SD_BITSTREAM_NAME := e200_iqtaxi.bit
 FIRMWARE_FORMAT := e200-firmware-v1
 
-BUILDROOT_LOCAL_PACKAGES += e200-init-ad9361 e200-firmware-updated
+BUILDROOT_LOCAL_PACKAGES += e200-init-ad9361 e200-firmware-updated e200-embedded-iqtaxi e200-waterfall-web

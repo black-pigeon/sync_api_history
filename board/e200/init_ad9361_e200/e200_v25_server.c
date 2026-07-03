@@ -42,8 +42,9 @@
 #define DEFAULT_TX_ATTEN_DB 10u
 #define E200_RX_GAIN_MAX_DB 73u
 #define E200_RF_CLK_MAX_LOW_RATE_DIV 12u
-#define E200_MAX_SAMPLE_BYTES_PER_PACKET 1456u
-#define DEFAULT_MAX_SAMPLE_BYTES_PER_PACKET E200_MAX_SAMPLE_BYTES_PER_PACKET
+#define E200_UDP_MAX_SAMPLE_BYTES_PER_PACKET 1456u
+#define E200_DMA_MAX_SAMPLE_BYTES_PER_PACKET ((4u * 1024u * 1024u) - E100_PACKET_HEADER_BYTES)
+#define DEFAULT_MAX_SAMPLE_BYTES_PER_PACKET E200_UDP_MAX_SAMPLE_BYTES_PER_PACKET
 #define DEFAULT_RECORD_DMA_BLOCK_SIZE (4u * 1024u * 1024u)
 #define E200_RECORD_STATUS_DONE 0x1u
 #define E200_RECORD_STATUS_ACTIVE 0x2u
@@ -99,6 +100,7 @@ typedef struct server_state {
 	uint64_t set_tx_timestamp_high;
 	uint32_t time_mode;
 	uint32_t rx_mode;
+	uint32_t dma_mode;
 	uint32_t rx_sample_nums;
 	uint32_t max_sample_bytes_per_packet;
 	uint32_t rx_sample_bytes;
@@ -580,13 +582,30 @@ static void update_tx_packet_bytes(server_state_t *state)
 	state->tx_sample_bytes = state->tx_sample_nums * 4u + 8u;
 }
 
-static uint32_t clamp_rx_packet_sample_bytes(uint32_t bytes)
+static uint32_t rx_packet_sample_bytes_limit(uint32_t dma_mode)
 {
+	return dma_mode == 1u ? E200_DMA_MAX_SAMPLE_BYTES_PER_PACKET :
+				E200_UDP_MAX_SAMPLE_BYTES_PER_PACKET;
+}
+
+static uint32_t clamp_rx_packet_sample_bytes(uint32_t bytes, uint32_t dma_mode)
+{
+	uint32_t limit = rx_packet_sample_bytes_limit(dma_mode);
+
 	if (bytes == 0u)
 		return 0u;
-	if (bytes > E200_MAX_SAMPLE_BYTES_PER_PACKET)
-		return E200_MAX_SAMPLE_BYTES_PER_PACKET;
+	if (bytes > limit)
+		return limit;
 	return bytes;
+}
+
+static void apply_rx_packet_sample_bytes(server_state_t *state)
+{
+	state->max_sample_bytes_per_packet =
+		clamp_rx_packet_sample_bytes(state->max_sample_bytes_per_packet,
+					     state->dma_mode);
+	axi_sdr_ctrl_set_max_sample_bytes_per_packet(state->sdr_ctrl,
+						     state->max_sample_bytes_per_packet);
 }
 
 static bool e200_record_config_valid(const server_state_t *state)
@@ -797,6 +816,7 @@ static void server_state_init(server_state_t *state, e100_manager *e100_dev,
 	state->discovery_sock = -1;
 	state->sample_rate = rf->sample_rate;
 	state->enabled_channel = 1u;
+	state->dma_mode = 0u;
 	state->tx_atten = rf->tx_atten;
 	state->rx_gain = rf->rx_gain;
 	state->max_sample_bytes_per_packet = DEFAULT_MAX_SAMPLE_BYTES_PER_PACKET;
@@ -1267,9 +1287,9 @@ static int handle_control(void *args)
 		break;
 
 	case CUSTOM_SET_RX_MAX_PACKET_BYTES:
-		state->max_sample_bytes_per_packet = clamp_rx_packet_sample_bytes(command.data);
-		axi_sdr_ctrl_set_max_sample_bytes_per_packet(state->sdr_ctrl,
-							      state->max_sample_bytes_per_packet);
+		state->max_sample_bytes_per_packet =
+			clamp_rx_packet_sample_bytes(command.data, state->dma_mode);
+		apply_rx_packet_sample_bytes(state);
 		e100_cmd_send_response(state->e100_dev, 0u);
 		break;
 
@@ -1325,7 +1345,9 @@ static int handle_control(void *args)
 		break;
 
 	case CUSTOM_SET_DMA_MODE:
+		state->dma_mode = command.data;
 		axi_sdr_ctrl_set_dma_mode(state->sdr_ctrl, command.data);
+		apply_rx_packet_sample_bytes(state);
 		e100_cmd_send_response(state->e100_dev, 0u);
 		break;
 
