@@ -77,12 +77,12 @@ module sfp_chdr_cpu_xport_axi_1g(
     output  wire [3:0]      txc_x2e_tkeep,
     output  wire            txc_x2e_tlast,
     output  wire            txc_x2e_tvalid,
-    input   wire            txc_x2e_tready
+    input   wire            txc_x2e_tready,
+
+    input   wire [47:0]     my_eth_addr,
+    input   wire [31:0]     my_ipv4_addr
 
 );
-
-    localparam  MAC_ADDR = 48'h000A35000122;
-    localparam  IP_ADDR = {8'd192, 8'd168, 8'd1, 8'd10} ;
 
     wire [63:0]     e2x_tdata;
     wire [111:0]    e2x_tuser;
@@ -140,8 +140,8 @@ module sfp_chdr_cpu_xport_axi_1g(
         .rxc_x2c_tlast      ( rxc_x2b_tlast         ),
         .rxc_x2c_tvalid     ( rxc_x2b_tvalid        ),
         .rxc_x2c_tready     ( rxc_x2b_tready        ),
-        .my_eth_addr        ( MAC_ADDR              ),
-        .my_ipv4_addr       ( IP_ADDR               ),
+        .my_eth_addr        ( my_eth_addr           ),
+        .my_ipv4_addr       ( my_ipv4_addr          ),
         .my_udp_chdr_port   ( 49153                 )
     );
 
@@ -246,8 +246,8 @@ module sfp_chdr_cpu_xport_axi_1g(
     uoe_packet_gen_ultrascale u_uoe_packet_gen(
         .clk               ( clk               ),
         .rst               ( rst               ),
-        .my_eth_addr       ( MAC_ADDR          ),
-        .my_ipv4_addr      ( IP_ADDR           ),
+        .my_eth_addr       ( my_eth_addr       ),
+        .my_ipv4_addr      ( my_ipv4_addr      ),
 
         .x2e_tdata         ( x2e_tdata         ),
         .x2e_tuser         ( x2e_tuser         ),

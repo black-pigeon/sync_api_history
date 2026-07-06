@@ -10,10 +10,9 @@ frm_file=""
 mode="qspi"
 yes=0
 reboot_after=0
-defer_reboot=0
 
 usage() {
-	echo "Usage: $0 --file <e206-qspi.frm|e206-sd.frm> [--mode qspi|sd] [--yes] [--reboot]" >&2
+	echo "Usage: $0 --file <e206-qspi.frm|e206-sd.frm> [--mode qspi|sd] [--yes]" >&2
 }
 
 while [ "$#" -gt 0 ]; do
@@ -31,11 +30,12 @@ while [ "$#" -gt 0 ]; do
 			shift
 			;;
 		--reboot)
-			reboot_after=1
+			echo "Manual reboot required; ignoring --reboot"
+			reboot_after=0
 			shift
 			;;
 		--defer-rootfs-reboot)
-			defer_reboot=1
+			echo "Manual reboot required; ignoring --defer-rootfs-reboot"
 			shift
 			;;
 		-h|--help)
@@ -62,6 +62,7 @@ done
 	echo "Unsupported update mode: $mode" >&2
 	exit 2
 }
+reboot_after=0
 [ -n "$frm_file" ] && [ -s "$frm_file" ] || {
 	echo "Firmware package is missing or empty: ${frm_file:-<none>}" >&2
 	exit 2
@@ -215,6 +216,26 @@ check_fits_partition() {
 	}
 }
 
+verify_written_file() {
+	name="$1"
+	path="$2"
+	expected_size="$(manifest_get "file.$name.size")"
+	expected_sha="$(manifest_get "file.$name.sha256")"
+	actual_size="$(file_size "$path")"
+	actual_sha="$(sha256sum "$path" | awk '{print $1}')"
+	[ "$expected_size" = "$actual_size" ] || {
+		echo "Written $name size mismatch on target: expected=$expected_size actual=$actual_size" >&2
+		exit 2
+	}
+	[ "$expected_sha" = "$actual_sha" ] || {
+		echo "Written $name sha256 mismatch on target" >&2
+		echo "  expected=$expected_sha" >&2
+		echo "  actual=$actual_sha" >&2
+		exit 2
+	}
+	echo "Verified $name on target: sha256=$actual_sha"
+}
+
 if [ "$mode" = "qspi" ]; then
 	verify_file BOOT.BIN
 	verify_file image.ub
@@ -240,6 +261,7 @@ if [ "$mode" = "qspi" ]; then
 	echo "This will update E206 QSPI flash:"
 	echo "  BOOT.BIN -> $boot_mtd"
 	echo "  image.ub -> $image_mtd"
+	echo "  uoe-netcfg persistent IP/MAC partition is not modified"
 	echo "Verifying streamed payload complete"
 	sync
 
@@ -288,6 +310,10 @@ else
 
 	echo "This will update E206 SD BOOT partition:"
 	echo "  $sd_dev -> $sd_mnt"
+	if [ -f "$sd_mnt/e206-firmware.manifest" ]; then
+		echo "Current SD firmware manifest before update:"
+		cat "$sd_mnt/e206-firmware.manifest"
+	fi
 	echo "Verifying streamed payload complete"
 	sync
 
@@ -298,8 +324,15 @@ else
 		cp "$src" "$dst.tmp"
 		sync
 		mv "$dst.tmp" "$dst"
+		sync
+		verify_written_file "$f" "$dst"
 	done
 	sync
+
+	if [ -f "$sd_mnt/e206-firmware.manifest" ]; then
+		echo "Installed SD firmware manifest:"
+		cat "$sd_mnt/e206-firmware.manifest"
+	fi
 
 	if [ "$mounted_here" -eq 1 ]; then
 		umount "$sd_mnt"
@@ -308,7 +341,4 @@ else
 fi
 
 echo "E206 firmware update complete."
-if [ "$reboot_after" -eq 1 ] && [ "$defer_reboot" -eq 0 ]; then
-	echo "Rebooting"
-	reboot -f
-fi
+echo "Manual reboot required."

@@ -45,6 +45,7 @@ define E200_INIT_AD9361_BUILD_CMDS
 		$(@D)/lib/platform/epoll_loop.c \
 		$(@D)/lib/platform/legacy_auth.c \
 		$(@D)/lib/platform/md5.c \
+		$(@D)/lib/platform/uoe_net_config.c \
 		$(@D)/lib/chdr/seq_fifo.c \
 		$(@D)/lib/ad9361/ad9361.c \
 		$(@D)/lib/ad9361/ad9361_api.c \

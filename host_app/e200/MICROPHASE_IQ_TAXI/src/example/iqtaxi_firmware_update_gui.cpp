@@ -7,6 +7,7 @@
 #include "backends/imgui_impl_opengl3.h"
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
@@ -15,13 +16,16 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <fstream>
 #include <mutex>
 #include <netdb.h>
+#include <netinet/in.h>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <sys/socket.h>
+#include <sys/select.h>
 #include <sys/types.h>
 #include <thread>
 #include <utility>
@@ -31,6 +35,7 @@
 namespace {
 
 constexpr int kDefaultPort = 49312;
+constexpr int kMicrophaseDiscoverPort = 49100;
 constexpr std::size_t kMaxResponseBytes = 128u * 1024u;
 constexpr std::size_t kLogLimitBytes = 512u * 1024u;
 
@@ -38,9 +43,10 @@ struct GuiState {
     char host[128] = "192.168.1.10";
     char qspi_package_path[1024] = "/home/wcc/vm_box/xilinx_image_builder/build/e206/firmware/e206-qspi.frm";
     char sd_package_path[1024] = "/home/wcc/vm_box/xilinx_image_builder/build/e206/firmware/e206-sd.frm";
+    char uoe_ip[64] = "192.168.1.10";
+    char uoe_mac[64] = "E0:78:A3:00:00:11";
     int port = kDefaultPort;
     int device_index = 0;
-    bool reboot = true;
     bool auto_scroll = true;
 
     std::atomic<bool> busy{false};
@@ -51,8 +57,20 @@ struct GuiState {
     std::string status = "idle";
     std::string log;
     std::string last_progress_log_line;
+    std::string pending_uoe_ip;
+    std::string pending_uoe_mac;
+    std::string pending_host;
+    bool pending_uoe_fields = false;
+    bool pending_host_field = false;
     int progress = 0;
     bool error = false;
+};
+
+struct MicrophaseDiscoverPacket {
+    char check[16];
+    char name[16];
+    std::uint8_t serial_number[32];
+    std::uint8_t board_version[8];
 };
 
 class TcpClient {
@@ -326,8 +344,21 @@ static std::string run_file_dialog()
 
 static void append_log(GuiState& state, const std::string& text)
 {
+    std::string normalized;
+    normalized.reserve(text.size());
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\r') {
+            normalized.push_back('\n');
+            if (i + 1 < text.size() && text[i + 1] == '\n') {
+                ++i;
+            }
+        } else {
+            normalized.push_back(text[i]);
+        }
+    }
+
     std::lock_guard<std::mutex> lock(state.mutex);
-    state.log += text;
+    state.log += normalized;
     if (state.log.size() > kLogLimitBytes) {
         state.log.erase(0, state.log.size() - kLogLimitBytes);
     }
@@ -356,6 +387,360 @@ static std::string read_sized_payload(TcpClient& client, const std::string& head
         throw std::runtime_error(context + " payload too large");
     }
     return client.recv_exact(size);
+}
+
+static std::string payload_value(const std::string& payload, const std::string& key)
+{
+    std::istringstream stream(payload);
+    std::string line;
+    const std::string prefix = key + "=";
+
+    while (std::getline(stream, line)) {
+        line = trim_copy(line);
+        if (line.rfind(prefix, 0) == 0) {
+            return line.substr(prefix.size());
+        }
+    }
+    return {};
+}
+
+static void add_unique_host(std::vector<std::string>& hosts, const std::string& host)
+{
+    if (!host.empty() && std::find(hosts.begin(), hosts.end(), host) == hosts.end()) {
+        hosts.push_back(host);
+    }
+}
+
+static bool parse_ipv4_host(const std::string& host, std::uint32_t& ip_host_order)
+{
+    in_addr addr{};
+    if (inet_pton(AF_INET, host.c_str(), &addr) != 1) {
+        return false;
+    }
+    ip_host_order = ntohl(addr.s_addr);
+    return true;
+}
+
+static std::string ipv4_to_string(std::uint32_t ip_host_order)
+{
+    in_addr addr{};
+    addr.s_addr = htonl(ip_host_order);
+    char text[INET_ADDRSTRLEN] = {};
+    if (!inet_ntop(AF_INET, &addr, text, sizeof(text))) {
+        return {};
+    }
+    return text;
+}
+
+static bool tcp_port_open_ipv4(const std::string& host, int port, int timeout_ms)
+{
+    std::uint32_t ip_host_order = 0;
+    if (!parse_ipv4_host(host, ip_host_order) || port <= 0 || port > 65535) {
+        return false;
+    }
+
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) {
+        return false;
+    }
+
+    const int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) {
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    }
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_port = htons(static_cast<std::uint16_t>(port));
+    addr.sin_addr.s_addr = htonl(ip_host_order);
+
+    const int rc = connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+    if (rc == 0) {
+        close(fd);
+        return true;
+    }
+    if (errno != EINPROGRESS) {
+        close(fd);
+        return false;
+    }
+
+    fd_set wfds;
+    FD_ZERO(&wfds);
+    FD_SET(fd, &wfds);
+    timeval tv{};
+    tv.tv_sec = timeout_ms / 1000;
+    tv.tv_usec = (timeout_ms % 1000) * 1000;
+    const int sel = select(fd + 1, nullptr, &wfds, nullptr, &tv);
+    if (sel <= 0 || !FD_ISSET(fd, &wfds)) {
+        close(fd);
+        return false;
+    }
+
+    int so_error = 0;
+    socklen_t so_error_len = sizeof(so_error);
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &so_error, &so_error_len) != 0) {
+        close(fd);
+        return false;
+    }
+    close(fd);
+    return so_error == 0;
+}
+
+static std::vector<std::string> scan_ipv4_subnet_for_port(std::uint32_t seed_ip,
+                                                          int port,
+                                                          int timeout_ms,
+                                                          const GuiState& state)
+{
+    struct Probe {
+        int fd = -1;
+        std::string host;
+    };
+
+    std::vector<std::string> found;
+    std::vector<Probe> probes;
+    const std::uint32_t base = seed_ip & 0xFFFFFF00u;
+
+    for (std::uint32_t i = 1; i < 255; ++i) {
+        if (state.cancel_requested.load()) {
+            break;
+        }
+        const int fd = socket(AF_INET, SOCK_STREAM, 0);
+        if (fd < 0) {
+            continue;
+        }
+        const int flags = fcntl(fd, F_GETFL, 0);
+        if (flags >= 0) {
+            fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+        }
+
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_port = htons(static_cast<std::uint16_t>(port));
+        addr.sin_addr.s_addr = htonl(base | i);
+
+        const int rc = connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr));
+        if (rc == 0) {
+            add_unique_host(found, ipv4_to_string(base | i));
+            close(fd);
+        } else if (errno == EINPROGRESS) {
+            probes.push_back({fd, ipv4_to_string(base | i)});
+        } else {
+            close(fd);
+        }
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (!probes.empty() && std::chrono::steady_clock::now() < deadline) {
+        if (state.cancel_requested.load()) {
+            break;
+        }
+
+        fd_set wfds;
+        FD_ZERO(&wfds);
+        int max_fd = -1;
+        for (const Probe& probe : probes) {
+            if (probe.fd >= 0 && probe.fd < FD_SETSIZE) {
+                FD_SET(probe.fd, &wfds);
+                max_fd = std::max(max_fd, probe.fd);
+            }
+        }
+        if (max_fd < 0) {
+            break;
+        }
+
+        timeval tv{};
+        tv.tv_sec = 0;
+        tv.tv_usec = 50000;
+        const int sel = select(max_fd + 1, nullptr, &wfds, nullptr, &tv);
+        if (sel < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        if (sel == 0) {
+            continue;
+        }
+
+        probes.erase(std::remove_if(probes.begin(), probes.end(), [&](const Probe& probe) {
+            if (probe.fd < 0 || probe.fd >= FD_SETSIZE || !FD_ISSET(probe.fd, &wfds)) {
+                return false;
+            }
+
+            int so_error = 0;
+            socklen_t so_error_len = sizeof(so_error);
+            if (getsockopt(probe.fd, SOL_SOCKET, SO_ERROR, &so_error, &so_error_len) == 0 &&
+                so_error == 0) {
+                add_unique_host(found, probe.host);
+            }
+            close(probe.fd);
+            return true;
+        }), probes.end());
+    }
+
+    for (const Probe& probe : probes) {
+        if (probe.fd >= 0) {
+            close(probe.fd);
+        }
+    }
+    return found;
+}
+
+static void send_discover_request(GuiState& state, int port)
+{
+    try {
+        std::string seed_host;
+        {
+            std::lock_guard<std::mutex> lock(state.mutex);
+            seed_host = state.host;
+        }
+
+        set_status(state, "discovering devices", false, 0);
+        append_log(state, "$ FIND_DEVICES udp:" + std::to_string(kMicrophaseDiscoverPort) +
+                          " tcp:" + std::to_string(port) + "\n");
+
+        std::vector<std::string> found_hosts;
+        if (tcp_port_open_ipv4(seed_host, port, 300)) {
+            add_unique_host(found_hosts, seed_host);
+            append_log(state, "found firmware service at " + seed_host + ":" +
+                              std::to_string(port) + "\n");
+        }
+
+        const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd < 0) {
+            throw std::runtime_error(std::string("discover socket failed: ") + std::strerror(errno));
+        }
+        ActiveSocket active_socket(state, fd);
+
+        const int yes = 1;
+        setsockopt(fd, SOL_SOCKET, SO_BROADCAST, &yes, sizeof(yes));
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+
+        timeval timeout{};
+        timeout.tv_sec = 0;
+        timeout.tv_usec = 250000;
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+
+        sockaddr_in dst{};
+        dst.sin_family = AF_INET;
+        dst.sin_port = htons(kMicrophaseDiscoverPort);
+        dst.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+
+        std::vector<sockaddr_in> discover_targets;
+        discover_targets.push_back(dst);
+        std::uint32_t seed_ip = 0;
+        if (parse_ipv4_host(seed_host, seed_ip)) {
+            sockaddr_in unicast = dst;
+            unicast.sin_addr.s_addr = htonl(seed_ip);
+            discover_targets.push_back(unicast);
+
+            sockaddr_in directed = dst;
+            directed.sin_addr.s_addr = htonl((seed_ip & 0xFFFFFF00u) | 0xFFu);
+            discover_targets.push_back(directed);
+        }
+
+        MicrophaseDiscoverPacket request{};
+        std::snprintf(request.check, sizeof(request.check), "%s", "MicroPhase");
+        std::snprintf(request.name, sizeof(request.name), "%s", "e100");
+
+        for (int attempt = 0; attempt < 3; ++attempt) {
+            throw_if_cancelled(state);
+            for (sockaddr_in& target : discover_targets) {
+                const ssize_t sent = sendto(fd, &request, sizeof(request), 0,
+                                            reinterpret_cast<sockaddr*>(&target), sizeof(target));
+                if (sent != static_cast<ssize_t>(sizeof(request))) {
+                    append_log(state, std::string("discover send failed: ") +
+                                      std::strerror(errno) + "\n");
+                }
+            }
+        }
+
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
+        while (std::chrono::steady_clock::now() < deadline) {
+            throw_if_cancelled(state);
+
+            fd_set rfds;
+            FD_ZERO(&rfds);
+            FD_SET(fd, &rfds);
+            timeval tv{};
+            tv.tv_sec = 0;
+            tv.tv_usec = 200000;
+            const int rc = select(fd + 1, &rfds, nullptr, nullptr, &tv);
+            if (rc < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                throw std::runtime_error(std::string("discover select failed: ") +
+                                         std::strerror(errno));
+            }
+            if (rc == 0 || !FD_ISSET(fd, &rfds)) {
+                continue;
+            }
+
+            MicrophaseDiscoverPacket response{};
+            sockaddr_in src{};
+            socklen_t src_len = sizeof(src);
+            const ssize_t n = recvfrom(fd, &response, sizeof(response), 0,
+                                       reinterpret_cast<sockaddr*>(&src), &src_len);
+            if (n != static_cast<ssize_t>(sizeof(response))) {
+                continue;
+            }
+            const bool is_known_device =
+                std::strncmp(response.name, "E206", 4) == 0 ||
+                std::strncmp(response.name, "E200", 4) == 0;
+            if (std::strncmp(response.check, "MicroPhase", sizeof(response.check)) != 0 ||
+                !is_known_device) {
+                continue;
+            }
+
+            char ip[INET_ADDRSTRLEN] = {};
+            if (!inet_ntop(AF_INET, &src.sin_addr, ip, sizeof(ip))) {
+                continue;
+            }
+            const std::string host = ip;
+            if (std::find(found_hosts.begin(), found_hosts.end(), host) == found_hosts.end()) {
+                found_hosts.push_back(host);
+                append_log(state, "found " + std::string(response.name) +
+                                  " discovery response at " + host + ":" +
+                                  std::to_string(port) + "\n");
+            }
+        }
+
+        close(fd);
+        state.active_socket.store(-1);
+
+        if (found_hosts.empty() && seed_ip != 0u) {
+            append_log(state, "no UDP response; scanning " +
+                              ipv4_to_string(seed_ip & 0xFFFFFF00u) + "/24 on tcp:" +
+                              std::to_string(port) + "\n");
+            for (const std::string& host : scan_ipv4_subnet_for_port(seed_ip, port, 650, state)) {
+                add_unique_host(found_hosts, host);
+                append_log(state, "found firmware service at " + host + ":" +
+                                  std::to_string(port) + "\n");
+            }
+        }
+
+        if (found_hosts.empty()) {
+            append_log(state, "no firmware service found\n");
+            set_status(state, "no device found", true);
+            return;
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(state.mutex);
+            state.pending_host = found_hosts.front();
+            state.pending_host_field = true;
+        }
+        set_status(state, "device found: " + found_hosts.front(), false, 100);
+    } catch (const std::exception& ex) {
+        if (state.cancel_requested.load()) {
+            append_log(state, "operation canceled\n");
+            set_status(state, "operation canceled", false);
+            return;
+        }
+        append_log(state, std::string("error: ") + ex.what() + "\n");
+        set_status(state, ex.what(), true);
+    }
 }
 
 static void send_status_request(GuiState& state, std::string host, int port)
@@ -393,9 +778,65 @@ static void send_status_request(GuiState& state, std::string host, int port)
     }
 }
 
+static void send_uoe_netcfg_request(GuiState& state, std::string host, int port,
+                                    std::string command, std::string label)
+{
+    try {
+        set_status(state, "connecting", false, 0);
+        append_log(state, "$ " + command + " " + host + ":" + std::to_string(port) + "\n");
+        TcpClient client(host, port);
+        ActiveSocket active_socket(state, client.fd());
+        throw_if_cancelled(state);
+
+        command += "\n";
+        client.send_all(command.data(), command.size());
+
+        const std::string header = client.recv_line();
+        if (header.rfind("ERR ", 0) == 0) {
+            throw std::runtime_error(header.substr(4));
+        }
+        if (header.rfind("OK ", 0) != 0) {
+            throw std::runtime_error("unexpected UOE netcfg response: " + header);
+        }
+        const std::string payload = read_sized_payload(client, header, "UOE netcfg");
+        append_log(state, payload);
+        if (payload.empty() || payload.back() != '\n') {
+            append_log(state, "\n");
+        }
+        if (command.rfind("SET_IP_ADDR ", 0) == 0 ||
+            command.rfind("SET_MAC_ADDR ", 0) == 0 ||
+            command.rfind("SET_UOE_IP ", 0) == 0 ||
+            command.rfind("SET_UOE_MAC ", 0) == 0) {
+            append_log(state, "persistent UOE netcfg saved; restart the device to apply it\n");
+        }
+        const std::string ip = payload_value(payload, "ip");
+        const std::string mac = payload_value(payload, "mac");
+        if (!ip.empty() || !mac.empty()) {
+            std::lock_guard<std::mutex> lock(state.mutex);
+            state.pending_uoe_ip = ip;
+            state.pending_uoe_mac = mac;
+            state.pending_uoe_fields = true;
+        }
+        set_status(state, std::move(label), false, 100);
+    } catch (const std::exception& ex) {
+        if (state.cancel_requested.load()) {
+            append_log(state, "operation canceled\n");
+            set_status(state, "operation canceled", false);
+            return;
+        }
+        append_log(state, std::string("error: ") + ex.what() + "\n");
+        if (std::string(ex.what()).find("write uoe-netcfg failed") != std::string::npos) {
+            append_log(state,
+                       "hint: the running board firmware must expose the uoe-netcfg MTD partition; "
+                       "update firmware and restart before saving persistent UOE IP/MAC\n");
+        }
+        set_status(state, ex.what(), true);
+    }
+}
+
 static void send_update_request(GuiState& state, std::string host, int port,
                                 std::string device,
-                                std::string package_path, std::string mode, bool reboot)
+                                std::string package_path, std::string mode)
 {
     try {
         if (mode != "qspi" && mode != "sd") {
@@ -432,7 +873,7 @@ static void send_update_request(GuiState& state, std::string host, int port,
         ActiveSocket active_socket(state, client.fd());
         throw_if_cancelled(state);
         std::ostringstream header;
-        header << "UPDATE " << mode << " " << (reboot ? 1 : 0) << " " << size << "\n";
+        header << "UPDATE " << mode << " 0 " << size << "\n";
         const std::string header_text = header.str();
         client.send_all(header_text.data(), header_text.size());
 
@@ -457,20 +898,14 @@ static void send_update_request(GuiState& state, std::string host, int port,
         }
 
         bool script_reported_complete = false;
-        bool reboot_progress_seen = false;
         while (true) {
             throw_if_cancelled(state);
             std::string line;
             try {
                 line = client.recv_line();
             } catch (const std::exception&) {
-                if (script_reported_complete || reboot_progress_seen) {
-                    set_status(state,
-                               reboot && reboot_progress_seen ?
-                                   "firmware update complete, board is rebooting" :
-                                   "firmware update complete",
-                               false,
-                               100);
+                if (script_reported_complete) {
+                    set_status(state, "firmware update complete; restart device manually", false, 100);
                     break;
                 }
                 throw;
@@ -486,9 +921,6 @@ static void send_update_request(GuiState& state, std::string host, int port,
                 std::string message;
                 std::getline(iss, message);
                 message = trim_copy(message);
-                if (pct >= 100 && message.find("Rebooting") != std::string::npos) {
-                    reboot_progress_seen = true;
-                }
                 set_status(state, message.empty() ? "updating firmware" : message, false, pct);
                 {
                     std::lock_guard<std::mutex> lock(state.mutex);
@@ -523,7 +955,7 @@ static void send_update_request(GuiState& state, std::string host, int port,
                         append_log(state, "\n");
                     }
                 }
-                set_status(state, "firmware update complete", false, 100);
+                set_status(state, "firmware update complete; restart device manually", false, 100);
                 break;
             }
             throw std::runtime_error("unexpected update response: " + line);
@@ -556,6 +988,28 @@ static void start_worker(GuiState& state, Fn&& fn)
 
 static void render_gui(GuiState& state)
 {
+    {
+        std::lock_guard<std::mutex> lock(state.mutex);
+        if (state.pending_uoe_fields) {
+            if (!state.pending_uoe_ip.empty()) {
+                std::snprintf(state.uoe_ip, sizeof(state.uoe_ip), "%s", state.pending_uoe_ip.c_str());
+            }
+            if (!state.pending_uoe_mac.empty()) {
+                std::snprintf(state.uoe_mac, sizeof(state.uoe_mac), "%s", state.pending_uoe_mac.c_str());
+            }
+            state.pending_uoe_ip.clear();
+            state.pending_uoe_mac.clear();
+            state.pending_uoe_fields = false;
+        }
+        if (state.pending_host_field) {
+            if (!state.pending_host.empty()) {
+                std::snprintf(state.host, sizeof(state.host), "%s", state.pending_host.c_str());
+            }
+            state.pending_host.clear();
+            state.pending_host_field = false;
+        }
+    }
+
     ImGuiIO& io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f), ImGuiCond_Always);
     ImGui::SetNextWindowSize(io.DisplaySize, ImGuiCond_Always);
@@ -584,6 +1038,20 @@ static void render_gui(GuiState& state)
     ImGui::SameLine();
     ImGui::SetNextItemWidth(90.0f);
     ImGui::InputInt("##Port", &state.port, 0, 0);
+    ImGui::SameLine();
+    const bool discovery_busy = state.busy.load();
+    if (discovery_busy) {
+        ImGui::BeginDisabled();
+    }
+    if (ImGui::Button("Find Devices")) {
+        const int port = state.port;
+        start_worker(state, [&state, port]() {
+            send_discover_request(state, port);
+        });
+    }
+    if (discovery_busy) {
+        ImGui::EndDisabled();
+    }
 
     ImGui::TextUnformatted("QSPI FRM");
     ImGui::SameLine(92.0f);
@@ -621,9 +1089,17 @@ static void render_gui(GuiState& state)
         }
     }
 
-    ImGui::Checkbox("Reboot after update", &state.reboot);
-    ImGui::SameLine();
     ImGui::Checkbox("Auto scroll log", &state.auto_scroll);
+
+    ImGui::TextUnformatted("UOE IP");
+    ImGui::SameLine(92.0f);
+    ImGui::SetNextItemWidth(180.0f);
+    ImGui::InputText("##UoeIp", state.uoe_ip, sizeof(state.uoe_ip));
+    ImGui::SameLine();
+    ImGui::TextUnformatted("UOE MAC");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(180.0f);
+    ImGui::InputText("##UoeMac", state.uoe_mac, sizeof(state.uoe_mac));
 
     const bool busy = state.busy.load();
     if (busy) {
@@ -645,9 +1121,8 @@ static void render_gui(GuiState& state)
         const int port = state.port;
         const std::string device = selected_device;
         const std::string package_path = state.qspi_package_path;
-        const bool reboot = state.reboot;
-        start_worker(state, [&state, host, port, device, package_path, reboot]() {
-            send_update_request(state, host, port, device, package_path, "qspi", reboot);
+        start_worker(state, [&state, host, port, device, package_path]() {
+            send_update_request(state, host, port, device, package_path, "qspi");
         });
     }
     if (e200_selected) {
@@ -662,9 +1137,36 @@ static void render_gui(GuiState& state)
         const int port = state.port;
         const std::string device = selected_device;
         const std::string package_path = state.sd_package_path;
-        const bool reboot = state.reboot;
-        start_worker(state, [&state, host, port, device, package_path, reboot]() {
-            send_update_request(state, host, port, device, package_path, "sd", reboot);
+        start_worker(state, [&state, host, port, device, package_path]() {
+            send_update_request(state, host, port, device, package_path, "sd");
+        });
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Read UOE NetCfg")) {
+        const std::string host = state.host;
+        const int port = state.port;
+        start_worker(state, [&state, host, port]() {
+            send_uoe_netcfg_request(state, host, port, "GET_UOE_NETCFG", "UOE netcfg read complete");
+        });
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Save UOE IP")) {
+        const std::string host = state.host;
+        const int port = state.port;
+        const std::string ip = state.uoe_ip;
+        start_worker(state, [&state, host, port, ip]() {
+            send_uoe_netcfg_request(state, host, port, "SET_IP_ADDR " + ip,
+                                    "UOE IP saved; restart device to apply");
+        });
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Save UOE MAC")) {
+        const std::string host = state.host;
+        const int port = state.port;
+        const std::string mac = state.uoe_mac;
+        start_worker(state, [&state, host, port, mac]() {
+            send_uoe_netcfg_request(state, host, port, "SET_MAC_ADDR " + mac,
+                                    "UOE MAC saved; restart device to apply");
         });
     }
     if (busy) {

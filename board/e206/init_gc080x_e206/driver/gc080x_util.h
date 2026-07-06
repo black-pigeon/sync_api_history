@@ -99,7 +99,9 @@ void     dec2hex_addzero_u8        (uint8_t  val        , uint8_t num, char*str)
 void     dec2hex_addzero_u16       (uint16_t val        , uint16_t num, char*str);
 int32_t  hex2dec                   (char str_hex[]);
 
-uint8_t  extract_value_from_diff_format(uint8_t index , const uint8_t *value , const uint8_t *idx);
+#define extract_value_from_diff_format(index, value, idx) \
+    _extract_value_from_diff_format(index, value, idx, sizeof(idx) / sizeof(uint8_t))
+uint8_t  _extract_value_from_diff_format(uint8_t index , const uint8_t *value , const uint8_t *idx, uint8_t num);
 void     cal_atan_amp              (int32_t  CosIn      , int32_t    SinIn         , uint32_t * AmpOut, int32_t * PhaseOut);
 void     cal_cos_sin               (int32_t  PhaseIn    , int32_t  * CosOut        , int32_t  * SinOut                    );
 void     cal_10_pow_x              (int32_t  x_fix_int  , uint32_t   x_frac_bw     , int32_t  * intg_part        , int32_t * frac_part, uint32_t frac_part_bw);

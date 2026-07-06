@@ -78,6 +78,7 @@ BOOT_BIN := $(BUILD_DIR)/BOOT.BIN
 BOOT_PROFILE_STAMP := $(BUILD_DIR)/.boot-profile
 
 SD_DIR := $(BUILD_DIR)/sd
+SD_BUILD_INFO := $(SD_DIR)/$(BOARD)-firmware.manifest
 EMMC_DIR := $(BUILD_DIR)/emmc
 QSPI_DIR := $(BUILD_DIR)/qspi
 QSPI_IMAGE := $(QSPI_DIR)/flash_$(BOARD).bin
@@ -539,7 +540,22 @@ endif
 $(SD_DIR)/uEnv.txt: $(RENDERED_UENV_FILE) | $(SD_DIR)
 	cp $< $@
 
-sd: check-source-board $(SD_DIR)/$(SD_BOOT_IMAGE_NAME) $(SD_DIR)/$(SD_KERNEL_IMAGE_NAME) $(SD_DIR)/uEnv.txt $(SD_DIR)/$(SD_DTB_NAME) $(SD_DIR)/$(SD_RAMDISK_NAME) $(SD_BITSTREAM_FILE)
+$(SD_BUILD_INFO): $(SD_DIR)/$(SD_BOOT_IMAGE_NAME) $(SD_DIR)/$(SD_KERNEL_IMAGE_NAME) $(SD_DIR)/uEnv.txt $(SD_DIR)/$(SD_DTB_NAME) $(SD_DIR)/$(SD_RAMDISK_NAME) $(SD_BITSTREAM_FILE) | $(SD_DIR)
+	{ \
+		echo "format=$(BOARD)-sd-boot-manifest-v1"; \
+		echo "board=$(BOARD)"; \
+		echo "version=$$(git describe --abbrev=8 --dirty --always --tags 2>/dev/null || echo unknown)"; \
+		echo "created_utc=$$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+		for f in "$(SD_DIR)"/*; do \
+			[ -f "$$f" ] || continue; \
+			name="$$(basename "$$f")"; \
+			[ "$$name" != "$$(basename "$@")" ] || continue; \
+			echo "file.$$name.size=$$(stat -c '%s' "$$f")"; \
+			echo "file.$$name.sha256=$$(sha256sum "$$f" | awk '{print $$1}')"; \
+		done; \
+	} > $@
+
+sd: check-source-board $(SD_DIR)/$(SD_BOOT_IMAGE_NAME) $(SD_DIR)/$(SD_KERNEL_IMAGE_NAME) $(SD_DIR)/uEnv.txt $(SD_DIR)/$(SD_DTB_NAME) $(SD_DIR)/$(SD_RAMDISK_NAME) $(SD_BITSTREAM_FILE) $(SD_BUILD_INFO)
 
 $(EMMC_BOOT_BIN_FILE): FORCE | $(EMMC_DIR)
 	if [ "$$(cat "$(BOOT_PROFILE_STAMP)" 2>/dev/null)" != "sd|n" ]; then \
@@ -579,6 +595,7 @@ $(QSPI_LAYOUT): | $(QSPI_DIR)
 		'Raw QSPI layout:' \
 		'  $(QSPI_BOOT_OFFSET)  BOOT.BIN' \
 		'  $(QSPI_IMAGE_OFFSET)  image.ub' \
+		$(if $(strip $(QSPI_NETCFG_OFFSET)),'  $(QSPI_NETCFG_OFFSET)  uoe-netcfg (persistent IP/MAC, not firmware)') \
 		'' \
 		'Adjust offsets in board/$(BOARD)/board.mk if your flash map differs.' > $@
 

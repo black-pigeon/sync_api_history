@@ -189,9 +189,8 @@ char * enum2str_rx_port_e(rx_port_e port,char * str)
     return str;
 }
 
-uint8_t extract_value_from_diff_format(uint8_t index , const uint8_t *value , const uint8_t *idx)
+uint8_t _extract_value_from_diff_format(uint8_t index , const uint8_t *value , const uint8_t *idx, uint8_t num)
 {
-    uint8_t num = sizeof(idx) / sizeof(uint8_t);
     uint8_t i;
     uint8_t ret;
     ret = value[0];

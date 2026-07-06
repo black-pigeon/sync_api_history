@@ -65,7 +65,12 @@
 
 		partition@400000 {
 			label = "qspi-image";
-			reg = <0x00400000 0x01c00000>;
+			reg = <0x00400000 0x01be0000>;
+		};
+
+		partition@1fe0000 {
+			label = "uoe-netcfg";
+			reg = <0x01fe0000 0x00010000>;
 		};
 	};
 };

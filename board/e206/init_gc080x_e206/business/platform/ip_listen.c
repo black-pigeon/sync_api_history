@@ -1,229 +1,292 @@
-#define _GNU_SOURCE
-#include <stdio.h>
-#include <stdlib.h>
-#include <unistd.h>
-#include <string.h>
+#include <arpa/inet.h>
 #include <errno.h>
-#include <pthread.h>
-
-#include <sys/socket.h>
+#include <ifaddrs.h>
 #include <linux/netlink.h>
 #include <linux/rtnetlink.h>
 #include <net/if.h>
-#include <arpa/inet.h>
-#include <ifaddrs.h>
 #include <netpacket/packet.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <axi_sdr_ctrl.h>
 
 #define NL_BUFSIZE 4096
+#define UOE_NETDEV "eth0"
 
-static volatile uint32_t last_primary_ip = 0; // 当前主 IP
-static volatile uint32_t last_user_ip = 0;    // 用户最后设置的 IP
-static volatile uint32_t current_ip = 192 << 24 | 168 << 16 | 1 << 8 | 10;
-axi_sdr_ctrl *sdr_ctrl_dev_;
+typedef struct net_identity
+{
+    uint32_t ip;
+    uint64_t mac;
+    bool has_ip;
+    bool has_mac;
+} net_identity_t;
 
-int get_eth0_mac(unsigned char mac[6]);
+static uint32_t last_pl_ip;
+static uint64_t last_pl_mac;
+static bool last_pl_ip_valid;
+static bool last_pl_mac_valid;
 
-/* 将 uint32_t 转成字符串 */
-static void ip2str(uint32_t ip, char *buf, size_t len) {
+static void ip2str(uint32_t ip, char *buf, size_t len)
+{
     struct in_addr a = { .s_addr = htonl(ip) };
     inet_ntop(AF_INET, &a, buf, len);
 }
 
-/* 获取 eth0 当前稳定主 IPv4 */
-static int get_stable_eth0_ip(uint32_t *out_ip)
+static void mac2str(uint64_t mac, char *buf, size_t len)
 {
-    struct ifaddrs *ifaddr, *ifa;
+    snprintf(buf, len, "%02llX:%02llX:%02llX:%02llX:%02llX:%02llX",
+             (unsigned long long)((mac >> 40) & 0xFFu),
+             (unsigned long long)((mac >> 32) & 0xFFu),
+             (unsigned long long)((mac >> 24) & 0xFFu),
+             (unsigned long long)((mac >> 16) & 0xFFu),
+             (unsigned long long)((mac >> 8) & 0xFFu),
+             (unsigned long long)(mac & 0xFFu));
+}
+
+static bool usable_ipv4(uint32_t ip)
+{
+    if (ip == 0u)
+    {
+        return false;
+    }
+    if ((ip & 0xFFFF0000u) == 0xA9FE0000u)
+    {
+        return false;
+    }
+    if ((ip & 0xFF000000u) == 0x7F000000u)
+    {
+        return false;
+    }
+    return true;
+}
+
+static uint64_t mac_bytes_to_u64(const unsigned char mac[6])
+{
+    uint64_t value = 0;
+    size_t i;
+
+    for (i = 0; i < 6u; i++)
+    {
+        value <<= 8;
+        value |= mac[i];
+    }
+
+    return value;
+}
+
+static int read_net_identity(net_identity_t *identity)
+{
+    struct ifaddrs *ifaddr;
+    struct ifaddrs *ifa;
+
+    memset(identity, 0, sizeof(*identity));
+
     if (getifaddrs(&ifaddr) < 0)
+    {
         return -1;
-
-    int found = 0;
-    for (ifa = ifaddr; ifa; ifa = ifa->ifa_next) {
-        if (!ifa->ifa_addr) continue;
-        if (ifa->ifa_addr->sa_family != AF_INET) continue;
-        if (strcmp(ifa->ifa_name, "eth0") != 0) continue;
-
-        struct sockaddr_in *sin = (struct sockaddr_in *)ifa->ifa_addr;
-        uint32_t ip = ntohl(sin->sin_addr.s_addr);
-
-        if ((ip & 0xFFFF0000) == 0xA9FE0000) continue; // link-local
-        if ((ip & 0xFF000000) == 0x7F000000) continue; // loopback
-
-        *out_ip = ip;
-        found = 1;
-        break;
     }
 
-    freeifaddrs(ifaddr);
-    return found ? 0 : -1;
-}
+    for (ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next)
+    {
+        if (ifa->ifa_addr == NULL || strcmp(ifa->ifa_name, UOE_NETDEV) != 0)
+        {
+            continue;
+        }
 
-/* 判断 IP 是否为 secondary */
-static int is_secondary_ip(struct nlmsghdr *nh)
-{
-    struct ifaddrmsg *ifa = NLMSG_DATA(nh);
-    return (ifa->ifa_flags & IFA_F_SECONDARY) ? 1 : 0;
-}
+        if (ifa->ifa_addr->sa_family == AF_INET && !identity->has_ip)
+        {
+            const struct sockaddr_in *sin =
+                (const struct sockaddr_in *)ifa->ifa_addr;
+            uint32_t ip = ntohl(sin->sin_addr.s_addr);
 
-/* 强制设置 IP 为主 IP */
-static void force_set_primary_ip(const char *ip_str)
-{
-    char cmd[128];
-    // flush 并设置为主 IP
-    snprintf(cmd, sizeof(cmd),
-             "ip addr flush dev eth0 && ip addr add %s/24 dev eth0", ip_str);
-    system(cmd);
-    printf("[FORCE] Set IP %s as primary\n", ip_str);
-}
+            if (usable_ipv4(ip))
+            {
+                identity->ip = ip;
+                identity->has_ip = true;
+            }
+        }
+        else if (ifa->ifa_addr->sa_family == AF_PACKET && !identity->has_mac)
+        {
+            const struct sockaddr_ll *s =
+                (const struct sockaddr_ll *)ifa->ifa_addr;
 
-/* 处理地址事件 */
-static void handle_addr_event(struct nlmsghdr *nh)
-{
-    struct ifaddrmsg *ifa = NLMSG_DATA(nh);
-    if (ifa->ifa_family != AF_INET) return;
-
-    char ifname[IFNAMSIZ];
-    if_indextoname(ifa->ifa_index, ifname);
-    if (strcmp(ifname, "eth0") != 0) return;
-
-    struct rtattr *rta = IFA_RTA(ifa);
-    int len = IFA_PAYLOAD(nh);
-
-    uint32_t ip = 0;
-    for (; RTA_OK(rta, len); rta = RTA_NEXT(rta, len)) {
-        if (rta->rta_type == IFA_LOCAL || rta->rta_type == IFA_ADDRESS) {
-            memcpy(&ip, RTA_DATA(rta), sizeof(uint32_t));
-            break;
+            if (s->sll_halen == 6)
+            {
+                identity->mac = mac_bytes_to_u64(s->sll_addr);
+                identity->has_mac = true;
+            }
         }
     }
 
-    if (!ip) return;
-    ip = ntohl(ip);
+    freeifaddrs(ifaddr);
+    return 0;
+}
 
-    if ((ip & 0xFFFF0000) == 0xA9FE0000) return; // link-local
-    if ((ip & 0xFF000000) == 0x7F000000) return; // loopback
-
+static void sync_net_identity_to_pl(axi_sdr_ctrl *sdr_ctrl)
+{
+    net_identity_t identity;
+    bool ip_changed;
+    bool mac_changed;
     char ip_str[INET_ADDRSTRLEN];
-    ip2str(ip, ip_str, sizeof(ip_str));
+    char mac_str[18];
 
-    // 记录用户最后设置的 IP
-    last_user_ip = ip;
-
-    if (!is_secondary_ip(nh)) {
-        last_primary_ip = ip;
-        if(current_ip != ip){
-            force_set_primary_ip(ip_str);
-            current_ip = ip;
-            unsigned char mac[6];
-            get_eth0_mac(mac);
-            uint64_t mac_u64 = 0;
-            for(int i=0;i < 6;i++){
-                mac_u64 <<= 8;
-                mac_u64 |= mac[i];
-            }
-            axi_sdr_ctrl_set_mac_address(sdr_ctrl_dev_, mac_u64);
-	        axi_sdr_ctrl_set_ip_address(sdr_ctrl_dev_, current_ip);
-            printf("[NETLINK] NEW PRIMARY IPv4: %s\n", ip_str);
-        }
-    } else {
-        // 强制升级为主 IP
-        force_set_primary_ip(ip_str);
-        last_primary_ip = ip;
+    if (sdr_ctrl == NULL)
+    {
+        return;
     }
+
+    if (read_net_identity(&identity) < 0)
+    {
+        perror("getifaddrs");
+        return;
+    }
+
+    ip_changed = identity.has_ip &&
+                 (!last_pl_ip_valid || identity.ip != last_pl_ip);
+    mac_changed = identity.has_mac &&
+                  (!last_pl_mac_valid || identity.mac != last_pl_mac);
+
+    if (!ip_changed && !mac_changed)
+    {
+        return;
+    }
+
+    if (mac_changed)
+    {
+        axi_sdr_ctrl_set_mac_address(sdr_ctrl, identity.mac);
+        last_pl_mac = identity.mac;
+        last_pl_mac_valid = true;
+    }
+
+    if (ip_changed)
+    {
+        axi_sdr_ctrl_set_ip_address(sdr_ctrl, identity.ip);
+        last_pl_ip = identity.ip;
+        last_pl_ip_valid = true;
+    }
+
+    if (identity.has_ip)
+    {
+        ip2str(identity.ip, ip_str, sizeof(ip_str));
+    }
+    else
+    {
+        snprintf(ip_str, sizeof(ip_str), "unavailable");
+    }
+
+    if (identity.has_mac)
+    {
+        mac2str(identity.mac, mac_str, sizeof(mac_str));
+    }
+    else
+    {
+        snprintf(mac_str, sizeof(mac_str), "unavailable");
+    }
+
+    printf("[NETLINK] synced %s to PL: IP=%s MAC=%s\n",
+           UOE_NETDEV, ip_str, mac_str);
 }
 
-int get_eth0_mac(unsigned char mac[6])
+static bool is_uoe_addr_event(const struct nlmsghdr *nh)
 {
-    struct ifaddrs *ifaddr, *ifa;
-    if (getifaddrs(&ifaddr) == -1) return -1;
-
-    for (ifa = ifaddr; ifa; ifa = ifa->ifa_next) {
-        if (!ifa->ifa_addr) continue;
-        if (strcmp(ifa->ifa_name, "eth0") != 0) continue;
-        if (ifa->ifa_addr->sa_family == AF_PACKET) {
-            struct sockaddr_ll *s = (struct sockaddr_ll*)ifa->ifa_addr;
-            if (s->sll_halen == 6) {
-                memcpy(mac, s->sll_addr, 6);
-                freeifaddrs(ifaddr);
-                return 0;
-            }
-        }
-    }
-    freeifaddrs(ifaddr);
-    return -1;
-}
-
-/* 处理 link / MAC 事件 */
-static void handle_link_event(struct nlmsghdr *nh)
-{
-    struct ifinfomsg *ifi = NLMSG_DATA(nh);
-    struct rtattr *rta = IFLA_RTA(ifi);
-    int len = IFLA_PAYLOAD(nh);
-
+    const struct ifaddrmsg *ifa = NLMSG_DATA(nh);
     char ifname[IFNAMSIZ];
-    if_indextoname(ifi->ifi_index, ifname);
 
-    unsigned char mac[6];
-    int mac_ok = 0;
-    for (; RTA_OK(rta, len); rta = RTA_NEXT(rta, len)) {
-        if (rta->rta_type == IFLA_ADDRESS && RTA_PAYLOAD(rta) == 6) {
-            memcpy(mac, RTA_DATA(rta), 6);
-            mac_ok = 1;
-        }
+    if (ifa->ifa_family != AF_INET)
+    {
+        return false;
     }
 
-    printf("[NETLINK] LINK %s state=%s",
-           ifname,
-           (ifi->ifi_flags & IFF_RUNNING) ? "UP" : "DOWN");
-
-    if (mac_ok) {
-        printf(" MAC=%02X:%02X:%02X:%02X:%02X:%02X",
-               mac[0], mac[1], mac[2],
-               mac[3], mac[4], mac[5]);
+    if (if_indextoname(ifa->ifa_index, ifname) == NULL)
+    {
+        return false;
     }
-    printf("\n");
+
+    return strcmp(ifname, UOE_NETDEV) == 0;
 }
 
-/* netlink 线程 */
+static bool is_uoe_link_event(const struct nlmsghdr *nh)
+{
+    const struct ifinfomsg *ifi = NLMSG_DATA(nh);
+    char ifname[IFNAMSIZ];
+
+    if (if_indextoname(ifi->ifi_index, ifname) == NULL)
+    {
+        return false;
+    }
+
+    return strcmp(ifname, UOE_NETDEV) == 0;
+}
+
 void *ip_listen(void *args)
 {
-    sdr_ctrl_dev_ = (struct axi_sdr_ctrl *)(args);
-    int sock = socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
-    if (sock < 0) { perror("netlink socket"); return NULL; }
-
+    axi_sdr_ctrl *sdr_ctrl = (axi_sdr_ctrl *)args;
+    int sock;
     struct sockaddr_nl addr;
+    char buf[NL_BUFSIZE];
+
+    sync_net_identity_to_pl(sdr_ctrl);
+
+    sock = socket(AF_NETLINK, SOCK_RAW, NETLINK_ROUTE);
+    if (sock < 0)
+    {
+        perror("netlink socket");
+        return NULL;
+    }
+
     memset(&addr, 0, sizeof(addr));
     addr.nl_family = AF_NETLINK;
-    addr.nl_pid = getpid();
     addr.nl_groups = RTMGRP_IPV4_IFADDR | RTMGRP_LINK;
 
-    if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+    if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0)
+    {
         perror("netlink bind");
         close(sock);
         return NULL;
     }
 
-    printf("[NETLINK] listening...\n");
+    printf("[NETLINK] listening on %s for UOE IP/MAC changes\n", UOE_NETDEV);
 
-    char buf[NL_BUFSIZE];
-    while (1) {
+    while (1)
+    {
         int len = recv(sock, buf, sizeof(buf), 0);
-        if (len < 0) { if (errno == EINTR) continue; perror("netlink recv"); break; }
-
         struct nlmsghdr *nh;
-        for (nh = (struct nlmsghdr *)buf; NLMSG_OK(nh, len); nh = NLMSG_NEXT(nh, len)) {
-            if (nh->nlmsg_type == NLMSG_DONE) break;
-            if (nh->nlmsg_type == NLMSG_ERROR) continue;
 
-            switch (nh->nlmsg_type) {
-            case RTM_NEWADDR:
-            case RTM_DELADDR:
-                handle_addr_event(nh);
+        if (len < 0)
+        {
+            if (errno == EINTR)
+            {
+                continue;
+            }
+            perror("netlink recv");
+            break;
+        }
+
+        for (nh = (struct nlmsghdr *)buf; NLMSG_OK(nh, len);
+             nh = NLMSG_NEXT(nh, len))
+        {
+            if (nh->nlmsg_type == NLMSG_DONE)
+            {
                 break;
-            case RTM_NEWLINK:
-                handle_link_event(nh);
-                break;
-            default: break;
+            }
+            if (nh->nlmsg_type == NLMSG_ERROR)
+            {
+                continue;
+            }
+
+            if ((nh->nlmsg_type == RTM_NEWADDR ||
+                 nh->nlmsg_type == RTM_DELADDR) &&
+                is_uoe_addr_event(nh))
+            {
+                sync_net_identity_to_pl(sdr_ctrl);
+            }
+            else if (nh->nlmsg_type == RTM_NEWLINK && is_uoe_link_event(nh))
+            {
+                sync_net_identity_to_pl(sdr_ctrl);
             }
         }
     }

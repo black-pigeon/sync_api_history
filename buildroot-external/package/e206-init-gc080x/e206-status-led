@@ -78,6 +78,7 @@ stop_led() {
 	if [ -f "$PIDFILE" ]; then
 		pid="$(cat "$PIDFILE" 2>/dev/null || true)"
 		if [ -n "$pid" ]; then
+			kill "-$pid" 2>/dev/null || true
 			kill "$pid" 2>/dev/null || true
 		fi
 		rm -f "$PIDFILE"
@@ -120,14 +121,22 @@ case "${1:-}" in
 	heartbeat|fast|on|off)
 		stop_led
 		mkdir -p "$(dirname "$PIDFILE")"
-		(run_loop "$1") &
-		echo "$!" > "$PIDFILE"
+		if command -v setsid >/dev/null 2>&1; then
+			setsid sh -c 'echo "$$" > "$1"; exec "$2" __run_loop "$3"' \
+				e206-status-led-run "$PIDFILE" "$0" "$1" &
+		else
+			sh -c 'echo "$$" > "$1"; exec "$2" __run_loop "$3"' \
+				e206-status-led-run "$PIDFILE" "$0" "$1" &
+		fi
 		;;
 	stop)
 		stop_led
 		if setup_gpio; then
 			write_led 0
 		fi
+		;;
+	__run_loop)
+		run_loop "${2:-}"
 		;;
 	*)
 		echo "Usage: $0 {heartbeat|fast|on|off|stop}" >&2

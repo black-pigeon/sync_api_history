@@ -125,6 +125,8 @@ module e200_iqtaxi(
     wire            internal_dma_rst_n;
     wire            record_replay_dma_rst_n_raw;
     wire            record_replay_dma_rst_n;
+    wire [47:0]     my_eth_addr;
+    wire [31:0]     my_ipv4_addr;
     // ethernet to xport
     wire [31:0]     e2x_tdata;
     wire [3:0]      e2x_tkeep;
@@ -623,8 +625,8 @@ module e200_iqtaxi(
         .sync_in                            (sync_in                   ),
         .pps_select                         (                          ),
         .switch_iq                          (                          ),
-        .my_ipv4_addr                       (                          ),
-        .my_eth_addr                        (                          ),
+        .my_ipv4_addr                       (my_ipv4_addr              ),
+        .my_eth_addr                        (my_eth_addr               ),
         .dma_rx_bytes_len                   (                          ),
         .dma_rx_start                       (                          ),
         .iq_frame_sor_sel                   (iq_frame_sor_sel          ),
@@ -1486,7 +1488,9 @@ module e200_iqtaxi(
         .txc_x2e_tkeep   ( txc_x2e_tkeep   ),
         .txc_x2e_tlast   ( txc_x2e_tlast   ),
         .txc_x2e_tvalid  ( txc_x2e_tvalid  ),
-        .txc_x2e_tready  ( txc_x2e_tready  )
+        .txc_x2e_tready  ( txc_x2e_tready  ),
+        .my_eth_addr     ( my_eth_addr     ),
+        .my_ipv4_addr    ( my_ipv4_addr    )
     );
 
     

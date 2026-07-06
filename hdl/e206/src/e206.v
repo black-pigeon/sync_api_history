@@ -125,6 +125,8 @@ module e206(
     wire            record_replay_dma_rst_n;
     wire            internal_dma_rst_n_raw;
     wire            internal_dma_rst_n;
+    wire [47:0]     my_eth_addr;
+    wire [31:0]     my_ipv4_addr;
     // ethernet to xport
     wire [31:0]     e2x_tdata;
     wire [3:0]      e2x_tkeep;
@@ -673,8 +675,8 @@ module e206(
         .sync_in                            (sync_in                   ),
         .pps_select                         (                          ),
         .switch_iq                          (                          ),
-        .my_ipv4_addr                       (                          ),
-        .my_eth_addr                        (                          ),
+        .my_ipv4_addr                       (my_ipv4_addr              ),
+        .my_eth_addr                        (my_eth_addr               ),
         .dma_rx_bytes_len                   (                          ),
         .dma_rx_start                       (                          ),
         .iq_frame_sor_sel                   (iq_frame_sor_sel          ),
@@ -1042,45 +1044,45 @@ module e206(
         end
     end
 
-`ifndef SIMULATION
-    wire [255:0] probe0;
-    assign probe0 = {
-        iq_frame_dma_rx_tdata,             // [255:192] DMA framer output data
-        rx_deepfifo_tdata,                 // [191:128] RX deepfifo output data
-        internal_rx_tdata,                 // [127:64]  AXI DMA S2MM input data
-        rx_deepfifo_buffer_used,           // [63:32]   RX deepfifo DDR usage
-        internal_rx_hold_count,            // [31:27]
-        channel_enable[2:0],               // [26:24]
-        rx_mode,                           // [23:22]
-        rx_mode_strobe,                    // [21]
-        mode_exit,                         // [20]
-        stream_start,                      // [19]
-        capture_one_block,                 // [18]
-        rx_deepfifo_pause,                 // [17]
-        bus_rst_n,                         // [16]
-        bus_rst,                           // [15]
-        rx_path_rst,                       // [14]
-        internal_dma_rst_n,                // [13]
-        dma_mode,                          // [12]
-        iq_frame_dma_rx_tvalid,            // [11]
-        iq_frame_dma_rx_tready,            // [10]
-        iq_frame_dma_rx_tlast,             // [9]
-        rx_deepfifo_tvalid,                // [8]
-        rx_deepfifo_tready,                // [7]
-        rx_deepfifo_tlast,                 // [6]
-        internal_rx_dma_valid,             // [5]
-        internal_rx_dma_ready,             // [4]
-        internal_rx_dma_fire,              // [3]
-        internal_rx_tvalid,                // [2]
-        internal_rx_tready,                // [1]
-        internal_rx_tlast                  // [0]
-    };
+// `ifndef SIMULATION
+//     wire [255:0] probe0;
+//     assign probe0 = {
+//         iq_frame_dma_rx_tdata,             // [255:192] DMA framer output data
+//         rx_deepfifo_tdata,                 // [191:128] RX deepfifo output data
+//         internal_rx_tdata,                 // [127:64]  AXI DMA S2MM input data
+//         rx_deepfifo_buffer_used,           // [63:32]   RX deepfifo DDR usage
+//         internal_rx_hold_count,            // [31:27]
+//         channel_enable[2:0],               // [26:24]
+//         rx_mode,                           // [23:22]
+//         rx_mode_strobe,                    // [21]
+//         mode_exit,                         // [20]
+//         stream_start,                      // [19]
+//         capture_one_block,                 // [18]
+//         rx_deepfifo_pause,                 // [17]
+//         bus_rst_n,                         // [16]
+//         bus_rst,                           // [15]
+//         rx_path_rst,                       // [14]
+//         internal_dma_rst_n,                // [13]
+//         dma_mode,                          // [12]
+//         iq_frame_dma_rx_tvalid,            // [11]
+//         iq_frame_dma_rx_tready,            // [10]
+//         iq_frame_dma_rx_tlast,             // [9]
+//         rx_deepfifo_tvalid,                // [8]
+//         rx_deepfifo_tready,                // [7]
+//         rx_deepfifo_tlast,                 // [6]
+//         internal_rx_dma_valid,             // [5]
+//         internal_rx_dma_ready,             // [4]
+//         internal_rx_dma_fire,              // [3]
+//         internal_rx_tvalid,                // [2]
+//         internal_rx_tready,                // [1]
+//         internal_rx_tlast                  // [0]
+//     };
 
-    ila_0 u_ila_e206_embedded_iqtaxi_rx (
-        .clk(bus_clk),
-        .probe0(probe0)
-    );
-`endif
+//     ila_0 u_ila_e206_embedded_iqtaxi_rx (
+//         .clk(bus_clk),
+//         .probe0(probe0)
+//     );
+// `endif
 
     iq_framework_wrapper u_iq_framework_wrapper(
         .radio_clk                          (radio_clk                 ),
@@ -1502,7 +1504,9 @@ module e206(
         .txc_x2e_tkeep   ( txc_x2e_tkeep   ),
         .txc_x2e_tlast   ( txc_x2e_tlast   ),
         .txc_x2e_tvalid  ( txc_x2e_tvalid  ),
-        .txc_x2e_tready  ( txc_x2e_tready  )
+        .txc_x2e_tready  ( txc_x2e_tready  ),
+        .my_eth_addr     ( my_eth_addr     ),
+        .my_ipv4_addr    ( my_ipv4_addr    )
     );
 
     

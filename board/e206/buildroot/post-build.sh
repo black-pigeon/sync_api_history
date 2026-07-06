@@ -2,6 +2,10 @@
 set -eu
 
 TARGET_DIR="$1"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+ROOT_DIR="$(CDPATH= cd -- "${SCRIPT_DIR}/../../.." && pwd)"
+BUILD_VERSION="$(git -C "${ROOT_DIR}" describe --abbrev=8 --dirty --always --tags 2>/dev/null || echo unknown)"
+BUILD_CREATED_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 mkdir -p "${TARGET_DIR}/etc" "${TARGET_DIR}/etc/default"
 
@@ -31,3 +35,10 @@ EOF
 # Remove stale init script names left by earlier incremental builds.
 rm -f "${TARGET_DIR}/etc/init.d/S46init-ad9361"
 rm -f "${TARGET_DIR}/etc/init.d/S46init-gc080x"
+
+cat > "${TARGET_DIR}/etc/e206-build-info" <<EOF
+format=e206-rootfs-build-info-v1
+board=e206
+version=${BUILD_VERSION}
+created_utc=${BUILD_CREATED_UTC}
+EOF

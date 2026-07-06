@@ -84,6 +84,7 @@ set(BUSINESS_SRCS
     business/platform/md5.c
     business/platform/soapy_discover.c
     business/platform/uhd_discover.c
+    business/platform/uoe_net_config.c
     business/platform/temp.c
     business/platform/util.c
     business/platform/utils.c

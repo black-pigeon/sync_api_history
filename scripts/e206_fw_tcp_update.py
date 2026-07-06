@@ -83,6 +83,18 @@ def read_status_payload(host, port, timeout):
         return read_sized_payload(sock, header, "status")
 
 
+def send_simple_payload_command(host, port, timeout, command, context):
+    with socket.create_connection((host, port), timeout=timeout) as sock:
+        sock.settimeout(timeout)
+        sock.sendall(command.encode("ascii") + b"\n")
+        header = recv_line(sock)
+        if header.startswith("ERR "):
+            raise RuntimeError(header[4:])
+        if not header.startswith("OK "):
+            raise RuntimeError(f"unexpected {context} response: {header}")
+        return read_sized_payload(sock, header, context)
+
+
 def preflight_update(args):
     if args.mode != "qspi":
         return
@@ -101,6 +113,41 @@ def status(args):
     print(read_status_payload(args.host, args.port, args.timeout), end="")
 
 
+def uoe_netcfg(args):
+    print(
+        send_simple_payload_command(
+            args.host, args.port, args.timeout, "GET_UOE_NETCFG", "UOE netcfg"
+        ),
+        end="",
+    )
+
+
+def set_ip_addr(args):
+    print(
+        send_simple_payload_command(
+            args.host,
+            args.port,
+            args.timeout,
+            f"SET_IP_ADDR {args.ip}",
+            "set IP address",
+        ),
+        end="",
+    )
+
+
+def set_mac_addr(args):
+    print(
+        send_simple_payload_command(
+            args.host,
+            args.port,
+            args.timeout,
+            f"SET_MAC_ADDR {args.mac}",
+            "set MAC address",
+        ),
+        end="",
+    )
+
+
 def update(args):
     package = Path(args.package)
     if args.mode not in ("qspi", "sd"):
@@ -113,7 +160,7 @@ def update(args):
     preflight_update(args)
 
     size = package.stat().st_size
-    reboot_flag = 1 if args.reboot else 0
+    reboot_flag = 0
     final_output = ""
 
     with socket.create_connection((args.host, args.port), timeout=args.timeout) as sock:
@@ -168,10 +215,33 @@ def main():
     status_parser = sub.add_parser("status", help="read board firmware service status")
     status_parser.set_defaults(func=status)
 
+    uoe_parser = sub.add_parser(
+        "uoe-netcfg", help="read persistent UOE IP/MAC from QSPI"
+    )
+    uoe_parser.set_defaults(func=uoe_netcfg)
+
+    set_ip_parser = sub.add_parser(
+        "set-ip-addr", help="write persistent UOE IP address to QSPI"
+    )
+    set_ip_parser.add_argument("ip", help="IPv4 address, for example 192.168.1.20")
+    set_ip_parser.set_defaults(func=set_ip_addr)
+
+    set_mac_parser = sub.add_parser(
+        "set-mac-addr", help="write persistent UOE MAC address to QSPI"
+    )
+    set_mac_parser.add_argument(
+        "mac", help="MAC address, for example E0:78:A3:00:00:22"
+    )
+    set_mac_parser.set_defaults(func=set_mac_addr)
+
     update_parser = sub.add_parser("update", help="upload and install firmware package")
     update_parser.add_argument("package", help="path to a board firmware .frm package")
     update_parser.add_argument("--mode", choices=("qspi", "sd"), default="qspi")
-    update_parser.add_argument("--reboot", action="store_true")
+    update_parser.add_argument(
+        "--reboot",
+        action="store_true",
+        help="deprecated compatibility option; E206 updates now require manual reboot",
+    )
     update_parser.add_argument("--no-progress", dest="progress", action="store_false")
     update_parser.add_argument("--quiet-log", dest="log", action="store_false")
     update_parser.set_defaults(func=update, progress=True, log=True)

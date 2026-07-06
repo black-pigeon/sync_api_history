@@ -24,6 +24,7 @@
 #include "linux_gpio.h"
 #include "no_os_delay.h"
 #include "no_os_gpio.h"
+#include "uoe_net_config.h"
 
 #define CMD_PORT 49208
 #define DATA_PORT 49209
@@ -119,6 +120,7 @@ typedef struct server_state {
 	int discovery_sock;
 	uint8_t auth_serial[LEGACY_AUTH_SERIAL_LEN];
 	uint8_t auth_version[LEGACY_AUTH_VERSION_LEN];
+	uoe_net_config_t uoe_net_config;
 } server_state_t;
 
 typedef struct discovery_packet {
@@ -891,6 +893,7 @@ int main(void)
 	axi_sdr_ctrl sdr_ctrl;
 	axi_dma_control record_dma;
 	e100_manager e100_dev;
+	uoe_net_config_t boot_uoe_net_config;
 	uint8_t auth_serial[LEGACY_AUTH_SERIAL_LEN];
 	uint8_t auth_version[LEGACY_AUTH_VERSION_LEN];
 	int epoll_fd;
@@ -917,6 +920,19 @@ int main(void)
 		return 1;
 	}
 
+	if (uoe_net_config_load_or_init(&boot_uoe_net_config,
+					DEFAULT_IP_ADDRESS,
+					DEFAULT_MAC_ADDRESS) == 0) {
+		(void)uoe_net_config_apply_linux(&boot_uoe_net_config);
+	} else {
+		memset(&boot_uoe_net_config, 0, sizeof(boot_uoe_net_config));
+		boot_uoe_net_config.ip = DEFAULT_IP_ADDRESS;
+		boot_uoe_net_config.mac = DEFAULT_MAC_ADDRESS;
+		boot_uoe_net_config.prefix_len = UOE_NETCFG_DEFAULT_PREFIX_LEN;
+		boot_uoe_net_config.valid = true;
+		(void)uoe_net_config_apply_linux(&boot_uoe_net_config);
+	}
+
 	if (e100_manager_init(&e100_dev, CMD_PORT, DATA_PORT) < 0) {
 		fprintf(stderr, "e100_manager_init failed\n");
 		axi_sdr_ctrl_exit(&sdr_ctrl);
@@ -938,7 +954,9 @@ int main(void)
 	}
 
 	apply_fpga_static_defaults(&sdr_ctrl);
+	uoe_net_config_apply_pl(&boot_uoe_net_config, &sdr_ctrl);
 	server_state_init(&state, &e100_dev, &sdr_ctrl, &record_dma, &rf);
+	state.uoe_net_config = boot_uoe_net_config;
 	memcpy(state.auth_serial, auth_serial, sizeof(state.auth_serial));
 	memcpy(state.auth_version, auth_version, sizeof(state.auth_version));
 	state.discovery_sock = discovery_sock;

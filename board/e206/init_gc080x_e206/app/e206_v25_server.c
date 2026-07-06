@@ -7,6 +7,7 @@
 #include "../include/uhd_discover.h"
 #include "../include/initial_check.h"
 #include "../include/legacy_auth.h"
+#include "../include/uoe_net_config.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -147,6 +148,8 @@ typedef struct server_state
     uint32_t replay_length_bytes;
     uint32_t replay_dma_offset;
     uint32_t replay_dma_last_bytes;
+
+    uoe_net_config_t uoe_net_config;
 } server_state_t;
 
 static int handle_control(void *args);
@@ -731,6 +734,7 @@ int main(void)
     axi_sdr_ctrl sdr_ctrl;
     axi_dma_control record_dma;
     e100_manager e100_dev;
+    uoe_net_config_t boot_uoe_net_config;
     uint8_t auth_serial[LEGACY_AUTH_SERIAL_LEN];
     uint8_t auth_version[LEGACY_AUTH_VERSION_LEN];
     int epoll_fd;
@@ -757,6 +761,22 @@ int main(void)
     }
     TRACE_STAGE("main: after legacy_auth_check");
     uhd_discover_set_identity(auth_serial, auth_version);
+
+    if (uoe_net_config_load_or_init(&boot_uoe_net_config,
+                                    DEFAULT_IP_ADDRESS,
+                                    DEFAULT_MAC_ADDRESS) == 0)
+    {
+        (void)uoe_net_config_apply_linux(&boot_uoe_net_config);
+    }
+    else
+    {
+        memset(&boot_uoe_net_config, 0, sizeof(boot_uoe_net_config));
+        boot_uoe_net_config.ip = DEFAULT_IP_ADDRESS;
+        boot_uoe_net_config.mac = DEFAULT_MAC_ADDRESS;
+        boot_uoe_net_config.prefix_len = UOE_NETCFG_DEFAULT_PREFIX_LEN;
+        boot_uoe_net_config.valid = true;
+        (void)uoe_net_config_apply_linux(&boot_uoe_net_config);
+    }
 
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
@@ -794,10 +814,12 @@ int main(void)
 
     TRACE_STAGE("main: before apply_fpga_static_defaults");
     apply_fpga_static_defaults(&sdr_ctrl);
+    uoe_net_config_apply_pl(&boot_uoe_net_config, &sdr_ctrl);
     TRACE_STAGE("main: after apply_fpga_static_defaults");
 
     TRACE_STAGE("main: before server_state_init/apply_runtime_state");
     server_state_init(&state, &e100_dev, &sdr_ctrl, &record_dma, &rf);
+    state.uoe_net_config = boot_uoe_net_config;
     (void)apply_runtime_state(&state);
     TRACE_STAGE("main: after apply_runtime_state");
 

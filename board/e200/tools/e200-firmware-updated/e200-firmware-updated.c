@@ -4,11 +4,14 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mtd/mtd-user.h>
+#include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/reboot.h>
 #include <sys/select.h>
 #include <sys/socket.h>
@@ -28,6 +31,13 @@
 #define DEFAULT_STATUS_LED_TOOL "/usr/sbin/e200-status-led"
 #define DEFAULT_UPLOAD_DIR "/tmp/e200-fw-update"
 #define DEFAULT_NETWORK_CONFIG "/tmp/e200-network.conf"
+#define UOE_NETCFG_MTD_NAME "uoe-netcfg"
+#define UOE_NETCFG_ENV_MTD "E200_UOE_NETCFG_MTD"
+#define UOE_NETCFG_MAGIC 0x554F454Eu
+#define UOE_NETCFG_VERSION 1u
+#define DEFAULT_UOE_IP ((192u << 24) | (168u << 16) | (1u << 8) | 10u)
+#define DEFAULT_UOE_MAC 0xE078A3000011ULL
+#define DEFAULT_UOE_PREFIX_LEN 24u
 #define MAX_LINE 256
 #define MAX_UPDATE_OUTPUT (128U * 1024U)
 #define MAX_NETWORK_CONFIG (8U * 1024U)
@@ -40,6 +50,25 @@ static const char *g_upload_dir = DEFAULT_UPLOAD_DIR;
 static const char *g_network_config = DEFAULT_NETWORK_CONFIG;
 
 static bool receive_file_to_path(int fd, const char *path, unsigned long long data_len);
+
+struct uoe_netcfg_record {
+	uint32_t magic;
+	uint16_t version;
+	uint16_t length;
+	uint32_t ip;
+	uint8_t prefix_len;
+	uint8_t reserved0[3];
+	uint64_t mac;
+	uint8_t reserved1[32];
+	uint32_t crc32;
+};
+
+struct uoe_net_config {
+	uint32_t ip;
+	uint64_t mac;
+	uint8_t prefix_len;
+	bool persisted;
+};
 
 static bool send_all(int fd, const void *data, size_t size)
 {
@@ -129,6 +158,301 @@ static void send_progress(int fd, unsigned int percent, const char *message)
 	snprintf(line, sizeof(line), "PROGRESS %u %s\n", percent,
 		 message ? message : "");
 	(void)send_all(fd, line, strlen(line));
+}
+
+static uint32_t crc32_update(uint32_t crc, const void *data, size_t len)
+{
+	const uint8_t *bytes = (const uint8_t *)data;
+
+	crc = ~crc;
+	for (size_t i = 0; i < len; i++) {
+		crc ^= bytes[i];
+		for (uint32_t bit = 0; bit < 8u; bit++) {
+			uint32_t mask = 0u - (crc & 1u);
+			crc = (crc >> 1) ^ (0xEDB88320u & mask);
+		}
+	}
+
+	return ~crc;
+}
+
+static uint32_t uoe_record_crc(const struct uoe_netcfg_record *record)
+{
+	return crc32_update(0u, record, offsetof(struct uoe_netcfg_record, crc32));
+}
+
+static bool uoe_ip_valid(uint32_t ip)
+{
+	if (ip == 0u || ip == 0xFFFFFFFFu)
+		return false;
+	if ((ip & 0xFF000000u) == 0x00000000u)
+		return false;
+	if ((ip & 0xFF000000u) == 0x7F000000u)
+		return false;
+	if ((ip & 0xFFFF0000u) == 0xA9FE0000u)
+		return false;
+	if ((ip & 0xF0000000u) == 0xE0000000u)
+		return false;
+	return true;
+}
+
+static bool uoe_mac_valid(uint64_t mac)
+{
+	uint64_t value = mac & 0xFFFFFFFFFFFFULL;
+
+	if (value == 0u || value == 0xFFFFFFFFFFFFULL)
+		return false;
+	if ((value & 0x010000000000ULL) != 0u)
+		return false;
+	return true;
+}
+
+static void uoe_config_default(struct uoe_net_config *config)
+{
+	config->ip = DEFAULT_UOE_IP;
+	config->mac = DEFAULT_UOE_MAC;
+	config->prefix_len = DEFAULT_UOE_PREFIX_LEN;
+	config->persisted = false;
+}
+
+static int uoe_mtd_by_name(const char *label, char *path, size_t path_len)
+{
+	for (unsigned int i = 0; i < 32u; i++) {
+		char name_path[64];
+		char name[64];
+		FILE *fp;
+
+		snprintf(name_path, sizeof(name_path), "/sys/class/mtd/mtd%u/name", i);
+		fp = fopen(name_path, "r");
+		if (!fp)
+			continue;
+		if (fgets(name, sizeof(name), fp)) {
+			name[strcspn(name, "\r\n")] = '\0';
+			if (strcmp(name, label) == 0) {
+				fclose(fp);
+				snprintf(path, path_len, "/dev/mtd%u", i);
+				return 0;
+			}
+		}
+		fclose(fp);
+	}
+	return -1;
+}
+
+static int uoe_get_mtd_path(char *path, size_t path_len)
+{
+	const char *env_path = getenv(UOE_NETCFG_ENV_MTD);
+
+	if (env_path && env_path[0] != '\0') {
+		snprintf(path, path_len, "%s", env_path);
+		return 0;
+	}
+
+	return uoe_mtd_by_name(UOE_NETCFG_MTD_NAME, path, path_len);
+}
+
+static int uoe_record_to_config(const struct uoe_netcfg_record *record,
+				struct uoe_net_config *config)
+{
+	if (record->magic != UOE_NETCFG_MAGIC ||
+	    record->version != UOE_NETCFG_VERSION ||
+	    record->length != sizeof(*record) ||
+	    record->crc32 != uoe_record_crc(record) ||
+	    !uoe_ip_valid(record->ip) ||
+	    !uoe_mac_valid(record->mac) ||
+	    record->prefix_len == 0u ||
+	    record->prefix_len > 32u) {
+		return -1;
+	}
+
+	config->ip = record->ip;
+	config->mac = record->mac & 0xFFFFFFFFFFFFULL;
+	config->prefix_len = record->prefix_len;
+	config->persisted = true;
+	return 0;
+}
+
+static int uoe_config_to_record(const struct uoe_net_config *config,
+				struct uoe_netcfg_record *record)
+{
+	if (!uoe_ip_valid(config->ip) || !uoe_mac_valid(config->mac))
+		return -1;
+
+	memset(record, 0, sizeof(*record));
+	record->magic = UOE_NETCFG_MAGIC;
+	record->version = UOE_NETCFG_VERSION;
+	record->length = sizeof(*record);
+	record->ip = config->ip;
+	record->prefix_len = config->prefix_len == 0u ?
+			     DEFAULT_UOE_PREFIX_LEN : config->prefix_len;
+	record->mac = config->mac & 0xFFFFFFFFFFFFULL;
+	record->crc32 = uoe_record_crc(record);
+	return 0;
+}
+
+static int uoe_load_config(struct uoe_net_config *config)
+{
+	char path[64];
+	struct uoe_netcfg_record record;
+	int fd;
+	ssize_t n;
+
+	uoe_config_default(config);
+	if (uoe_get_mtd_path(path, sizeof(path)) < 0)
+		return -1;
+
+	fd = open(path, O_RDONLY);
+	if (fd < 0)
+		return -1;
+	memset(&record, 0, sizeof(record));
+	n = pread(fd, &record, sizeof(record), 0);
+	close(fd);
+	if (n != (ssize_t)sizeof(record))
+		return -1;
+
+	return uoe_record_to_config(&record, config);
+}
+
+static int uoe_save_config(const struct uoe_net_config *config)
+{
+	char path[64];
+	int fd;
+	struct mtd_info_user mtd_info;
+	struct erase_info_user erase_info;
+	struct uoe_netcfg_record record;
+	struct uoe_netcfg_record verify_record;
+	ssize_t n;
+
+	if (uoe_get_mtd_path(path, sizeof(path)) < 0)
+		return -1;
+	if (uoe_config_to_record(config, &record) < 0)
+		return -1;
+
+	fd = open(path, O_RDWR);
+	if (fd < 0)
+		return -1;
+	if (ioctl(fd, MEMGETINFO, &mtd_info) < 0) {
+		close(fd);
+		return -1;
+	}
+	if (mtd_info.size < sizeof(record) || mtd_info.erasesize < sizeof(record)) {
+		close(fd);
+		return -1;
+	}
+
+	erase_info.start = 0u;
+	erase_info.length = mtd_info.erasesize;
+	if (ioctl(fd, MEMERASE, &erase_info) < 0) {
+		close(fd);
+		return -1;
+	}
+	n = pwrite(fd, &record, sizeof(record), 0);
+	if (n != (ssize_t)sizeof(record)) {
+		close(fd);
+		return -1;
+	}
+	if (fsync(fd) < 0 && errno != EINVAL && errno != ENOTTY
+#ifdef EOPNOTSUPP
+	    && errno != EOPNOTSUPP
+#endif
+	    ) {
+		close(fd);
+		return -1;
+	}
+	memset(&verify_record, 0, sizeof(verify_record));
+	n = pread(fd, &verify_record, sizeof(verify_record), 0);
+	if (n != (ssize_t)sizeof(verify_record) ||
+	    memcmp(&verify_record, &record, sizeof(record)) != 0) {
+		close(fd);
+		errno = EIO;
+		return -1;
+	}
+	close(fd);
+	return 0;
+}
+
+static bool parse_uoe_ip(const char *text, uint32_t *ip)
+{
+	struct in_addr addr;
+
+	if (!text || inet_pton(AF_INET, text, &addr) != 1)
+		return false;
+	*ip = ntohl(addr.s_addr);
+	return uoe_ip_valid(*ip);
+}
+
+static bool parse_uoe_mac(const char *text, uint64_t *mac)
+{
+	unsigned int b[6];
+	char tail;
+	int n;
+
+	if (!text)
+		return false;
+	n = sscanf(text, "%x:%x:%x:%x:%x:%x%c",
+		   &b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &tail);
+	if (n != 6) {
+		n = sscanf(text, "%x-%x-%x-%x-%x-%x%c",
+			   &b[0], &b[1], &b[2], &b[3], &b[4], &b[5], &tail);
+	}
+	if (n != 6) {
+		unsigned long long value;
+		char *end = NULL;
+
+		errno = 0;
+		value = strtoull(text, &end, 16);
+		if (errno != 0 || end == text || *end != '\0' ||
+		    value > 0xFFFFFFFFFFFFULL)
+			return false;
+		*mac = value;
+		return uoe_mac_valid(*mac);
+	}
+
+	*mac = 0u;
+	for (size_t i = 0; i < 6u; i++) {
+		if (b[i] > 0xFFu)
+			return false;
+		*mac = (*mac << 8) | b[i];
+	}
+	return uoe_mac_valid(*mac);
+}
+
+static void uoe_ip_to_str(uint32_t ip, char *buf, size_t len)
+{
+	struct in_addr addr = { .s_addr = htonl(ip) };
+	inet_ntop(AF_INET, &addr, buf, len);
+}
+
+static void uoe_mac_to_str(uint64_t mac, char *buf, size_t len)
+{
+	snprintf(buf, len, "%02llX:%02llX:%02llX:%02llX:%02llX:%02llX",
+		 (unsigned long long)((mac >> 40) & 0xFFu),
+		 (unsigned long long)((mac >> 32) & 0xFFu),
+		 (unsigned long long)((mac >> 24) & 0xFFu),
+		 (unsigned long long)((mac >> 16) & 0xFFu),
+		 (unsigned long long)((mac >> 8) & 0xFFu),
+		 (unsigned long long)(mac & 0xFFu));
+}
+
+static void send_uoe_config_payload(int fd, const struct uoe_net_config *config)
+{
+	char ip[INET_ADDRSTRLEN];
+	char mac[18];
+	char payload[256];
+
+	uoe_ip_to_str(config->ip, ip, sizeof(ip));
+	uoe_mac_to_str(config->mac, mac, sizeof(mac));
+	snprintf(payload, sizeof(payload),
+		 "format=e200-uoe-netcfg-v1\n"
+		 "persisted=%u\n"
+		 "ip=%s\n"
+		 "prefix_len=%u\n"
+		 "mac=%s\n",
+		 config->persisted ? 1u : 0u,
+		 ip,
+		 config->prefix_len,
+		 mac);
+	send_payload(fd, payload);
 }
 
 static bool ensure_parent_dir(const char *path)
@@ -493,6 +817,67 @@ static void handle_status(int fd)
 	send_payload(fd, payload);
 }
 
+static void handle_get_uoe_netcfg(int fd)
+{
+	struct uoe_net_config config;
+
+	if (uoe_load_config(&config) != 0)
+		uoe_config_default(&config);
+	send_uoe_config_payload(fd, &config);
+}
+
+static void handle_set_uoe_ip(int fd, const char *line)
+{
+	char ip_text[64];
+	uint32_t ip;
+	struct uoe_net_config config;
+
+	if (sscanf(line, "%*s %63s", ip_text) != 1) {
+		send_err(fd, "bad set IP command");
+		return;
+	}
+	if (!parse_uoe_ip(ip_text, &ip)) {
+		send_err(fd, "invalid IP address");
+		return;
+	}
+
+	if (uoe_load_config(&config) != 0)
+		uoe_config_default(&config);
+	config.ip = ip;
+	config.persisted = true;
+	if (uoe_save_config(&config) != 0) {
+		send_err(fd, "write uoe-netcfg failed");
+		return;
+	}
+	send_uoe_config_payload(fd, &config);
+}
+
+static void handle_set_uoe_mac(int fd, const char *line)
+{
+	char mac_text[64];
+	uint64_t mac;
+	struct uoe_net_config config;
+
+	if (sscanf(line, "%*s %63s", mac_text) != 1) {
+		send_err(fd, "bad set MAC command");
+		return;
+	}
+	if (!parse_uoe_mac(mac_text, &mac)) {
+		send_err(fd, "invalid MAC address");
+		return;
+	}
+
+	if (uoe_load_config(&config) != 0)
+		uoe_config_default(&config);
+	config.mac = mac;
+	config.persisted = true;
+	if (uoe_save_config(&config) != 0) {
+		send_err(fd, "write uoe-netcfg failed");
+		return;
+	}
+	send_uoe_config_payload(fd, &config);
+}
+
 static int handle_connection(int fd)
 {
 	char line[MAX_LINE];
@@ -511,6 +896,23 @@ static int handle_connection(int fd)
 
 	if (strcmp(line, "STATUS") == 0) {
 		handle_status(fd);
+		return 0;
+	}
+
+	if (strcmp(line, "GET_UOE_NETCFG") == 0) {
+		handle_get_uoe_netcfg(fd);
+		return 0;
+	}
+
+	if (strncmp(line, "SET_UOE_IP ", 11) == 0 ||
+	    strncmp(line, "SET_IP_ADDR ", 12) == 0) {
+		handle_set_uoe_ip(fd, line);
+		return 0;
+	}
+
+	if (strncmp(line, "SET_UOE_MAC ", 12) == 0 ||
+	    strncmp(line, "SET_MAC_ADDR ", 13) == 0) {
+		handle_set_uoe_mac(fd, line);
 		return 0;
 	}
 
