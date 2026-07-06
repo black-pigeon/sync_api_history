@@ -33,6 +33,7 @@
 #define DEFAULT_NETWORK_CONFIG "/tmp/e200-network.conf"
 #define UOE_NETCFG_MTD_NAME "uoe-netcfg"
 #define UOE_NETCFG_ENV_MTD "E200_UOE_NETCFG_MTD"
+#define UOE_NETCFG_EEPROM_OFFSET 0x1F00u
 #define UOE_NETCFG_MAGIC 0x554F454Eu
 #define UOE_NETCFG_VERSION 1u
 #define DEFAULT_UOE_IP ((192u << 24) | (168u << 16) | (1u << 8) | 10u)
@@ -68,6 +69,12 @@ struct uoe_net_config {
 	uint64_t mac;
 	uint8_t prefix_len;
 	bool persisted;
+};
+
+static const char *const e200_eeprom_paths[] = {
+	"/sys/bus/nvmem/devices/0-00500/nvmem",
+	"/sys/bus/nvmem/devices/0-0050/nvmem",
+	"/sys/bus/i2c/devices/0-0050/eeprom",
 };
 
 static bool send_all(int fd, const void *data, size_t size)
@@ -158,6 +165,14 @@ static void send_progress(int fd, unsigned int percent, const char *message)
 	snprintf(line, sizeof(line), "PROGRESS %u %s\n", percent,
 		 message ? message : "");
 	(void)send_all(fd, line, strlen(line));
+}
+
+static void set_cloexec(int fd)
+{
+	int flags = fcntl(fd, F_GETFD);
+
+	if (flags >= 0)
+		(void)fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
 }
 
 static uint32_t crc32_update(uint32_t crc, const void *data, size_t len)
@@ -251,6 +266,40 @@ static int uoe_get_mtd_path(char *path, size_t path_len)
 	return uoe_mtd_by_name(UOE_NETCFG_MTD_NAME, path, path_len);
 }
 
+static int e200_eeprom_file_io(uint16_t offset, uint8_t *data, size_t len,
+			       bool is_write)
+{
+	if (!data || len == 0u)
+		return -1;
+
+	for (size_t i = 0u;
+	     i < sizeof(e200_eeprom_paths) / sizeof(e200_eeprom_paths[0]);
+	     i++) {
+		const char *path = e200_eeprom_paths[i];
+		int fd = open(path, is_write ? O_RDWR : O_RDONLY);
+		ssize_t done;
+
+		if (fd < 0)
+			continue;
+		if (lseek(fd, (off_t)offset, SEEK_SET) < 0) {
+			close(fd);
+			continue;
+		}
+
+		done = is_write ? write(fd, data, len) : read(fd, data, len);
+		if (done == (ssize_t)len) {
+			if (is_write)
+				(void)fsync(fd);
+			close(fd);
+			return 0;
+		}
+
+		close(fd);
+	}
+
+	return -1;
+}
+
 static int uoe_record_to_config(const struct uoe_netcfg_record *record,
 				struct uoe_net_config *config)
 {
@@ -290,7 +339,7 @@ static int uoe_config_to_record(const struct uoe_net_config *config,
 	return 0;
 }
 
-static int uoe_load_config(struct uoe_net_config *config)
+static int uoe_load_config_from_flash(struct uoe_net_config *config)
 {
 	char path[64];
 	struct uoe_netcfg_record record;
@@ -311,6 +360,28 @@ static int uoe_load_config(struct uoe_net_config *config)
 		return -1;
 
 	return uoe_record_to_config(&record, config);
+}
+
+static int uoe_load_config_from_eeprom(struct uoe_net_config *config)
+{
+	struct uoe_netcfg_record record;
+
+	memset(&record, 0, sizeof(record));
+	if (e200_eeprom_file_io((uint16_t)UOE_NETCFG_EEPROM_OFFSET,
+				(uint8_t *)&record, sizeof(record), false) != 0)
+		return -1;
+
+	return uoe_record_to_config(&record, config);
+}
+
+static int uoe_load_config(struct uoe_net_config *config)
+{
+	uoe_config_default(config);
+	if (uoe_load_config_from_flash(config) == 0)
+		return 0;
+	if (uoe_load_config_from_eeprom(config) == 0)
+		return 0;
+	return -1;
 }
 
 static int uoe_save_config(const struct uoe_net_config *config)
@@ -368,6 +439,30 @@ static int uoe_save_config(const struct uoe_net_config *config)
 		return -1;
 	}
 	close(fd);
+	return 0;
+}
+
+static int uoe_save_config_eeprom(const struct uoe_net_config *config)
+{
+	struct uoe_netcfg_record record;
+	struct uoe_netcfg_record verify_record;
+
+	if (uoe_config_to_record(config, &record) < 0)
+		return -1;
+
+	if (e200_eeprom_file_io((uint16_t)UOE_NETCFG_EEPROM_OFFSET,
+				(uint8_t *)&record, sizeof(record), true) != 0)
+		return -1;
+
+	memset(&verify_record, 0, sizeof(verify_record));
+	if (e200_eeprom_file_io((uint16_t)UOE_NETCFG_EEPROM_OFFSET,
+				(uint8_t *)&verify_record, sizeof(verify_record),
+				false) != 0 ||
+	    memcmp(&verify_record, &record, sizeof(record)) != 0) {
+		errno = EIO;
+		return -1;
+	}
+
 	return 0;
 }
 
@@ -590,7 +685,8 @@ struct script_progress_state {
 
 static const char *progress_message(const struct script_progress_state *state)
 {
-	(void)state;
+	if (state->percent >= 100)
+		return "Firmware update complete";
 	return "Installing firmware";
 }
 
@@ -645,6 +741,7 @@ static int run_update_script(int fd, const char *mode, const char *frm_path,
 	pid_t pid;
 	int status = 0;
 	size_t used = 0;
+	bool child_done = false;
 	struct script_progress_state progress = {
 		.percent = 55,
 	};
@@ -654,6 +751,8 @@ static int run_update_script(int fd, const char *mode, const char *frm_path,
 		output[0] = '\0';
 	if (pipe(pipefd) != 0)
 		return -1;
+	set_cloexec(pipefd[0]);
+	set_cloexec(pipefd[1]);
 	set_status_led("fast");
 
 	pid = fork();
@@ -717,6 +816,20 @@ static int run_update_script(int fd, const char *mode, const char *frm_path,
 			continue;
 		}
 
+		if (progress.percent >= 100) {
+			pid_t done;
+
+			do {
+				done = waitpid(pid, &status, WNOHANG);
+			} while (done < 0 && errno == EINTR);
+			if (done == pid) {
+				child_done = true;
+				break;
+			}
+			if (done < 0)
+				break;
+		}
+
 		if (time(NULL) - last_heartbeat >= 2) {
 			send_progress(fd, progress.percent, progress_message(&progress));
 			last_heartbeat = time(NULL);
@@ -734,10 +847,12 @@ static int run_update_script(int fd, const char *mode, const char *frm_path,
 	if (output_size > 0)
 		output[used] = '\0';
 	close(pipefd[0]);
-	while (waitpid(pid, &status, 0) < 0) {
-		if (errno != EINTR) {
-			set_status_led("heartbeat");
-			return -1;
+	if (!child_done) {
+		while (waitpid(pid, &status, 0) < 0) {
+			if (errno != EINTR) {
+				set_status_led("heartbeat");
+				return -1;
+			}
 		}
 	}
 	set_status_led("heartbeat");
@@ -780,6 +895,7 @@ static int handle_update(int fd, const char *mode, unsigned long long data_len, 
 
 	rc = run_update_script(fd, mode, frm_path, output, sizeof(output));
 	unlink(frm_path);
+	set_status_led("heartbeat");
 	if (rc != 0) {
 		char msg[MAX_UPDATE_OUTPUT + 64];
 		snprintf(msg, sizeof(msg), "firmware update failed rc=%d\n%s", rc, output);
@@ -826,6 +942,16 @@ static void handle_get_uoe_netcfg(int fd)
 	send_uoe_config_payload(fd, &config);
 }
 
+static int uoe_save_config_redundant(const struct uoe_net_config *config)
+{
+	int eeprom_rc = uoe_save_config_eeprom(config);
+
+	(void)uoe_save_config(config);
+	if (eeprom_rc != 0)
+		return -1;
+	return 0;
+}
+
 static void handle_set_uoe_ip(int fd, const char *line)
 {
 	char ip_text[64];
@@ -845,7 +971,7 @@ static void handle_set_uoe_ip(int fd, const char *line)
 		uoe_config_default(&config);
 	config.ip = ip;
 	config.persisted = true;
-	if (uoe_save_config(&config) != 0) {
+	if (uoe_save_config_redundant(&config) != 0) {
 		send_err(fd, "write uoe-netcfg failed");
 		return;
 	}
@@ -871,7 +997,7 @@ static void handle_set_uoe_mac(int fd, const char *line)
 		uoe_config_default(&config);
 	config.mac = mac;
 	config.persisted = true;
-	if (uoe_save_config(&config) != 0) {
+	if (uoe_save_config_redundant(&config) != 0) {
 		send_err(fd, "write uoe-netcfg failed");
 		return;
 	}

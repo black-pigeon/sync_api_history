@@ -920,9 +920,10 @@ int main(void)
 		return 1;
 	}
 
-	if (uoe_net_config_load_or_init(&boot_uoe_net_config,
-					DEFAULT_IP_ADDRESS,
-					DEFAULT_MAC_ADDRESS) == 0) {
+	if (uoe_net_config_load_or_init_with_eeprom(&boot_uoe_net_config,
+						   DEFAULT_IP_ADDRESS,
+						   DEFAULT_MAC_ADDRESS,
+						   &sdr_ctrl) == 0) {
 		(void)uoe_net_config_apply_linux(&boot_uoe_net_config);
 	} else {
 		memset(&boot_uoe_net_config, 0, sizeof(boot_uoe_net_config));

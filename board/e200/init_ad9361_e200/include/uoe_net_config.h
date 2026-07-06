@@ -19,7 +19,13 @@ typedef struct uoe_net_config
 int uoe_net_config_load_or_init(uoe_net_config_t *config,
                                 uint32_t default_ip,
                                 uint64_t default_mac);
+int uoe_net_config_load_or_init_with_eeprom(uoe_net_config_t *config,
+                                            uint32_t default_ip,
+                                            uint64_t default_mac,
+                                            axi_sdr_ctrl *sdr_ctrl);
 int uoe_net_config_save(const uoe_net_config_t *config);
+int uoe_net_config_save_eeprom(const uoe_net_config_t *config,
+                               axi_sdr_ctrl *sdr_ctrl);
 int uoe_net_config_set_ip(uoe_net_config_t *config, uint32_t ip);
 int uoe_net_config_set_mac(uoe_net_config_t *config, uint64_t mac);
 int uoe_net_config_apply_linux(const uoe_net_config_t *config);

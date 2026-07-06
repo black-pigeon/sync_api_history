@@ -922,6 +922,11 @@ static void send_update_request(GuiState& state, std::string host, int port,
                 std::getline(iss, message);
                 message = trim_copy(message);
                 set_status(state, message.empty() ? "updating firmware" : message, false, pct);
+                if (script_reported_complete && pct >= 100) {
+                    append_log(state, "firmware update complete; restart device manually\n");
+                    set_status(state, "firmware update complete; restart device manually", false, 100);
+                    break;
+                }
                 {
                     std::lock_guard<std::mutex> lock(state.mutex);
                     if (state.last_progress_log_line != line) {

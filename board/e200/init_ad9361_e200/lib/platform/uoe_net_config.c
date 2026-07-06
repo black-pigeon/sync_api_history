@@ -14,6 +14,7 @@
 
 #define UOE_NETCFG_MTD_NAME "uoe-netcfg"
 #define UOE_NETCFG_ENV_MTD "E200_UOE_NETCFG_MTD"
+#define UOE_NETCFG_EEPROM_OFFSET 0x1F00u
 #define UOE_NETCFG_MAGIC 0x554F454Eu
 #define UOE_NETCFG_VERSION 1u
 
@@ -214,6 +215,26 @@ static int read_record_from_flash(uoe_netcfg_record_t *record)
     return 0;
 }
 
+static int read_record_from_eeprom(axi_sdr_ctrl *sdr_ctrl,
+                                   uoe_netcfg_record_t *record)
+{
+    if (sdr_ctrl == NULL || record == NULL)
+    {
+        return -1;
+    }
+
+    memset(record, 0, sizeof(*record));
+    if (axi_sdr_ctrl_eeprom_read(sdr_ctrl,
+                                 (uint16_t)UOE_NETCFG_EEPROM_OFFSET,
+                                 (uint8_t)sizeof(*record),
+                                 (uint8_t *)record) != 0)
+    {
+        return -1;
+    }
+
+    return 0;
+}
+
 int uoe_net_config_save(const uoe_net_config_t *config)
 {
     char path[64];
@@ -302,6 +323,43 @@ int uoe_net_config_save(const uoe_net_config_t *config)
     return 0;
 }
 
+int uoe_net_config_save_eeprom(const uoe_net_config_t *config,
+                               axi_sdr_ctrl *sdr_ctrl)
+{
+    uoe_netcfg_record_t record;
+    uoe_netcfg_record_t verify_record;
+
+    if (config == NULL || sdr_ctrl == NULL ||
+        !uoe_net_config_ip_valid(config->ip) ||
+        !uoe_net_config_mac_valid(config->mac))
+    {
+        return -1;
+    }
+
+    config_to_record(config, &record);
+    if (axi_sdr_ctrl_eeprom_write(sdr_ctrl,
+                                  (uint16_t)UOE_NETCFG_EEPROM_OFFSET,
+                                  (uint8_t)sizeof(record),
+                                  (const uint8_t *)&record) != 0)
+    {
+        fprintf(stderr, "write EEPROM uoe netcfg failed\n");
+        return -1;
+    }
+
+    memset(&verify_record, 0, sizeof(verify_record));
+    if (axi_sdr_ctrl_eeprom_read(sdr_ctrl,
+                                 (uint16_t)UOE_NETCFG_EEPROM_OFFSET,
+                                 (uint8_t)sizeof(verify_record),
+                                 (uint8_t *)&verify_record) != 0 ||
+        memcmp(&verify_record, &record, sizeof(record)) != 0)
+    {
+        fprintf(stderr, "verify EEPROM uoe netcfg write failed\n");
+        return -1;
+    }
+
+    return 0;
+}
+
 int uoe_net_config_load_or_init(uoe_net_config_t *config,
                                 uint32_t default_ip,
                                 uint64_t default_mac)
@@ -315,6 +373,40 @@ int uoe_net_config_load_or_init(uoe_net_config_t *config,
 
     memset(config, 0, sizeof(*config));
     if (read_record_from_flash(&record) == 0 &&
+        record_to_config(&record, config) == 0)
+    {
+        return 0;
+    }
+
+    config->ip = default_ip;
+    config->mac = default_mac & 0xFFFFFFFFFFFFULL;
+    config->prefix_len = UOE_NETCFG_DEFAULT_PREFIX_LEN;
+    config->valid = uoe_net_config_ip_valid(config->ip) &&
+                    uoe_net_config_mac_valid(config->mac);
+
+    return config->valid ? 0 : -1;
+}
+
+int uoe_net_config_load_or_init_with_eeprom(uoe_net_config_t *config,
+                                            uint32_t default_ip,
+                                            uint64_t default_mac,
+                                            axi_sdr_ctrl *sdr_ctrl)
+{
+    uoe_netcfg_record_t record;
+
+    if (config == NULL)
+    {
+        return -1;
+    }
+
+    memset(config, 0, sizeof(*config));
+    if (read_record_from_flash(&record) == 0 &&
+        record_to_config(&record, config) == 0)
+    {
+        return 0;
+    }
+
+    if (read_record_from_eeprom(sdr_ctrl, &record) == 0 &&
         record_to_config(&record, config) == 0)
     {
         return 0;
