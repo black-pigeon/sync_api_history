@@ -39,6 +39,27 @@ static constexpr uint16_t M300_CMD_GET_TIMESTAMP       = 0x0031u;
 static constexpr uint16_t M300_CMD_CLEAR_COUNTERS      = 0x0040u;
 static constexpr uint16_t M300_CMD_GET_COUNTER         = 0x0041u;
 
+static constexpr uint8_t M300_TARGET_LOCAL      = 0x00u;
+static constexpr uint8_t M300_TARGET_AXI_LITE   = 0x20u;
+static constexpr uint8_t M300_TARGET_AD9361_SPI = 0x21u;
+
+static constexpr uint32_t M300_REG_TIMESTAMP = 0x00010010u;
+static constexpr uint32_t M300_REG_RX_PACKET_BYTES = 0x00010018u;
+static constexpr uint32_t M300_REG_STREAM_ENABLE = 0x00010028u;
+static constexpr uint32_t M300_REG_GPIO_OUT = 0x00010040u;
+static constexpr uint32_t M300_REG_GPIO_OE  = 0x00010048u;
+static constexpr uint32_t M300_REG_GPIO_IN  = 0x00010050u;
+
+static constexpr uint32_t M300_GPIO_AD9361_RESETB = 0u;
+static constexpr uint32_t M300_GPIO_AD9361_SYNC   = 1u;
+static constexpr uint32_t M300_GPIO_AD9361_EN_AGC = 2u;
+static constexpr uint32_t M300_GPIO_AD9361_CTL0   = 3u;
+static constexpr uint32_t M300_GPIO_AD9361_CTL1   = 4u;
+static constexpr uint32_t M300_GPIO_AD9361_CTL2   = 5u;
+static constexpr uint32_t M300_GPIO_AD9361_CTL3   = 6u;
+static constexpr uint32_t M300_GPIO_AD9361_ENABLE = 7u;
+static constexpr uint32_t M300_GPIO_AD9361_TXNRX  = 8u;
+
 struct m300_header
 {
     uint16_t magic_type = 0;

@@ -6,6 +6,8 @@
 #include <string>
 #include "include/sdr/api/Device.hpp"
 #include "include/sdr/core/xdma_zero_copy.hpp"
+#include "m300_rf_ctrl.hpp"
+#include "m300_rx_streamer.hpp"
 #include "m300_xdma_ctrl.hpp"
 
 using namespace sdr::api;
@@ -13,6 +15,7 @@ using namespace sdr::api;
 class M300XdmaImpl : public Device {
 public:
     explicit M300XdmaImpl(const std::string& device_path);
+    M300XdmaImpl(const std::string& device_path, bool open_data_channels);
     ~M300XdmaImpl() override = default;
 
     std::string get_device_name() override;
@@ -59,13 +62,10 @@ private:
     sdr::core::xdma_zero_copy::sptr _rx_xport;
     sdr::core::xdma_zero_copy::sptr _tx_xport;
     std::shared_ptr<sdr::driver::m300_xdma_ctrl> _ctrl;
+    std::shared_ptr<sdr::driver::m300_rf_ctrl> _rf_ctrl;
+    rx_streamer::sptr _rx_stream;
     bool _initial_success = false;
     std::string _last_error;
-    uint32_t _sample_rate = 0;
-    uint64_t _rx_freq = 0;
-    uint64_t _tx_freq = 0;
-    uint32_t _rx_gain = 0;
-    uint32_t _tx_atten = 0;
     uint32_t _dma_mode = 0;
     mutable std::mutex _mutex;
 };

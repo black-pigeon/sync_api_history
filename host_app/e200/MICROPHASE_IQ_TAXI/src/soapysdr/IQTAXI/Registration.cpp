@@ -33,6 +33,9 @@
 #define    MICROPHASE_NAME_E100 "E100"
 #define    MICROPHASE_NAME_E200 "E200"
 #define    MICROPHASE_NAME_E206 "E206"
+#define    MICROPHASE_NAME_M300 "M300"
+#define    MICROPHASE_DRIVER_M300_XDMA "M300_XDMA"
+#define    MICROPHASE_DRIVER_FNIC_XDMA "FNIC_XDMA"
 
 #pragma pack(push,1)
 typedef struct{
@@ -72,6 +75,41 @@ static bool kwargs_match_device(const SoapySDR::Kwargs &args, const char *device
     return true;
 }
 
+static bool is_m300_request(const SoapySDR::Kwargs &args)
+{
+    if (args.count("driver") != 0) {
+        const std::string driver = args.at("driver");
+        if (driver == MICROPHASE_DRIVER_M300_XDMA ||
+            driver == MICROPHASE_DRIVER_FNIC_XDMA) {
+            return true;
+        }
+    }
+    if (args.count("device") != 0) {
+        const std::string device = args.at("device");
+        if (device == MICROPHASE_NAME_M300 ||
+            device == MICROPHASE_DRIVER_M300_XDMA ||
+            device == MICROPHASE_DRIVER_FNIC_XDMA) {
+            return true;
+        }
+    }
+    if (args.count("product") != 0 && args.at("product") == MICROPHASE_NAME_M300) {
+        return true;
+    }
+    if (args.count("transport") != 0) {
+        const std::string transport = args.at("transport");
+        if (transport == "pcie" || transport == "xdma") {
+            return true;
+        }
+    }
+    if (args.count("iface") != 0) {
+        const std::string iface = args.at("iface");
+        if (iface == "pcie" || iface == "xdma") {
+            return true;
+        }
+    }
+    return false;
+}
+
 static SoapySDR::Kwargs make_device_info(
     const char *device_name,
     const std::string &addr)
@@ -87,6 +125,20 @@ static SoapySDR::Kwargs make_device_info(
     devInfo["addr"] = addr;
     devInfo["label"] = "Microphase " + name;
 
+    return devInfo;
+}
+
+static SoapySDR::Kwargs make_m300_device_info(const std::string &addr)
+{
+    SoapySDR::Kwargs devInfo;
+    devInfo["type"] = "soapy";
+    devInfo["driver"] = MICROPHASE_DRIVER_M300_XDMA;
+    devInfo["device"] = MICROPHASE_DRIVER_M300_XDMA;
+    devInfo["product"] = MICROPHASE_NAME_M300;
+    devInfo["transport"] = "pcie";
+    devInfo["iface"] = "xdma";
+    devInfo["addr"] = addr;
+    devInfo["label"] = "Microphase M300 PCIe";
     return devInfo;
 }
 
@@ -279,6 +331,14 @@ static SoapySDR::KwargsList findMySDR(const SoapySDR::Kwargs &args)
     SoapySDR::KwargsList results;
     const bool direct_addr = args.count("addr") != 0;
 
+    if (is_m300_request(args)) {
+        const std::string addr = direct_addr ? args.at("addr") : "/dev/xdma0";
+        if (direct_addr || access((addr + "_h2c_0").c_str(), F_OK) == 0) {
+            results.push_back(make_m300_device_info(addr));
+        }
+        return results;
+    }
+
     if (direct_addr) {
         if (kwargs_match_device(args, MICROPHASE_NAME_E100)) {
             results.push_back(make_device_info(MICROPHASE_NAME_E100, args.at("addr")));
@@ -317,6 +377,13 @@ static SoapySDR::Registry registerIQTaxiSDR(
 
 static SoapySDR::Registry registerE206SDR(
     "E206_UDP",
+    &findMySDR,
+    &makeMySDR,
+    SOAPY_SDR_ABI_VERSION
+);
+
+static SoapySDR::Registry registerM300SDR(
+    MICROPHASE_DRIVER_M300_XDMA,
     &findMySDR,
     &makeMySDR,
     SOAPY_SDR_ABI_VERSION

@@ -36,7 +36,22 @@ public:
     m300_ctrl_response nop(double timeout_sec = 1.0);
     m300_ctrl_response get_version(double timeout_sec = 1.0);
     m300_ctrl_response write_reg(uint32_t addr, uint32_t value, double timeout_sec = 1.0);
+    m300_ctrl_response write_reg64(uint32_t addr, uint64_t value, double timeout_sec = 1.0);
     uint32_t read_reg(uint32_t addr, double timeout_sec = 1.0);
+    uint64_t read_reg64(uint32_t addr, double timeout_sec = 1.0);
+    m300_ctrl_response write_axi(uint32_t addr, uint32_t value, double timeout_sec = 1.0);
+    uint32_t read_axi(uint32_t addr, double timeout_sec = 1.0);
+    m300_ctrl_response ad9361_spi_write(uint16_t reg, uint8_t value, double timeout_sec = 1.0);
+    m300_ctrl_response ad9361_spi_write_burst(uint16_t reg,
+                                               const uint8_t* data,
+                                               uint32_t count,
+                                               double timeout_sec = 1.0);
+    uint8_t ad9361_spi_read(uint16_t reg, double timeout_sec = 1.0);
+    m300_ctrl_response write_gpio_out(uint32_t value, double timeout_sec = 1.0);
+    uint32_t read_gpio_out(double timeout_sec = 1.0);
+    m300_ctrl_response write_gpio_oe(uint32_t value, double timeout_sec = 1.0);
+    uint32_t read_gpio_oe(double timeout_sec = 1.0);
+    uint32_t read_gpio_in(double timeout_sec = 1.0);
     m300_ctrl_response set_rx_packet_bytes(uint32_t packet_bytes, double timeout_sec = 1.0);
     m300_ctrl_response start_rx(double timeout_sec = 1.0);
     m300_ctrl_response stop_rx(double timeout_sec = 1.0);

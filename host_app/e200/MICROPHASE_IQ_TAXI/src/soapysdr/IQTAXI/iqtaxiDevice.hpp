@@ -43,9 +43,7 @@ public:
     void setFrequency(int direction, size_t channel, const std::string &name, double frequency, const SoapySDR::Kwargs &args) ;
     double getFrequency(int direction, size_t channel, const std::string &name) const ;
 
-    size_t getNumChannels(int direction) const {
-        return 1; // 双通道 RX0、RX1
-    }
+    size_t getNumChannels(int direction) const;
 
     std::vector<std::string> listAntennas( const int direction, const size_t channel ) const;
     void setAntenna( const int direction, const size_t channel, const std::string &name );
@@ -83,6 +81,7 @@ private:
     MicroRF_mode_t _current_mode = MICRORF_TRANSCEIVER_MODE_OFF;
     bool _rx_stream_active = false;
     bool _tx_stream_active = false;
+    bool _tx_supported = true;
     uint64_t timestamp = 0;
 };
 

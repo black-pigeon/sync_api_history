@@ -110,8 +110,8 @@ class e206_test(gr.top_block, Qt.QWidget):
         self.qtgui_sink_x_0.enable_rf_freq(False)
 
         self.top_layout.addWidget(self._qtgui_sink_x_0_win)
-        self.iqtaxi_tx_sink_0 = iqtaxi.tx_sink("E206", "192.168.1.10", samp_rate, lo_freq, tx_att, 4096, False, 0)
-        self.iqtaxi_rx_source_0 = iqtaxi.rx_source("E206", "192.168.1.10", samp_rate, lo_freq, rx_gain, 4096)
+        self.iqtaxi_tx_sink_0 = iqtaxi.tx_sink("E206", "192.168.1.11", samp_rate, lo_freq, tx_att, 4096, False, 0)
+        self.iqtaxi_rx_source_0 = iqtaxi.rx_source("E206", "192.168.1.11", samp_rate, lo_freq, rx_gain, 4096)
         self.analog_sig_source_x_0 = analog.sig_source_c(samp_rate, analog.GR_COS_WAVE, bb_freq, 1, 0, 0)
 
 

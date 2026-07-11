@@ -1,0 +1,11 @@
+===================================
+Configuration Memory information
+===================================
+File Format        BIN
+Interface          SPIX1
+Size               32M
+Start Address      0x00000000
+End Address        0x01FFFFFF
+
+Addr1         Addr2         Date                    File(s)
+0x00000000    0x00947A5B    Jul 11 14:40:10 2026    /home/wcc/vm_box/xilinx_image_builder/hdl/m300/artifacts/m300/m300.bit

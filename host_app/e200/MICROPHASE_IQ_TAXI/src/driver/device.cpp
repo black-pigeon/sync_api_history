@@ -29,7 +29,8 @@ namespace sdr::api {
                 return dev;
         }
 #ifndef _WIN32
-        else if (device == "M300_XDMA" || device == "FNIC_XDMA") {
+        else if (device == "M300" || device == "M300_XDMA" ||
+                 device == "M300_PCIE" || device == "FNIC_XDMA") {
             auto dev = std::make_shared<M300XdmaImpl>(addr);
             if (dev->isInitialSuccess()) {
                 return dev;

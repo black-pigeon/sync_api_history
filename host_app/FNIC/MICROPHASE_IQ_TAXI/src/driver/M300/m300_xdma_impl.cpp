@@ -95,6 +95,7 @@ M300XdmaImpl::M300XdmaImpl(const std::string& device_path)
         tx_params);
 
     _ctrl = std::make_shared<sdr::driver::m300_xdma_ctrl>(_ctrl_xport, _resp_xport);
+    _rf_ctrl = std::make_shared<sdr::driver::m300_rf_ctrl>(_ctrl);
 
     try {
         const auto version = _ctrl->get_version(kCtrlTimeoutSec);
@@ -150,60 +151,62 @@ void M300XdmaImpl::set_channel_enable(uint32_t channel_enable)
 
 uint32_t M300XdmaImpl::getSampleRate()
 {
-    return _sample_rate;
+    return _rf_ctrl ? _rf_ctrl->get_sample_rate() : 0u;
 }
 
 void M300XdmaImpl::setSampleRate(double rate)
 {
-    _sample_rate = static_cast<uint32_t>(rate);
+    if (_rf_ctrl) {
+        _rf_ctrl->set_sample_rate(static_cast<uint32_t>(rate));
+    }
 }
 
 void M300XdmaImpl::set_rx_freq(uint64_t rx_lo,size_t channel)
 {
-    (void)channel;
-    _rx_freq = rx_lo;
+    if (_rf_ctrl) {
+        _rf_ctrl->set_rx_freq(rx_lo, channel);
+    }
 }
 
 void M300XdmaImpl::set_tx_freq(uint64_t tx_lo,size_t channel)
 {
-    (void)channel;
-    _tx_freq = tx_lo;
+    if (_rf_ctrl) {
+        _rf_ctrl->set_tx_freq(tx_lo, channel);
+    }
 }
 
 uint64_t M300XdmaImpl::get_rx_freq(size_t channel)
 {
-    (void)channel;
-    return _rx_freq;
+    return _rf_ctrl ? _rf_ctrl->get_rx_freq(channel) : 0u;
 }
 
 uint64_t M300XdmaImpl::get_tx_freq(size_t channel)
 {
-    (void)channel;
-    return _tx_freq;
+    return _rf_ctrl ? _rf_ctrl->get_tx_freq(channel) : 0u;
 }
 
 uint32_t M300XdmaImpl::get_rx_gain(size_t channel)
 {
-    (void)channel;
-    return _rx_gain;
+    return _rf_ctrl ? _rf_ctrl->get_rx_gain(channel) : 0u;
 }
 
 uint32_t M300XdmaImpl::get_tx_gain(size_t channel)
 {
-    (void)channel;
-    return _tx_gain;
+    return _rf_ctrl ? _rf_ctrl->get_tx_atten(channel) : 0u;
 }
 
 void M300XdmaImpl::set_rx_gain(uint32_t rx_gain, size_t channel)
 {
-    (void)channel;
-    _rx_gain = rx_gain;
+    if (_rf_ctrl) {
+        _rf_ctrl->set_rx_gain(rx_gain, channel);
+    }
 }
 
 void M300XdmaImpl::set_tx_gain(uint32_t tx_gain, size_t channel)
 {
-    (void)channel;
-    _tx_gain = tx_gain;
+    if (_rf_ctrl) {
+        _rf_ctrl->set_tx_atten(tx_gain, channel);
+    }
 }
 
 void M300XdmaImpl::set_dma_mode(uint32_t mode)

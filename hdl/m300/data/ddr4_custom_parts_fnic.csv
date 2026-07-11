@@ -1,0 +1,2 @@
+Part type,Part name,Rank,StackHeight,CA Mirror,Data mask,Address width,Row width,Column width,Bank width,Bank group width,CS width,CKE width,ODT width,CK width,Memory speed grade,Memory density,Component density,Memory device width,Memory component width,Data bits per strobe,IO Voltages,Data widths,Ping pong datawidths,Min period,Max period,Model speed grade
+Components,MT40A512M16LY-062E,1,1,0,1,17,16,10,2,1,1,1,1,1,075E,8Gb,8Gb,16,16,8,1.2V,"8,16,24,32,40,48,56,64,72,80","32,64",750,1600,DDR4_750_Timing

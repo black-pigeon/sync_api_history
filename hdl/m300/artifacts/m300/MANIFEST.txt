@@ -1,0 +1,15 @@
+format=m300-artifacts-v1
+project_file=/home/wcc/vm_box/xilinx_image_builder/hdl/m300/vivado/project/m300/m300.xpr
+vivado_version=2019.1
+top=system_top
+impl_run=impl_1
+source_bitstream=/home/wcc/vm_box/xilinx_image_builder/hdl/m300/vivado/project/m300/m300.runs/impl_1/system_top.bit
+bitstream=/home/wcc/vm_box/xilinx_image_builder/hdl/m300/artifacts/m300/m300.bit
+bin=/home/wcc/vm_box/xilinx_image_builder/hdl/m300/artifacts/m300/m300.bin
+cfgmem_interface=SPIx1
+cfgmem_size_mb=32
+cfgmem_load_offset=0x0
+git_branch=dfone_2022.2
+git_commit=3d0f334f5063f244d6efabe41f1873c2a37b5c3c
+git_dirty=1
+generated_at=2026-07-11T14:41:28+0800

@@ -1,0 +1,251 @@
+<mxfile host="Electron" agent="Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) draw.io/27.0.2 Chrome/134.0.6998.205 Electron/35.3.0 Safari/537.36" version="27.0.2">
+  <diagram id="e200-iqtaxi-fpga-architecture-clean" name="E200 IQTAXI FPGA Architecture">
+    <mxGraphModel dx="2066" dy="1217" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2300" pageHeight="1350" background="#ffffff" math="0" shadow="0">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="title" value="E200 IQTAXI FPGA Overall Architecture&#xa;clean overview of hdl/antsdr_e200/src/e200_iqtaxi.v" style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=22;fontStyle=1" parent="1" vertex="1">
+          <mxGeometry x="40" y="25" width="820" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="legend" value="Color legend&#xa;Purple: control / register path&#xa;Green: RX IQ path&#xa;Blue: TX IQ path&#xa;Orange: DDR / record / replay path&#xa;Red: AD9361 RF sample path" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f7f7f7;strokeColor=#666666;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1880" y="30" width="330" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="host_lane" value="Host PC / Upper Software" style="swimlane;rounded=0;whiteSpace=wrap;html=1;startSize=34;fillColor=#f7f7f7;strokeColor=#666666;fontStyle=1;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="40" y="175" width="250" height="690" as="geometry" />
+        </mxCell>
+        <mxCell id="host_ctrl" value="Control UDP&#xa;49208&#xa;CTRL / RESP" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7b1fa2;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="70" y="245" width="190" height="74" as="geometry" />
+        </mxCell>
+        <mxCell id="host_rx" value="RX IQ UDP&#xa;49200&#xa;0x5503" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#2e7d32;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="70" y="390" width="190" height="74" as="geometry" />
+        </mxCell>
+        <mxCell id="host_tx" value="TX IQ UDP&#xa;49202&#xa;0x5504" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3367d6;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="70" y="535" width="190" height="74" as="geometry" />
+        </mxCell>
+        <mxCell id="host_rr" value="Record / Replay UDP&#xa;49209&#xa;chunk data" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d9822b;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="70" y="680" width="190" height="74" as="geometry" />
+        </mxCell>
+        <mxCell id="fpga_lane" value="E200 FPGA Top: e200_iqtaxi" style="swimlane;rounded=0;whiteSpace=wrap;html=1;startSize=34;fillColor=#e8f0fe;strokeColor=#3367d6;fontStyle=1;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="350" y="150" width="1430" height="900" as="geometry" />
+        </mxCell>
+        <mxCell id="net_group" value="Network / PS Boundary" style="swimlane;rounded=0;whiteSpace=wrap;html=1;startSize=30;fillColor=#eef3ff;strokeColor=#3367d6;fontStyle=1;fontSize=14;" parent="1" vertex="1">
+          <mxGeometry x="390" y="210" width="320" height="730" as="geometry" />
+        </mxCell>
+        <mxCell id="eth_phy" value="External Ethernet PHY&#xa;RGMII" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3367d6;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="435" y="270" width="230" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="system_wrapper" value="system_wrapper&#xa;Zynq PS BD wrapper&#xa;RGMII / AXI-Lite / PS DMA streams&#xa;DDR HP ports / AD9361 pins" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3367d6;fontStyle=1;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="420" y="405" width="260" height="135" as="geometry" />
+        </mxCell>
+        <mxCell id="xport" value="sfp_chdr_cpu_xport_axi_1g&#xa;UOE / CHDR transport&#xa;Ethernet packets &lt;-&gt; internal streams" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3367d6;fontStyle=1;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="420" y="610" width="260" height="115" as="geometry" />
+        </mxCell>
+        <mxCell id="ps_stream" value="PS data streams&#xa;record/replay chunk path&#xa;internal RX/TX DMA mode" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fff7e6;strokeColor=#d9822b;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="420" y="785" width="260" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="ctrl_group" value="Control Plane" style="swimlane;rounded=0;whiteSpace=wrap;html=1;startSize=30;fillColor=#f3e8ff;strokeColor=#7b1fa2;fontStyle=1;fontSize=14;" parent="1" vertex="1">
+          <mxGeometry x="760" y="210" width="300" height="730" as="geometry" />
+        </mxCell>
+        <mxCell id="ctrl" value="axi_center_control&#xa;AXI-Lite register bank&#xa;rx_mode / stream_start&#xa;tx_source_sel / timestamps&#xa;record and replay controls" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7b1fa2;fontStyle=1;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="790" y="420" width="240" height="150" as="geometry" />
+        </mxCell>
+        <mxCell id="control_fanout" value="Control signal fanout&#xa;single logical bus in this diagram&#xa;see axi_center_control for slv_reg mapping" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#7b1fa2;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="790" y="650" width="240" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="stream_group" value="Streaming IQ Core" style="swimlane;rounded=0;whiteSpace=wrap;html=1;startSize=30;fillColor=#ffffff;strokeColor=#666666;fontStyle=1;fontSize=14;" parent="1" vertex="1">
+          <mxGeometry x="1110" y="210" width="340" height="730" as="geometry" />
+        </mxCell>
+        <mxCell id="iqfw" value="iq_framework_wrapper&#xa;RX: cpack + rx_framer_v2 / rx_dma_framer&#xa;TX: deframer + upack + source select&#xa;timekeeper / flow-control hooks" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3367d6;fontStyle=1;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1145" y="410" width="270" height="155" as="geometry" />
+        </mxCell>
+        <mxCell id="rx_merge" value="RX output merge&#xa;axi_mux + axis_add_uoe_port&#xa;RX IQ + TX_FC -&gt; v2x" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#e6f4ea;strokeColor=#2e7d32;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1145" y="650" width="270" height="105" as="geometry" />
+        </mxCell>
+        <mxCell id="replay_mux" value="tx_dac0_replay_mux&#xa;DAC0 source select&#xa;UOE TX or replay TX" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#3367d6;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1145" y="800" width="270" height="90" as="geometry" />
+        </mxCell>
+        <mxCell id="rf_group" value="RF Interface" style="swimlane;rounded=0;whiteSpace=wrap;html=1;startSize=30;fillColor=#ffebee;strokeColor=#c62828;fontStyle=1;fontSize=14;" parent="1" vertex="1">
+          <mxGeometry x="1500" y="210" width="240" height="730" as="geometry" />
+        </mxCell>
+        <mxCell id="clock_convert" value="ad9361_iq_clock_convert&#xa;AD9361 clock domain bridge&#xa;ADC &lt;-&gt; radio_clk&#xa;DAC &lt;-&gt; AD9361 pins" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#c62828;fontStyle=1;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1530" y="405" width="180" height="135" as="geometry" />
+        </mxCell>
+        <mxCell id="ad9361" value="External AD9361&#xa;LVDS ADC/DAC&#xa;SPI / GPIO" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#c62828;fontStyle=1;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1530" y="625" width="180" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="memory_lane" value="DDR-backed Buffering / Record / Replay" style="swimlane;rounded=0;whiteSpace=wrap;html=1;startSize=34;fillColor=#fff7e6;strokeColor=#d9822b;fontStyle=1;fontSize=15;" parent="1" vertex="1">
+          <mxGeometry x="350" y="1080" width="1430" height="220" as="geometry" />
+        </mxCell>
+        <mxCell id="ddr" value="PS DDR / HP AXI memory fabric" style="shape=cylinder3d;whiteSpace=wrap;html=1;boundedLbl=1;backgroundOutline=1;size=15;fillColor=#ffffff;strokeColor=#d9822b;fontStyle=1;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="455" y="1145" width="220" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="tx_fifo" value="u_deepfifo_module&#xa;TX DDR-backed FIFO&#xa;base 0x18000000" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d9822b;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="760" y="1140" width="210" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="rx_fifo" value="u_rx_deepfifo_module&#xa;RX DDR-backed FIFO&#xa;base 0x18400000" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d9822b;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1015" y="1140" width="220" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="record" value="u_axi_sample_buffer&#xa;Record engine&#xa;RX samples -&gt; DDR -&gt; host chunk" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d9822b;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1285" y="1140" width="210" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="replay" value="u_axi_replay_sample&#xa;Replay engine&#xa;host chunk / DDR -&gt; TX samples" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#d9822b;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1535" y="1140" width="210" height="100" as="geometry" />
+        </mxCell>
+        <mxCell id="note" value="This view intentionally hides most individual AXI/AXIS wires.&#xa;Use it as the system-level map; inspect e200_iqtaxi.v for exact signal names and bit widths." style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f7f7f7;strokeColor=#666666;fontSize=13;" parent="1" vertex="1">
+          <mxGeometry x="1820" y="1120" width="370" height="95" as="geometry" />
+        </mxCell>
+        <mxCell id="e_host_eth" value="UDP" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;" parent="1" source="host_ctrl" target="eth_phy" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="320" y="282" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_eth_sys" value="RGMII" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;entryX=0.50;entryY=0;exitX=0.50;exitY=1;" parent="1" source="eth_phy" target="system_wrapper" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_sys_xport" value="e2x / x2e / c2x / x2c" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;exitX=0.55;exitY=1;entryX=0.55;entryY=0;" parent="1" source="system_wrapper" target="xport" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_sys_ctrl" value="AXI-Lite" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;exitX=1;exitY=0.35;entryX=0;entryY=0.45;" parent="1" source="system_wrapper" target="ctrl" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ctrl_fanout" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;exitX=0.50;exitY=1;entryX=0.50;entryY=0;" parent="1" source="ctrl" target="control_fanout" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_fanout_iq" value="mode / timestamps / TX source" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;exitX=1;exitY=0.35;entryX=0;entryY=0.25;" parent="1" source="control_fanout" target="iqfw" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_fanout_mem" value="record/replay control" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;exitX=0.30;exitY=1;entryX=0.35;entryY=0;" parent="1" source="control_fanout" target="record" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="910" y="1030" />
+              <mxPoint x="1390" y="1030" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_fanout_replay" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#7b1fa2;strokeWidth=2;exitX=0.70;exitY=1;entryX=0.35;entryY=0;" parent="1" source="control_fanout" target="replay" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="910" y="1045" />
+              <mxPoint x="1640" y="1045" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_tx_host_xport" value="TX IQ" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;entryX=0;entryY=0.35;exitX=1;exitY=0.50;" parent="1" source="host_tx" target="xport" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="320" y="572" />
+              <mxPoint x="550" y="572" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_xport_txfifo" value="x2v / internal TX" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;exitX=0.30;exitY=1;entryX=0.50;entryY=0;" parent="1" source="xport" target="tx_fifo" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="550" y="1015" />
+              <mxPoint x="865" y="1015" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_txfifo_iq" value="TX stream" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;exitX=0.50;exitY=0;entryX=0.25;entryY=1;" parent="1" source="tx_fifo" target="iqfw" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="865" y="1000" />
+              <mxPoint x="1280" y="1000" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_iq_mux" value="UOE TX samples" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#3367d6;strokeWidth=2;exitX=0.70;exitY=1;entryX=0.35;entryY=0;" parent="1" source="iqfw" target="replay_mux" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_rf_adc" value="ADC I/Q" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0.50;exitY=0;entryX=0.55;entryY=1;" parent="1" source="ad9361" target="clock_convert" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_clk_iq" value="ADC samples" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0;exitY=0.35;entryX=1;entryY=0.35;" parent="1" source="clock_convert" target="iqfw" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_iq_rxfifo" value="RX IQ" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0.35;exitY=1;entryX=0.50;entryY=0;" parent="1" source="iqfw" target="rx_fifo" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1280" y="1025" />
+              <mxPoint x="1125" y="1025" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_rxfifo_merge" value="RX IQ + FC" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0.50;exitY=0;entryX=0.35;entryY=1;" parent="1" source="rx_fifo" target="rx_merge" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_merge_xport" value="v2x" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0;exitY=0.45;entryX=1;entryY=0.75;" parent="1" source="rx_merge" target="xport" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1280" y="770" />
+              <mxPoint x="550" y="770" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_xport_host_rx" value="RX IQ / FC UDP" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#2e7d32;strokeWidth=2;exitX=0;exitY=0.25;entryX=1;entryY=0.50;" parent="1" source="xport" target="host_rx" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="550" y="427" />
+              <mxPoint x="320" y="427" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_record_sample" value="RX sample tap" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;exitX=0.30;exitY=1;entryX=0.65;entryY=0;" parent="1" source="clock_convert" target="record" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1620" y="1070" />
+              <mxPoint x="1390" y="1070" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_record_ps" value="record chunks" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;exitX=0.20;exitY=0;entryX=0.70;entryY=1;" parent="1" source="record" target="ps_stream" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ps_replay" value="replay chunks" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;exitX=0.35;exitY=1;entryX=0.65;entryY=0;" parent="1" source="ps_stream" target="replay" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="550" y="1060" />
+              <mxPoint x="1640" y="1060" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_host_rr" value="record/replay UDP" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;exitX=1;exitY=0.50;entryX=0;entryY=0.30;" parent="1" source="host_rr" target="ps_stream" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="320" y="717" />
+              <mxPoint x="550" y="717" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_replay_mux" value="replay samples" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;exitX=0.30;exitY=0;entryX=0.65;entryY=1;" parent="1" source="replay" target="replay_mux" edge="1">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1640" y="1065" />
+              <mxPoint x="1280" y="1065" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e_mux_clk" value="DAC0 I/Q" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#c62828;strokeWidth=2;exitX=1;exitY=0.35;entryX=0;entryY=0.70;" parent="1" source="replay_mux" target="clock_convert" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_clk_rf" value="DAC I/Q" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#c62828;strokeWidth=2;exitX=0.55;exitY=1;entryX=0.50;entryY=0;" parent="1" source="clock_convert" target="ad9361" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ddr_tx" value="AXI" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;dashed=1;exitX=1;exitY=0.25;entryX=0;entryY=0.55;" parent="1" source="ddr" target="tx_fifo" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ddr_rx" value="AXI" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;dashed=1;exitX=1;exitY=0.45;entryX=0;entryY=0.55;" parent="1" source="ddr" target="rx_fifo" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ddr_record" value="AXI" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;dashed=1;exitX=1;exitY=0.65;entryX=0;entryY=0.55;" parent="1" source="ddr" target="record" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e_ddr_replay" value="AXI" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;endArrow=classic;strokeColor=#d9822b;strokeWidth=2;dashed=1;exitX=1;exitY=0.85;entryX=0;entryY=0.55;" parent="1" source="ddr" target="replay" edge="1">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

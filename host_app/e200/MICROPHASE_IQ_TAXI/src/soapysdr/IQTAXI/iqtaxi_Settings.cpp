@@ -8,6 +8,14 @@ const sdr::api::DeviceProfile& IQTaxiDevice::profile() const
     return device ? device->get_profile() : sdr::api::e100_udp_profile();
 }
 
+size_t IQTaxiDevice::getNumChannels(int direction) const
+{
+    if (direction == SOAPY_SDR_TX && !_tx_supported) {
+        return 0;
+    }
+    return 1;
+}
+
 std::vector<double> IQTaxiDevice::listSampleRates( const int direction, const size_t channel ) const
 {
     SoapySDR_logf(SOAPY_SDR_DEBUG, "listSampleRates");

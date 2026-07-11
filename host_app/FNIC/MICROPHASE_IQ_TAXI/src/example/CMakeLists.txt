@@ -7,6 +7,15 @@ target_link_libraries(e100_rate_switch_probe sdr_core sdr_driver)
 add_executable(m300_xdma_smoke m300_xdma_smoke.cpp)
 target_link_libraries(m300_xdma_smoke sdr_core sdr_driver)
 
+add_executable(m300_ad9361_spi_probe m300_ad9361_spi_probe.cpp)
+target_link_libraries(m300_ad9361_spi_probe sdr_core sdr_driver)
+
+add_executable(m300_ad9361_init_probe m300_ad9361_init_probe.cpp)
+target_link_libraries(m300_ad9361_init_probe sdr_core sdr_driver)
+
+add_executable(m300_ad9361_status_probe m300_ad9361_status_probe.cpp)
+target_link_libraries(m300_ad9361_status_probe sdr_core sdr_driver)
+
 add_executable(fnic_xdma_smoke fnic_xdma_smoke.cpp)
 target_link_libraries(fnic_xdma_smoke sdr_core sdr_driver)
 

@@ -1,0 +1,64 @@
+#ifndef SOAPY_M300_AD9361_CTRL_HPP
+#define SOAPY_M300_AD9361_CTRL_HPP
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+#include "m300_noos_platform.hpp"
+#include "m300_xdma_ctrl.hpp"
+
+struct ad9361_rf_phy;
+struct axi_dac;
+
+namespace sdr { namespace driver {
+
+struct m300_ad9361_init_options
+{
+    uint32_t reference_clk_rate_hz = 40000000u;
+    uint32_t sample_rate_hz = 30720000u;
+    uint32_t bandwidth_hz = 18000000u;
+    uint64_t rx_lo_hz = 2400000000ull;
+    uint64_t tx_lo_hz = 2400000000ull;
+    uint32_t tx_attenuation_mdB = 10000u;
+    uint32_t rx_gain_db = 20u;
+    bool skip_initial_digital_tune = true;
+    bool run_post_init_digital_tune = true;
+};
+
+class m300_ad9361_ctrl
+{
+public:
+    explicit m300_ad9361_ctrl(const m300_xdma_ctrl::sptr& ctrl);
+    ~m300_ad9361_ctrl();
+
+    m300_ad9361_ctrl(const m300_ad9361_ctrl&) = delete;
+    m300_ad9361_ctrl& operator=(const m300_ad9361_ctrl&) = delete;
+
+    void init();
+    void init(const m300_ad9361_init_options& options);
+    bool initialized() const;
+
+    void tune_digital_interface();
+
+    void set_sample_rate(uint32_t rate_hz);
+    void set_rx_freq(uint64_t freq_hz, size_t channel);
+    void set_tx_freq(uint64_t freq_hz, size_t channel);
+    void set_rx_gain(uint32_t gain_db, size_t channel);
+    void set_tx_atten(uint32_t atten_db, size_t channel);
+
+private:
+    void require_initialized();
+    uint8_t rx_channel(size_t channel) const;
+    uint8_t tx_channel(size_t channel) const;
+
+private:
+    m300_noos_context _context;
+    ad9361_rf_phy* _phy = nullptr;
+    axi_dac* _tx_dac = nullptr;
+    bool _initialized = false;
+};
+
+}} // namespace sdr::driver
+
+#endif // SOAPY_M300_AD9361_CTRL_HPP

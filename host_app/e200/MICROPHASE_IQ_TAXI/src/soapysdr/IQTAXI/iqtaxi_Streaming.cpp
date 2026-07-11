@@ -1,8 +1,29 @@
 #include "iqtaxiDevice.hpp"
 
 IQTaxiDevice::IQTaxiDevice(const SoapySDR::Kwargs &args){
-    std::string iface = args.count("iface") ? args.at("iface") : "udp";
-    if (iface == "udp"){
+    std::string iface = args.count("iface") ? args.at("iface") :
+        (args.count("transport") ? args.at("transport") : "udp");
+    const std::string driver = args.count("driver") ? args.at("driver") : "";
+    const std::string requested_device = args.count("device") ? args.at("device") :
+        (args.count("product") ? args.at("product") : "");
+    const bool use_m300 =
+        driver == "M300_XDMA" || driver == "FNIC_XDMA" ||
+        requested_device == "M300" || requested_device == "M300_XDMA" ||
+        requested_device == "FNIC_XDMA" ||
+        iface == "pcie" || iface == "xdma";
+
+    if (use_m300) {
+        const std::string addr = args.count("addr") ? args.at("addr") : "/dev/xdma0";
+        device = sdr::api::Device::makeDevice("M300_XDMA", addr);
+        _tx_supported = false;
+        std::cout << "Making M300_XDMA device at " << addr << std::endl;
+        if (device != nullptr) {
+            device->set_dma_mode(0);
+            timestamp = device->getTimeTicks();
+        }
+    }
+
+    if (!use_m300 && iface == "udp"){
         std::string device_name = args.count("device") ? args.at("device") :
             (args.count("product") ? args.at("product") : "E100");
         if (args.count("driver") && args.at("driver") == "E200_UDP") {
@@ -92,6 +113,9 @@ SoapySDR::Stream* IQTaxiDevice::setupStream(const int direction,const std::strin
 	{
 		throw std::runtime_error( "setupStream invalid channel selection" );
 	}
+    if (!device) {
+        throw std::runtime_error("setupStream called before IQTAXI device was opened");
+    }
 
     if ( format == SOAPY_SDR_CS8 )
     {
@@ -117,14 +141,23 @@ SoapySDR::Stream* IQTaxiDevice::setupStream(const int direction,const std::strin
     if(direction == SOAPY_SDR_RX){
         std::lock_guard<std::mutex> lock(_stream_rx_mutex);
         rx_stream = device->get_rx_stream();
+        if (!rx_stream) {
+            throw std::runtime_error("IQTAXI RX stream is not supported by this device");
+        }
         device->set_channel_enable(1);
         // rx_stream->set_stream_rx_stop();
         // rx_stream->set_rx_mode_exit();
         rx_stream->set_sample_format(sample_format);
         return reinterpret_cast<SoapySDR::Stream*>(this->rx_stream.get());
     }else{
+        if (!_tx_supported) {
+            throw std::runtime_error("IQTAXI TX stream is not supported by this device yet");
+        }
         std::lock_guard<std::mutex> lock(_stream_tx_mutex);
         tx_stream = device->get_tx_stream();
+        if (!tx_stream) {
+            throw std::runtime_error("IQTAXI TX stream is not supported by this device yet");
+        }
         return reinterpret_cast<SoapySDR::Stream*>(this->tx_stream.get());
     }
     _current_mode = MICRORF_TRANSCEIVER_MODE_OFF;
@@ -159,6 +192,7 @@ size_t IQTaxiDevice::getStreamMTU( SoapySDR::Stream *stream) const
         SoapySDR_log(SOAPY_SDR_INFO, "getTXstreamMTU");
         return 1024*1024;
     }
+    return 0;
 }
 
 int IQTaxiDevice::activateStream(SoapySDR::Stream *stream,

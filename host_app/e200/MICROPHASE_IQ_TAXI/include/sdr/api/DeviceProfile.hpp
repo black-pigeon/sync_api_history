@@ -26,7 +26,7 @@ inline const DeviceProfile& e100_udp_profile()
     static const DeviceProfile profile = {
         "E100",
         "udp",
-        "GC080x",
+        "MP2021",
         {70e6, 6e9, 1.0},
         {70e6, 6e9, 1.0},
         {0.0, 41.0, 1.0},
@@ -68,7 +68,7 @@ inline const DeviceProfile& m300_pcie_profile()
     static const DeviceProfile profile = {
         "M300",
         "pcie",
-        "unknown",
+        "AD9361",
         {70e6, 6e9, 1.0},
         {70e6, 6e9, 1.0},
         {0.0, 76.0, 1.0},

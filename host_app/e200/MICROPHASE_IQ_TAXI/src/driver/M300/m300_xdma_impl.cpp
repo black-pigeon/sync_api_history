@@ -11,9 +11,10 @@ namespace {
 constexpr double kCtrlTimeoutSec = 1.0;
 constexpr size_t kDefaultRecvFrames = 16u;
 constexpr size_t kDefaultSendFrames = 16u;
-constexpr size_t kDefaultPacketBytes = 17024u;
-constexpr size_t kDefaultRxFrameSize = 20480u;
-constexpr size_t kDefaultTxFrameSize = 20480u;
+constexpr size_t kDefaultPacketBytes = 16384u;
+constexpr size_t kDefaultRxFrameSize = 16384u;
+constexpr size_t kDefaultTxFrameSize = 16384u;
+constexpr uint32_t kDefaultRxRingDepth = 256u;
 
 size_t align_up_size(size_t value, size_t align)
 {
@@ -66,17 +67,17 @@ void M300XdmaImpl::parse_device_path(const std::string& device_path)
 }
 
 M300XdmaImpl::M300XdmaImpl(const std::string& device_path)
+    : M300XdmaImpl(device_path, true)
+{
+}
+
+M300XdmaImpl::M300XdmaImpl(const std::string& device_path, bool open_data_channels)
     : _device_path(device_path)
 {
     parse_device_path(device_path);
 
     const auto ctrl_params = make_xport_params(kDefaultRecvFrames, kDefaultSendFrames,
                                                32u, 32u);
-    const auto rx_params = make_xport_params(kDefaultRecvFrames, kDefaultSendFrames,
-                                             kDefaultRxFrameSize, kDefaultRxFrameSize);
-    const auto tx_params = make_xport_params(kDefaultRecvFrames, kDefaultSendFrames,
-                                             kDefaultTxFrameSize, kDefaultTxFrameSize);
-
     _ctrl_xport = xdma_zero_copy::make(
         xdma_zero_copy_params{_ctrl_h2c_path, std::string(), _ctrl_h2c_path,
                               32u, 0u, false, false},
@@ -85,16 +86,27 @@ M300XdmaImpl::M300XdmaImpl(const std::string& device_path)
         xdma_zero_copy_params{_resp_c2h_path, _resp_c2h_path, std::string(),
                               32u, 0u, false, false},
         ctrl_params);
-    _rx_xport = xdma_zero_copy::make(
-        xdma_zero_copy_params{_rx_c2h_path, _rx_c2h_path, std::string(),
-                              kDefaultPacketBytes, kDefaultRxFrameSize, false, false},
-        rx_params);
-    _tx_xport = xdma_zero_copy::make(
-        xdma_zero_copy_params{_tx_h2c_path, std::string(), _tx_h2c_path,
-                              kDefaultPacketBytes, kDefaultTxFrameSize, false, false},
-        tx_params);
+
+    if (open_data_channels) {
+        const auto rx_params = make_xport_params(kDefaultRecvFrames, kDefaultSendFrames,
+                                                 kDefaultRxFrameSize, kDefaultRxFrameSize);
+        const auto tx_params = make_xport_params(kDefaultRecvFrames, kDefaultSendFrames,
+                                                 kDefaultTxFrameSize, kDefaultTxFrameSize);
+
+        _rx_xport = xdma_zero_copy::make(
+            xdma_zero_copy_params{_rx_c2h_path, _rx_c2h_path, std::string(),
+                                  kDefaultPacketBytes,
+                                  align_up_size(kDefaultPacketBytes, 4096u),
+                                  false, false, true, kDefaultRxRingDepth},
+            rx_params);
+        _tx_xport = xdma_zero_copy::make(
+            xdma_zero_copy_params{_tx_h2c_path, std::string(), _tx_h2c_path,
+                                  kDefaultPacketBytes, kDefaultTxFrameSize, false, false},
+            tx_params);
+    }
 
     _ctrl = std::make_shared<sdr::driver::m300_xdma_ctrl>(_ctrl_xport, _resp_xport);
+    _rf_ctrl = std::make_shared<sdr::driver::m300_rf_ctrl>(_ctrl);
 
     try {
         const auto version = _ctrl->get_version(kCtrlTimeoutSec);
@@ -118,7 +130,12 @@ const DeviceProfile& M300XdmaImpl::get_profile() const
 
 rx_streamer::sptr M300XdmaImpl::get_rx_stream()
 {
-    return nullptr;
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (!_rx_stream) {
+        _rx_stream = std::make_shared<m300_rx_streamer>(_ctrl, _rx_xport,
+                                                        static_cast<uint32_t>(kDefaultPacketBytes));
+    }
+    return _rx_stream;
 }
 
 tx_streamer::sptr M300XdmaImpl::get_tx_stream()
@@ -155,60 +172,62 @@ void M300XdmaImpl::set_channel_enable(uint32_t channel_enable)
 
 uint32_t M300XdmaImpl::getSampleRate()
 {
-    return _sample_rate;
+    return _rf_ctrl ? _rf_ctrl->get_sample_rate() : 0u;
 }
 
 void M300XdmaImpl::setSampleRate(double rate)
 {
-    _sample_rate = static_cast<uint32_t>(rate);
+    if (_rf_ctrl) {
+        _rf_ctrl->set_sample_rate(static_cast<uint32_t>(rate));
+    }
 }
 
 void M300XdmaImpl::set_rx_freq(uint64_t rx_lo,size_t channel)
 {
-    (void)channel;
-    _rx_freq = rx_lo;
+    if (_rf_ctrl) {
+        _rf_ctrl->set_rx_freq(rx_lo, channel);
+    }
 }
 
 void M300XdmaImpl::set_tx_freq(uint64_t tx_lo,size_t channel)
 {
-    (void)channel;
-    _tx_freq = tx_lo;
+    if (_rf_ctrl) {
+        _rf_ctrl->set_tx_freq(tx_lo, channel);
+    }
 }
 
 uint64_t M300XdmaImpl::get_rx_freq(size_t channel)
 {
-    (void)channel;
-    return _rx_freq;
+    return _rf_ctrl ? _rf_ctrl->get_rx_freq(channel) : 0u;
 }
 
 uint64_t M300XdmaImpl::get_tx_freq(size_t channel)
 {
-    (void)channel;
-    return _tx_freq;
+    return _rf_ctrl ? _rf_ctrl->get_tx_freq(channel) : 0u;
 }
 
 uint32_t M300XdmaImpl::get_rx_gain(size_t channel)
 {
-    (void)channel;
-    return _rx_gain;
+    return _rf_ctrl ? _rf_ctrl->get_rx_gain(channel) : 0u;
 }
 
 uint32_t M300XdmaImpl::get_tx_atten(size_t channel)
 {
-    (void)channel;
-    return _tx_atten;
+    return _rf_ctrl ? _rf_ctrl->get_tx_atten(channel) : 0u;
 }
 
 void M300XdmaImpl::set_rx_gain(uint32_t rx_gain, size_t channel)
 {
-    (void)channel;
-    _rx_gain = rx_gain;
+    if (_rf_ctrl) {
+        _rf_ctrl->set_rx_gain(rx_gain, channel);
+    }
 }
 
 void M300XdmaImpl::set_tx_atten(uint32_t tx_atten, size_t channel)
 {
-    (void)channel;
-    _tx_atten = tx_atten;
+    if (_rf_ctrl) {
+        _rf_ctrl->set_tx_atten(tx_atten, channel);
+    }
 }
 
 void M300XdmaImpl::set_dma_mode(uint32_t mode)
@@ -229,15 +248,24 @@ std::string M300XdmaImpl::last_error() const
 void M300XdmaImpl::configure_rx_packet_bytes(uint32_t packet_bytes)
 {
     std::lock_guard<std::mutex> lock(_mutex);
+    if (!_rx_xport) {
+        return;
+    }
     const size_t packet_stride = align_up_size(packet_bytes, 4096u);
+    if (_rx_xport->get_packet_bytes() == packet_bytes &&
+        _rx_xport->get_packet_stride() == packet_stride) {
+        return;
+    }
     const auto rx_params = make_xport_params(kDefaultRecvFrames, kDefaultSendFrames,
                                              packet_stride, packet_stride);
 
     _rx_xport.reset();
     _rx_xport = xdma_zero_copy::make(
         xdma_zero_copy_params{_rx_c2h_path, _rx_c2h_path, std::string(),
-                              packet_bytes, packet_stride, false, false},
+                              packet_bytes, packet_stride, false, false,
+                              true, kDefaultRxRingDepth},
         rx_params);
+    _rx_stream.reset();
 }
 
 std::shared_ptr<sdr::driver::m300_xdma_ctrl> M300XdmaImpl::get_ctrl()
