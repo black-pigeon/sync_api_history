@@ -25,7 +25,7 @@ HOME = Path.home()
 CC_SWITCH_HOME = Path(os.environ.get("CC_SWITCH_HOME", HOME / ".cc-switch"))
 CODEX_HOME = Path(os.environ.get("CODEX_HOME", HOME / ".codex"))
 
-STABLE_PROVIDER = "cc_switch_proxy"
+LEGACY_PROXY_PROVIDER = "cc_switch_proxy"
 PROXY_BASE_URL = "http://127.0.0.1:15721/v1"
 STATE_FILE = CC_SWITCH_HOME / "codex_shared_history_state.json"
 TOOL_LOG = CC_SWITCH_HOME / "logs" / "codex_shared_history.log"
@@ -35,6 +35,7 @@ TOOL_LOG = CC_SWITCH_HOME / "logs" / "codex_shared_history.log"
 class ApplyResult:
     config_changed: bool = False
     auth_changed: bool = False
+    auth_managed: bool = False
     cc_settings_changed: bool = False
     db_rows_changed: int = 0
     jsonl_files_changed: int = 0
@@ -152,6 +153,16 @@ def current_auth_key() -> str:
     return "sk-cc-switch-shared-session-00000000000000000000000000000000"
 
 
+def active_history_provider() -> str:
+    """Use the provider currently owned by cc-switch as the visible history bucket."""
+    path = CODEX_HOME / "config.toml"
+    config = toml.load(path) if path.exists() else {}
+    provider = config.get("model_provider")
+    if isinstance(provider, str) and provider:
+        return provider
+    return "custom"
+
+
 def resolve_stable_key(mode: str, explicit_key: str | None) -> str:
     if explicit_key:
         return explicit_key
@@ -186,18 +197,18 @@ def update_codex_config(dry_run: bool) -> bool:
     path = CODEX_HOME / "config.toml"
     config = toml.load(path) if path.exists() else {}
     changed = False
-    if config.get("model_provider") != STABLE_PROVIDER:
-        config["model_provider"] = STABLE_PROVIDER
+    if config.get("model_provider") != LEGACY_PROXY_PROVIDER:
+        config["model_provider"] = LEGACY_PROXY_PROVIDER
         changed = True
     providers = config.setdefault("model_providers", {})
     desired_provider = {
-        "name": STABLE_PROVIDER,
+        "name": LEGACY_PROXY_PROVIDER,
         "base_url": PROXY_BASE_URL,
         "wire_api": "responses",
         "requires_openai_auth": True,
     }
-    if providers.get(STABLE_PROVIDER) != desired_provider:
-        providers[STABLE_PROVIDER] = desired_provider
+    if providers.get(LEGACY_PROXY_PROVIDER) != desired_provider:
+        providers[LEGACY_PROXY_PROVIDER] = desired_provider
         changed = True
     if changed and not dry_run:
         write_text_atomic(path, toml.dumps(config), 0o600)
@@ -215,7 +226,7 @@ def update_codex_auth(stable_key: str, dry_run: bool) -> bool:
     return True
 
 
-def update_state_db(dry_run: bool) -> int:
+def update_state_db(target_provider: str, dry_run: bool) -> int:
     path = CODEX_HOME / "state_5.sqlite"
     if not path.exists():
         return 0
@@ -223,13 +234,13 @@ def update_state_db(dry_run: bool) -> int:
     try:
         cursor = connection.execute(
             "select count(*) from threads where model_provider != ?",
-            (STABLE_PROVIDER,),
+            (target_provider,),
         )
         count = int(cursor.fetchone()[0])
         if count and not dry_run:
             connection.execute(
                 "update threads set model_provider = ? where model_provider != ?",
-                (STABLE_PROVIDER, STABLE_PROVIDER),
+                (target_provider, target_provider),
             )
             connection.commit()
         return count
@@ -246,7 +257,7 @@ def session_files() -> list[Path]:
     return files
 
 
-def rewrite_session_file(path: Path, dry_run: bool) -> bool:
+def rewrite_session_file(path: Path, target_provider: str, dry_run: bool) -> bool:
     changed = False
     tmp_name: str | None = None
     tmp_handle = None
@@ -266,8 +277,8 @@ def rewrite_session_file(path: Path, dry_run: bool) -> bool:
                     if isinstance(item, dict):
                         payload = item.get("payload")
                         if item.get("type") == "session_meta" and isinstance(payload, dict):
-                            if payload.get("model_provider") != STABLE_PROVIDER:
-                                payload["model_provider"] = STABLE_PROVIDER
+                            if payload.get("model_provider") != target_provider:
+                                payload["model_provider"] = target_provider
                                 changed = True
                                 line_to_write = (
                                     json.dumps(
@@ -291,21 +302,21 @@ def rewrite_session_file(path: Path, dry_run: bool) -> bool:
     return changed
 
 
-def update_session_files(dry_run: bool) -> int:
+def update_session_files(target_provider: str, dry_run: bool) -> int:
     changed = 0
     for path in session_files():
-        if rewrite_session_file(path, dry_run):
+        if rewrite_session_file(path, target_provider, dry_run):
             changed += 1
     return changed
 
 
-def save_state(stable_key: str, dry_run: bool) -> None:
+def save_state(stable_key: str, target_provider: str, dry_run: bool) -> None:
     if dry_run:
         return
     state = load_tool_state()
     state.update(
         {
-            "stable_provider": STABLE_PROVIDER,
+            "stable_provider": target_provider,
             "proxy_base_url": PROXY_BASE_URL,
             "stable_api_key": stable_key,
             "stable_api_key_fingerprint": fingerprint(stable_key),
@@ -320,30 +331,39 @@ def apply_all(
     dry_run: bool = False,
     backup: bool = True,
     include_sessions: bool = True,
+    manage_auth: bool = False,
+    manage_config: bool = False,
 ) -> ApplyResult:
+    target_provider = active_history_provider()
     backup_dir = None
     if backup and not dry_run:
-        backup_dir = ensure_backup_dir(
-            [
-                CC_SWITCH_HOME / "settings.json",
-                CODEX_HOME / "config.toml",
-                CODEX_HOME / "auth.json",
-                CODEX_HOME / "state_5.sqlite",
-            ]
-        )
-    result = ApplyResult(backup_dir=backup_dir)
+        paths = [
+            CC_SWITCH_HOME / "settings.json",
+            CODEX_HOME / "state_5.sqlite",
+        ]
+        if manage_config:
+            paths.append(CODEX_HOME / "config.toml")
+        if manage_auth:
+            paths.append(CODEX_HOME / "auth.json")
+        backup_dir = ensure_backup_dir(paths)
+    result = ApplyResult(backup_dir=backup_dir, auth_managed=manage_auth)
     result.cc_settings_changed = update_cc_switch_settings(dry_run)
-    result.config_changed = update_codex_config(dry_run)
-    result.auth_changed = update_codex_auth(stable_key, dry_run)
-    result.db_rows_changed = update_state_db(dry_run)
+    if manage_config:
+        result.config_changed = update_codex_config(dry_run)
+    if manage_auth:
+        result.auth_changed = update_codex_auth(stable_key, dry_run)
+    result.db_rows_changed = update_state_db(target_provider, dry_run)
     if include_sessions:
-        result.jsonl_files_changed = update_session_files(dry_run)
-    save_state(stable_key, dry_run)
+        result.jsonl_files_changed = update_session_files(target_provider, dry_run)
+    save_state(stable_key, target_provider, dry_run)
     log(
         "apply "
-        f"dry_run={dry_run} config={result.config_changed} auth={result.auth_changed} "
+        f"dry_run={dry_run} manage_config={manage_config} "
+        f"config={result.config_changed} "
+        f"manage_auth={manage_auth} auth={result.auth_changed} "
         f"settings={result.cc_settings_changed} db_rows={result.db_rows_changed} "
-        f"jsonl_files={result.jsonl_files_changed} key_fp={fingerprint(stable_key)}"
+        f"jsonl_files={result.jsonl_files_changed} target_provider={target_provider} "
+        f"key_fp={fingerprint(stable_key)}"
     )
     return result
 
@@ -352,7 +372,10 @@ def print_result(result: ApplyResult, dry_run: bool) -> None:
     prefix = "would change" if dry_run else "changed"
     print(f"cc-switch settings: {prefix if result.cc_settings_changed else 'unchanged'}")
     print(f"Codex config.toml: {prefix if result.config_changed else 'unchanged'}")
-    print(f"Codex auth.json: {prefix if result.auth_changed else 'unchanged'}")
+    if result.auth_managed:
+        print(f"Codex auth.json: {prefix if result.auth_changed else 'unchanged'}")
+    else:
+        print("Codex auth.json: skipped (official auth preserved)")
     print(f"Codex state DB rows: {result.db_rows_changed}")
     print(f"Codex session jsonl files: {result.jsonl_files_changed}")
     if result.backup_dir:
@@ -364,6 +387,7 @@ def status() -> None:
     codex_config = toml.load(CODEX_HOME / "config.toml") if (CODEX_HOME / "config.toml").exists() else {}
     auth = read_json(CODEX_HOME / "auth.json", {})
     state = load_tool_state()
+    target_provider = active_history_provider()
     db_counts: list[tuple[str, int]] = []
     db_path = CODEX_HOME / "state_5.sqlite"
     if db_path.exists():
@@ -377,7 +401,7 @@ def status() -> None:
             connection.close()
     print(json.dumps(
         {
-            "stable_provider": STABLE_PROVIDER,
+            "stable_provider": target_provider,
             "proxy_base_url": PROXY_BASE_URL,
             "cc_switch_settings": {
                 "preserveCodexOfficialAuthOnSwitch": cc_settings.get("preserveCodexOfficialAuthOnSwitch"),
@@ -385,7 +409,7 @@ def status() -> None:
                 "currentProviderCodex": cc_settings.get("currentProviderCodex"),
             },
             "codex_model_provider": codex_config.get("model_provider"),
-            "codex_proxy_provider_configured": STABLE_PROVIDER
+            "codex_proxy_provider_configured": LEGACY_PROXY_PROVIDER
             in codex_config.get("model_providers", {}),
             "auth_key_fingerprint": fingerprint(auth.get("OPENAI_API_KEY", ""))
             if auth.get("OPENAI_API_KEY")
@@ -399,25 +423,12 @@ def status() -> None:
 
 
 def install_systemd() -> None:
-    service_dir = HOME / ".config" / "systemd" / "user"
-    service_path = service_dir / "cc-switch-codex-unifier.service"
-    service_dir.mkdir(parents=True, exist_ok=True)
-    python = shutil.which("python3") or sys.executable
-    service = f"""[Unit]
-Description=Keep Codex history shared across cc-switch API key routes
-After=default.target
-
-[Service]
-Type=simple
-ExecStart={python} {Path(__file__).resolve()} watch
-Restart=always
-RestartSec=3
-
-[Install]
-WantedBy=default.target
-"""
-    write_text_atomic(service_path, service, 0o644)
-    print(service_path)
+    print(
+        "Refusing to install the legacy watcher: current cc-switch versions "
+        "already manage Codex history and proxy configuration. Running both "
+        "causes config.toml/auth.json races.",
+        file=sys.stderr,
+    )
 
 
 def watch(interval: float, session_scan_interval: float, stable_key: str) -> None:
@@ -436,6 +447,8 @@ def watch(interval: float, session_scan_interval: float, stable_key: str) -> Non
                 dry_run=False,
                 backup=False,
                 include_sessions=include_sessions,
+                manage_auth=False,
+                manage_config=False,
             )
             if include_sessions:
                 next_session_scan = monotonic_now + session_scan_interval
@@ -452,6 +465,16 @@ def main() -> int:
     apply_parser.add_argument("--dry-run", action="store_true")
     apply_parser.add_argument("--stable-api-key")
     apply_parser.add_argument(
+        "--manage-auth",
+        action="store_true",
+        help="Replace auth.json with the stable API key (disabled by default)",
+    )
+    apply_parser.add_argument(
+        "--manage-config",
+        action="store_true",
+        help="Replace the active provider config (disabled by default)",
+    )
+    apply_parser.add_argument(
         "--stable-api-key-mode",
         choices=["current", "state", "synthetic"],
         default="current",
@@ -459,9 +482,12 @@ def main() -> int:
     )
 
     sub.add_parser("status", help="Print current shared-history status")
-    sub.add_parser("install-systemd", help="Create a user systemd service")
+    sub.add_parser("install-systemd", help="Refuse installation of the legacy watcher")
 
-    watch_parser = sub.add_parser("watch", help="Continuously enforce shared Codex history settings")
+    watch_parser = sub.add_parser(
+        "watch",
+        help="Legacy history watcher; do not run alongside current cc-switch",
+    )
     watch_parser.add_argument("--interval", type=float, default=10.0)
     watch_parser.add_argument("--session-scan-interval", type=float, default=60.0)
     watch_parser.add_argument("--stable-api-key")
@@ -477,10 +503,15 @@ def main() -> int:
         return 0
     if args.command == "install-systemd":
         install_systemd()
-        return 0
+        return 2
     if args.command == "apply":
         stable_key = resolve_stable_key(args.stable_api_key_mode, args.stable_api_key)
-        result = apply_all(stable_key, dry_run=args.dry_run)
+        result = apply_all(
+            stable_key,
+            dry_run=args.dry_run,
+            manage_auth=args.manage_auth,
+            manage_config=args.manage_config,
+        )
         print_result(result, args.dry_run)
         return 0
     if args.command == "watch":
