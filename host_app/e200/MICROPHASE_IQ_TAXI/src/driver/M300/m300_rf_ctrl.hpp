@@ -32,6 +32,8 @@ public:
 
     void set_sample_rate(uint32_t rate_hz);
     uint32_t get_sample_rate() const;
+    void set_bandwidth(uint32_t bandwidth_hz);
+    uint32_t get_bandwidth() const;
 
     void set_rx_freq(uint64_t freq_hz, size_t channel);
     void set_tx_freq(uint64_t freq_hz, size_t channel);
@@ -53,6 +55,7 @@ private:
     std::unique_ptr<m300_ad9361_ctrl> _ad9361;
     mutable std::mutex _mutex;
     uint32_t _sample_rate = 0;
+    uint32_t _bandwidth = 0;
     uint64_t _rx_freq = 0;
     uint64_t _tx_freq = 0;
     uint32_t _rx_gain = 0;

@@ -32,6 +32,7 @@ m300_ctrl_response m300_xdma_ctrl::send_command(uint16_t cmd_id,
                                                 uint8_t sid,
                                                 double timeout_sec)
 {
+    std::lock_guard<std::mutex> command_lock(_command_mutex);
     managed_send_buffer::sptr send_buff = _ctrl_xport->get_send_buff(timeout_sec, M300_CTRL_BYTES);
     if (!send_buff) {
         throw std::runtime_error("failed to allocate M300 CTRL send buffer");

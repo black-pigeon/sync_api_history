@@ -7,18 +7,18 @@ module custom_tx_upack #(
 )(
     input   wire            radio_clk           ,
     input   wire            radio_rst           ,
-    input   wire    [7:0]   channel_enable      ,/*synthesis keep*/
-    input   wire            sample_ready        ,/*synthesis keep*/
-    output  reg             ch0_dac_valid       ,/*synthesis keep*/
-    output  reg             ch0_dac_data_valid  ,/*synthesis keep*/
-    output  reg     [15:0]  ch0_dac_i           ,/*synthesis keep*/
-    output  reg     [15:0]  ch0_dac_q           ,/*synthesis keep*/
-    output  reg     [15:0]  ch1_dac_i           ,/*synthesis keep*/
-    output  reg     [15:0]  ch1_dac_q           ,/*synthesis keep*/
+    input   wire    [7:0]   channel_enable      ,
+    input   wire            sample_ready        ,
+    output  reg             ch0_dac_valid       ,
+    output  reg             ch0_dac_data_valid  ,
+    output  reg     [15:0]  ch0_dac_i           ,
+    output  reg     [15:0]  ch0_dac_q           ,
+    output  reg     [15:0]  ch1_dac_i           ,
+    output  reg     [15:0]  ch1_dac_q           ,
 
-    input   wire    [MAX_CHAN*SAMPLE_WIDTH-1:0]  upack_tdata          ,/*synthesis keep*/
-    input   wire            upack_tvalid         ,/*synthesis keep*/
-    output  wire            upack_tready         /*synthesis keep*/
+    input   wire    [MAX_CHAN*SAMPLE_WIDTH-1:0]  upack_tdata          ,
+    input   wire            upack_tvalid         ,
+    output  wire            upack_tready
     );
 
     localparam [7:0] CHAN_SINGLE = 8'h01;

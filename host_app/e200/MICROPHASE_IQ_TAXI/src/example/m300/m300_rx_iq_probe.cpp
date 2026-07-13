@@ -649,7 +649,7 @@ int main(int argc, char** argv)
         uint32_t lanes = 4u;
         uint32_t refclk_hz = 40000000u;
         uint32_t sample_rate_hz = 61440000u;
-        uint32_t bandwidth_hz = 18000000u;
+        uint32_t bandwidth_hz = 0u;
         size_t dump_samples = 32;
         size_t packet_log = 8;
         size_t bulk_packets = 1;

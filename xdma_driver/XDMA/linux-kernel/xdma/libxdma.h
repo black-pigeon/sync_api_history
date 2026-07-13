@@ -490,6 +490,8 @@ struct xdma_request_cb {
 #endif
 };
 
+struct m300_c2h_ring;
+
 struct xdma_engine {
 	unsigned long magic;	/* structure ID for sanity checks */
 	struct xdma_dev *xdev;	/* parent device */
@@ -514,6 +516,9 @@ struct xdma_engine {
 	u8 non_incr_addr:1;	/* flag if non-incremental addressing used */
 	u8 eop_flush:1;		/* st c2h only, flush up the data with eop */
 	u8 filler:1;
+	/* Per-engine so identical channels on multiple XDMA cards do not collide. */
+	struct m300_c2h_ring *m300_c2h_ring;
+	u32 m300_sync_timeout_ms;
 
 	int max_extra_adj;	/* descriptor prefetch capability */
 	int desc_dequeued;	/* num descriptors of completed transfers */

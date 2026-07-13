@@ -88,8 +88,6 @@ struct m300_c2h_ring {
 	struct m300_c2h_slot *slots;
 };
 
-static struct m300_c2h_ring *g_m300_c2h_ring[XDMA_CHANNEL_NUM_MAX];
-
 static u64 m300_load_le64(const u8 *p)
 {
 	return ((u64)p[0]) |
@@ -220,7 +218,7 @@ static int m300_c2h_ring_stop(struct xdma_engine *engine)
 	if (!engine || engine->channel >= XDMA_CHANNEL_NUM_MAX)
 		return -EINVAL;
 
-	ring = g_m300_c2h_ring[engine->channel];
+	ring = engine->m300_c2h_ring;
 	if (!ring)
 		return 0;
 
@@ -234,7 +232,7 @@ static int m300_c2h_ring_stop(struct xdma_engine *engine)
 	if (!rv && ring->in_flight)
 		return -EBUSY;
 
-	g_m300_c2h_ring[engine->channel] = NULL;
+	engine->m300_c2h_ring = NULL;
 	m300_c2h_ring_free(ring);
 	return 0;
 }
@@ -264,7 +262,7 @@ static int m300_c2h_ring_start(struct xdma_cdev *xcdev, unsigned long arg)
 	if (!cfg.packet_bytes || cfg.packet_bytes > M300_C2H_RING_PKT_MAX ||
 	    (cfg.packet_bytes & 0x3f))
 		return -EINVAL;
-	if (g_m300_c2h_ring[engine->channel]) {
+	if (engine->m300_c2h_ring) {
 		rv = m300_c2h_ring_stop(engine);
 		if (rv)
 			return -EBUSY;
@@ -311,7 +309,7 @@ static int m300_c2h_ring_start(struct xdma_cdev *xcdev, unsigned long arg)
 	}
 
 	ring->running = true;
-	g_m300_c2h_ring[engine->channel] = ring;
+	engine->m300_c2h_ring = ring;
 
 	for (i = 0; i < ring->depth; i++) {
 		rv = m300_c2h_submit_slot(ring, &ring->slots[i]);
@@ -337,7 +335,7 @@ static int m300_c2h_ring_get(struct xdma_cdev *xcdev, unsigned long arg)
 
 	if (!engine || engine->channel >= XDMA_CHANNEL_NUM_MAX)
 		return -EINVAL;
-	ring = g_m300_c2h_ring[engine->channel];
+	ring = engine->m300_c2h_ring;
 	if (!ring)
 		return -EINVAL;
 
@@ -425,7 +423,7 @@ static int m300_c2h_ring_get_bulk(struct xdma_cdev *xcdev, unsigned long arg)
 
 	if (!engine || engine->channel >= XDMA_CHANNEL_NUM_MAX)
 		return -EINVAL;
-	ring = g_m300_c2h_ring[engine->channel];
+	ring = engine->m300_c2h_ring;
 	if (!ring)
 		return -EINVAL;
 
@@ -545,7 +543,7 @@ static int m300_c2h_ring_get_payload_bulk(struct xdma_cdev *xcdev,
 
 	if (!engine || engine->channel >= XDMA_CHANNEL_NUM_MAX)
 		return -EINVAL;
-	ring = g_m300_c2h_ring[engine->channel];
+	ring = engine->m300_c2h_ring;
 	if (!ring)
 		return -EINVAL;
 	if (ring->packet_bytes <= 16)
@@ -1022,7 +1020,8 @@ static ssize_t char_sgdma_read_write(struct file *file, const char __user *buf,
 
 	res = xdma_xfer_submit(xdev, engine->channel, write, *pos, &cb.sgt,
 				0, write ? h2c_timeout * 1000 :
-					   c2h_timeout * 1000);
+					   (engine->m300_sync_timeout_ms ?
+					    engine->m300_sync_timeout_ms : c2h_timeout * 1000));
 
 	char_sgdma_unmap_user_buf(&cb, write);
 
@@ -1502,6 +1501,24 @@ static long char_sgdma_ioctl(struct file *file, unsigned int cmd,
 	case IOCTL_XDMA_M300_C2H_RING_GET_PAYLOAD_BULK:
 		rv = m300_c2h_ring_get_payload_bulk(xcdev, arg);
 		break;
+	case IOCTL_XDMA_M300_SYNC_TIMEOUT_SET: {
+		u32 timeout_ms;
+		if (engine->dir != DMA_FROM_DEVICE) {
+			rv = -EINVAL;
+			break;
+		}
+		if (copy_from_user(&timeout_ms, (u32 __user *)arg,
+				   sizeof(timeout_ms))) {
+			rv = -EFAULT;
+			break;
+		}
+		if (!timeout_ms || timeout_ms > 60000) {
+			rv = -EINVAL;
+			break;
+		}
+		engine->m300_sync_timeout_ms = timeout_ms;
+		break;
+	}
 	default:
 		dbg_perf("Unsupported operation\n");
 		rv = -EINVAL;
@@ -1527,6 +1544,7 @@ static int char_sgdma_open(struct inode *inode, struct file *file)
 		engine->device_open = 1;
 
 		engine->eop_flush = (file->f_flags & O_TRUNC) ? 1 : 0;
+		engine->m300_sync_timeout_ms = 0;
 	}
 
 	return 0;
@@ -1546,6 +1564,7 @@ static int char_sgdma_close(struct inode *inode, struct file *file)
 
 	if (engine->streaming && engine->dir == DMA_FROM_DEVICE) {
 		m300_c2h_ring_stop(engine);
+		engine->m300_sync_timeout_ms = 0;
 		engine->device_open = 0;
 	}
 

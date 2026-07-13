@@ -25,6 +25,7 @@
 #include "../../driver/IQTAXI/iqtaxi_udp_impl.hpp"
 #include "../../driver/E100/e100_impl.hpp"
 #include "../../driver/E200/e200_impl.hpp"
+#include "../../driver/M300/m300_xdma_impl.hpp"
 #include "../../../include/sdr/api/Device.hpp"
 #include "../../driver/transport/super_recv_packet_handler.hpp"
 #include "../../driver/transport/super_send_packet_handler.hpp"
@@ -48,6 +49,7 @@ using namespace e100;
 #define    MICROPHASE_NAME_E100 "E100"
 #define    MICROPHASE_NAME_E200 "E200"
 #define    MICROPHASE_NAME_E206 "E206"
+#define    MICROPHASE_NAME_M300 "M300"
 
 #define    MICROPHASE_RX_WAZZUP_BR0 "r"
 
@@ -113,8 +115,9 @@ private:
         NONE     = 3,
         UNKNOWN  = 4
     } _time_source;
-    std::shared_ptr<IqtaxiUdpImpl> iqtaxi_device;
+    sdr::api::Device::sptr iqtaxi_device;
     const DeviceProfile* _profile = &e100_udp_profile();
+    bool _is_m300 = false;
     // controllers
     std::weak_ptr<uhd::rx_streamer> _rx_streamer;
     std::weak_ptr<uhd::tx_streamer> _tx_streamer;

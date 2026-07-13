@@ -15,7 +15,8 @@ IQTaxiDevice::IQTaxiDevice(const SoapySDR::Kwargs &args){
     if (use_m300) {
         const std::string addr = args.count("addr") ? args.at("addr") : "/dev/xdma0";
         device = sdr::api::Device::makeDevice("M300_XDMA", addr);
-        _tx_supported = false;
+        _tx_supported = true;
+        _is_m300 = true;
         std::cout << "Making M300_XDMA device at " << addr << std::endl;
         if (device != nullptr) {
             device->set_dma_mode(0);
@@ -58,8 +59,10 @@ void IQTaxiDevice::startRxStreamLocked()
 
     uint64_t timestampe = 0;
     rx_stream->set_rx_mode(STREAM_MODE);
-    size_t sample_nums = 1472 - 16;
-    rx_stream->set_max_sample_nums_per_packet(sample_nums / 4);
+    if (!_is_m300) {
+        constexpr size_t kUdpPayloadBytes = 1472u - 16u;
+        rx_stream->set_max_sample_nums_per_packet(kUdpPayloadBytes / 4u);
+    }
     rx_stream->set_recv_param(STREAM_MODE, 4096, timestampe, 1, 0);
     _rx_stream_active = true;
     _current_mode = MICRORF_TRANSCEIVER_MODE_RX;
@@ -87,8 +90,11 @@ void IQTaxiDevice::startTxStreamLocked()
         return;
     }
 
-    device->set_channel_enable(1);
+    if (!_is_m300) {
+        device->set_channel_enable(1);
+    }
     tx_stream->set_tx_source(1);
+    tx_stream->set_stream_tx_start();
     _tx_stream_active = true;
     _current_mode = MICRORF_TRANSCEIVER_MODE_TX;
 }
@@ -117,6 +123,10 @@ SoapySDR::Stream* IQTaxiDevice::setupStream(const int direction,const std::strin
         throw std::runtime_error("setupStream called before IQTAXI device was opened");
     }
 
+    if (_is_m300 && format != SOAPY_SDR_CS16 && format != SOAPY_SDR_CF32) {
+        throw std::runtime_error("M300 RX supports CS16 and CF32 stream formats");
+    }
+
     if ( format == SOAPY_SDR_CS8 )
     {
         SoapySDR_log( SOAPY_SDR_DEBUG, "Using format CS8." );
@@ -137,14 +147,15 @@ SoapySDR::Stream* IQTaxiDevice::setupStream(const int direction,const std::strin
     }else 
         throw std::runtime_error( "setupStream invalid format " + format );
 
-    uint64_t time_stampe = 0;
     if(direction == SOAPY_SDR_RX){
         std::lock_guard<std::mutex> lock(_stream_rx_mutex);
         rx_stream = device->get_rx_stream();
         if (!rx_stream) {
             throw std::runtime_error("IQTAXI RX stream is not supported by this device");
         }
-        device->set_channel_enable(1);
+        if (!_is_m300) {
+            device->set_channel_enable(1);
+        }
         // rx_stream->set_stream_rx_stop();
         // rx_stream->set_rx_mode_exit();
         rx_stream->set_sample_format(sample_format);
@@ -185,14 +196,36 @@ size_t IQTaxiDevice::getStreamMTU( SoapySDR::Stream *stream) const
 {
     if(IsValidRxStreamHandle(stream)){
         SoapySDR_log(SOAPY_SDR_INFO, "getRXstreamMTU");
-        return 8192;
+        return _is_m300 ? (16384u - 16u) / sizeof(uint32_t) : 8192u;
     }
     
     if(IsValidTxStreamHandle(stream)){
         SoapySDR_log(SOAPY_SDR_INFO, "getTXstreamMTU");
-        return 1024*1024;
+        return tx_stream ? tx_stream->get_max_num_samps() : 0u;
     }
     return 0;
+}
+
+std::vector<std::string> IQTaxiDevice::getStreamFormats(int direction, size_t channel) const
+{
+    (void)channel;
+    if (direction == SOAPY_SDR_TX && !_tx_supported) {
+        return {};
+    }
+    if (_is_m300) {
+        return {SOAPY_SDR_CS16, SOAPY_SDR_CF32};
+    }
+    return {SOAPY_SDR_CS8, SOAPY_SDR_CS16, SOAPY_SDR_CF32, SOAPY_SDR_CF64};
+}
+
+std::string IQTaxiDevice::getNativeStreamFormat(int direction,
+                                                 size_t channel,
+                                                 double &fullScale) const
+{
+    (void)direction;
+    (void)channel;
+    fullScale = 32768.0;
+    return SOAPY_SDR_CS16;
 }
 
 int IQTaxiDevice::activateStream(SoapySDR::Stream *stream,
@@ -252,6 +285,12 @@ int IQTaxiDevice::readStream(SoapySDR::Stream* stream,void* const *buffs,size_t 
     std::lock_guard<std::mutex> lock(_stream_rx_mutex);
     uint64_t timestampe = 0;
     size_t received = rx_stream->recv(ref_vector<void*>(buffs,1),numElems,timestampe,sample_format); 
+    if (received > 0) {
+        const double rate = std::max(1.0, _sample_rate_hz.load());
+        timeNs = static_cast<long long>(
+            (static_cast<long double>(timestampe) * 1.0e9L) / rate);
+        flags |= SOAPY_SDR_HAS_TIME;
+    }
     // std::cout << received << " " << numElems << std::endl;
     // size_t received = rx_stream->recv_from_fifo(buffs,numElems,flags,timeNs,timeoutUs);  
     // float *dst =(float* )buffs[0];

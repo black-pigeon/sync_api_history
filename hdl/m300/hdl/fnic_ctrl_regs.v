@@ -58,6 +58,7 @@ module fnic_ctrl_regs(
     localparam CMD_GET_VERSION    = 16'h0001;
     localparam CMD_WRITE_REG      = 16'h0002;
     localparam CMD_READ_REG       = 16'h0003;
+    localparam CMD_DISCOVER       = 16'h0004;
     localparam CMD_GET_STATUS     = 16'h0010;
     localparam CMD_CLEAR_COUNTERS = 16'h0040;
     localparam CMD_GET_COUNTER    = 16'h0041;
@@ -77,6 +78,10 @@ module fnic_ctrl_regs(
     localparam REG_GPIO_OE         = 32'h0001_0048;
     localparam REG_GPIO_IN         = 32'h0001_0050;
     localparam REG_RX_SOURCE_SEL   = 32'h0001_0060;
+    localparam REG_DEVICE_MAGIC    = 32'h0001_0068;
+    localparam REG_PRODUCT_ID      = 32'h0001_0070;
+    localparam REG_DISCOVERY_PROTOCOL = 32'h0001_0078;
+    localparam REG_CAPABILITIES    = 32'h0001_0080;
     localparam REG_AURORA_STATUS   = 32'h0002_0000;
     localparam REG_AURORA_RX_FRAMES = 32'h0002_0010;
     localparam REG_AURORA_RX_DROPS  = 32'h0002_0018;
@@ -89,6 +94,14 @@ module fnic_ctrl_regs(
 
     localparam VERSION_VALUE = 32'h0001_0000;
     localparam BUILD_ID_VALUE = 32'h2026_0519;
+    localparam DEVICE_MAGIC_VALUE = 32'h4951_5458; // "IQTX"
+    localparam PRODUCT_ID_VALUE = 32'h4d33_3030; // "M300"
+    localparam DISCOVERY_PROTOCOL_VALUE = 32'h0000_0001;
+    localparam CAPABILITIES_VALUE = 32'h0000_001f;
+    localparam DISCOVERY_INFO_VALUE = 32'h0001_001f;
+    localparam DISCOVERY_COOKIE = 32'h4453_4356; // "DSCV"
+    localparam [63:0] DISCOVERY_NONCE_XOR = 64'h4951_5458_4d33_3030;
+    localparam [7:0] DISCOVERY_FLAGS = 8'ha5;
     localparam DEFAULT_RX_PACKET_BYTES = 24'd17024;
     localparam DEFAULT_GPIO_OUT = 32'h0000_0001;
     localparam DEFAULT_GPIO_OE  = 32'h0000_01ff;
@@ -127,6 +140,10 @@ module fnic_ctrl_regs(
             REG_GPIO_OE:         read_reg64 = {32'd0, gpio_oe};
             REG_GPIO_IN:         read_reg64 = {32'd0, gpio_in};
             REG_RX_SOURCE_SEL:    read_reg64 = {62'd0, rx_source_sel};
+            REG_DEVICE_MAGIC:     read_reg64 = {32'd0, DEVICE_MAGIC_VALUE};
+            REG_PRODUCT_ID:       read_reg64 = {32'd0, PRODUCT_ID_VALUE};
+            REG_DISCOVERY_PROTOCOL: read_reg64 = {32'd0, DISCOVERY_PROTOCOL_VALUE};
+            REG_CAPABILITIES:     read_reg64 = {32'd0, CAPABILITIES_VALUE};
             REG_AURORA_STATUS:   read_reg64 = {32'd0, aurora_status};
             REG_AURORA_RX_FRAMES: read_reg64 = {32'd0, aurora_rx_frames};
             REG_AURORA_RX_DROPS: read_reg64 = {32'd0, aurora_rx_drops};
@@ -155,6 +172,10 @@ module fnic_ctrl_regs(
             REG_GPIO_OE:         read_reg_low32 = gpio_oe;
             REG_GPIO_IN:         read_reg_low32 = gpio_in;
             REG_RX_SOURCE_SEL:    read_reg_low32 = {30'd0, rx_source_sel};
+            REG_DEVICE_MAGIC:     read_reg_low32 = DEVICE_MAGIC_VALUE;
+            REG_PRODUCT_ID:       read_reg_low32 = PRODUCT_ID_VALUE;
+            REG_DISCOVERY_PROTOCOL: read_reg_low32 = DISCOVERY_PROTOCOL_VALUE;
+            REG_CAPABILITIES:     read_reg_low32 = CAPABILITIES_VALUE;
             REG_AURORA_STATUS:   read_reg_low32 = aurora_status;
             REG_AURORA_RX_FRAMES: read_reg_low32 = aurora_rx_frames;
             REG_AURORA_RX_DROPS: read_reg_low32 = aurora_rx_drops;
@@ -276,6 +297,20 @@ module fnic_ctrl_regs(
                         resp_value1 <= BUILD_ID_VALUE;
                     end
 
+                    CMD_DISCOVER: begin
+                        if ((cmd_flags != DISCOVERY_FLAGS) ||
+                            (cmd_arg2 != DISCOVERY_COOKIE) ||
+                            ({cmd_arg1, cmd_arg0} != cmd_timestamp)) begin
+                            resp_status <= STATUS_BAD_CMD;
+                            error_count <= error_count + 1'b1;
+                        end else begin
+                            resp_timestamp <= cmd_timestamp ^ DISCOVERY_NONCE_XOR;
+                            resp_value0 <= DEVICE_MAGIC_VALUE;
+                            resp_value1 <= PRODUCT_ID_VALUE;
+                            resp_value2 <= DISCOVERY_INFO_VALUE;
+                        end
+                    end
+
                     CMD_WRITE_REG: begin
                         write_reg64(cmd_arg0, write_value64);
                     end
@@ -320,6 +355,22 @@ module fnic_ctrl_regs(
                         end
                         REG_RX_SOURCE_SEL: begin
                             resp_value0 <= {30'd0, rx_source_sel};
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_DEVICE_MAGIC: begin
+                            resp_value0 <= DEVICE_MAGIC_VALUE;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_PRODUCT_ID: begin
+                            resp_value0 <= PRODUCT_ID_VALUE;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_DISCOVERY_PROTOCOL: begin
+                            resp_value0 <= DISCOVERY_PROTOCOL_VALUE;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_CAPABILITIES: begin
+                            resp_value0 <= CAPABILITIES_VALUE;
                             resp_value1 <= 32'd0;
                         end
                         REG_AURORA_STATUS: begin

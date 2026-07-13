@@ -29,6 +29,7 @@ static constexpr uint16_t M300_CMD_NOP                 = 0x0000u;
 static constexpr uint16_t M300_CMD_GET_VERSION         = 0x0001u;
 static constexpr uint16_t M300_CMD_WRITE_REG           = 0x0002u;
 static constexpr uint16_t M300_CMD_READ_REG            = 0x0003u;
+static constexpr uint16_t M300_CMD_DISCOVER            = 0x0004u;
 static constexpr uint16_t M300_CMD_GET_STATUS          = 0x0010u;
 static constexpr uint16_t M300_CMD_SET_RX_PACKET_BYTES = 0x0020u;
 static constexpr uint16_t M300_CMD_START_RX            = 0x0021u;
@@ -43,6 +44,25 @@ static constexpr uint8_t M300_TARGET_LOCAL      = 0x00u;
 static constexpr uint8_t M300_TARGET_AXI_LITE   = 0x20u;
 static constexpr uint8_t M300_TARGET_AD9361_SPI = 0x21u;
 
+static constexpr uint8_t M300_DISCOVERY_FLAGS = 0xa5u;
+static constexpr uint8_t M300_DISCOVERY_SID = 0xd3u;
+static constexpr uint32_t M300_DISCOVERY_COOKIE = 0x44534356u; // "DSCV"
+static constexpr uint64_t M300_DISCOVERY_NONCE_XOR = 0x495154584d333030ull; // "IQTXM300"
+static constexpr uint32_t M300_DEVICE_MAGIC = 0x49515458u; // "IQTX"
+static constexpr uint32_t M300_PRODUCT_ID = 0x4d333030u; // "M300"
+static constexpr uint16_t M300_DISCOVERY_PROTOCOL = 0x0001u;
+
+static constexpr uint16_t M300_CAP_CONTROL = 1u << 0;
+static constexpr uint16_t M300_CAP_RX = 1u << 1;
+static constexpr uint16_t M300_CAP_TX = 1u << 2;
+static constexpr uint16_t M300_CAP_AD9361 = 1u << 3;
+static constexpr uint16_t M300_CAP_TIMESTAMP = 1u << 4;
+static constexpr uint16_t M300_CAPABILITIES =
+    M300_CAP_CONTROL | M300_CAP_RX | M300_CAP_TX |
+    M300_CAP_AD9361 | M300_CAP_TIMESTAMP;
+static constexpr uint32_t M300_DISCOVERY_INFO =
+    (static_cast<uint32_t>(M300_DISCOVERY_PROTOCOL) << 16) | M300_CAPABILITIES;
+
 static constexpr uint32_t M300_REG_TIMESTAMP = 0x00010010u;
 static constexpr uint32_t M300_REG_RX_PACKET_BYTES = 0x00010018u;
 static constexpr uint32_t M300_REG_STREAM_ENABLE = 0x00010028u;
@@ -50,6 +70,10 @@ static constexpr uint32_t M300_REG_GPIO_OUT = 0x00010040u;
 static constexpr uint32_t M300_REG_GPIO_OE  = 0x00010048u;
 static constexpr uint32_t M300_REG_GPIO_IN  = 0x00010050u;
 static constexpr uint32_t M300_REG_RX_SOURCE_SEL = 0x00010060u;
+static constexpr uint32_t M300_REG_DEVICE_MAGIC = 0x00010068u;
+static constexpr uint32_t M300_REG_PRODUCT_ID = 0x00010070u;
+static constexpr uint32_t M300_REG_DISCOVERY_PROTOCOL = 0x00010078u;
+static constexpr uint32_t M300_REG_CAPABILITIES = 0x00010080u;
 
 static constexpr uint32_t M300_GPIO_AD9361_RESETB = 0u;
 static constexpr uint32_t M300_GPIO_AD9361_SYNC   = 1u;

@@ -8,6 +8,7 @@
 #include "include/sdr/core/xdma_zero_copy.hpp"
 #include "m300_rf_ctrl.hpp"
 #include "m300_rx_streamer.hpp"
+#include "m300_tx_streamer.hpp"
 #include "m300_xdma_ctrl.hpp"
 
 using namespace sdr::api;
@@ -28,6 +29,8 @@ public:
     void set_channel_enable(uint32_t channel_enable) override;
     uint32_t getSampleRate() override;
     void setSampleRate(double rate) override;
+    void set_bandwidth(uint32_t bandwidth_hz);
+    uint32_t get_bandwidth() const;
     void set_rx_freq(uint64_t rx_lo,size_t channel) override;
     void set_tx_freq(uint64_t tx_lo,size_t channel) override;
     uint64_t get_rx_freq(size_t channel) override;
@@ -64,6 +67,7 @@ private:
     std::shared_ptr<sdr::driver::m300_xdma_ctrl> _ctrl;
     std::shared_ptr<sdr::driver::m300_rf_ctrl> _rf_ctrl;
     rx_streamer::sptr _rx_stream;
+    tx_streamer::sptr _tx_stream;
     bool _initial_success = false;
     std::string _last_error;
     uint32_t _dma_mode = 0;

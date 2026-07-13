@@ -9,7 +9,7 @@ if(ENABLE_WIN)
     )
     add_library(sdr_driver STATIC ${TRANSPORT_SOURCES})
 else()
-    file(GLOB_RECURSE TRANSPORT_SOURCES
+    file(GLOB_RECURSE TRANSPORT_SOURCES CONFIGURE_DEPENDS
         ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp
     )
     add_library(sdr_driver SHARED ${TRANSPORT_SOURCES})

@@ -124,3 +124,7 @@ install(FILES
     grc/iqtaxi_tx_sink.block.yml
     DESTINATION ${GRC_BLOCKS_DIR}
 )
+install(PROGRAMS m300_rx_capture.py
+    DESTINATION ${CMAKE_INSTALL_BINDIR}
+    RENAME iqtaxi_m300_rx_capture
+)

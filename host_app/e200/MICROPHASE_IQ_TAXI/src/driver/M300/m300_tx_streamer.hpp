@@ -1,0 +1,75 @@
+#ifndef SOAPY_M300_TX_STREAMER_HPP
+#define SOAPY_M300_TX_STREAMER_HPP
+
+#include "include/sdr/api/DataStream.hpp"
+#include "include/sdr/core/xdma_zero_copy.hpp"
+#include "m300_xdma_ctrl.hpp"
+
+#include <cstdint>
+#include <mutex>
+
+class m300_tx_streamer : public sdr::api::tx_streamer
+{
+public:
+    m300_tx_streamer(const sdr::driver::m300_xdma_ctrl::sptr& ctrl,
+                     const sdr::core::xdma_zero_copy::sptr& tx_xport,
+                     size_t max_packet_bytes);
+    ~m300_tx_streamer() override;
+
+    size_t get_num_channels() const override;
+    size_t get_max_num_samps() const override;
+    void set_tx_source(uint32_t source) override;
+    size_t send(const buffs_type& buffs,
+                size_t nsamps_per_buff,
+                uint64_t& time_stamp,
+                uint32_t sample_format) override;
+    size_t send_nonblocking(const buffs_type& buffs,
+                            size_t nsamps_per_buff,
+                            uint64_t& time_stamp,
+                            uint32_t sample_format) override;
+    void dds_ctrl(uint32_t phase_ctrl) override;
+    void set_stream_tx_start() override;
+    void set_stream_tx_stop() override;
+
+    void configure(size_t samples_per_packet, bool timed, uint8_t channel_enable = 0x01u);
+
+private:
+    static constexpr uint32_t kCenterCtrlBase = 0x44a10000u;
+    static constexpr uint32_t kRegChannelEnable = 18u * 4u;
+    static constexpr uint32_t kRegTxSamplesPerPacket = 20u * 4u;
+    static constexpr uint32_t kRegTxSourceSel = 21u * 4u;
+    static constexpr uint32_t kRegIgnoreTxTimestamps = 22u * 4u;
+    static constexpr uint32_t kRegTxDdsFreqCtrl = 26u * 4u;
+    static constexpr uint32_t kRegFcWindow = 28u * 4u;
+    static constexpr uint32_t kTxSourceOff = 0u;
+    static constexpr uint32_t kTxSourceIq = 1u;
+
+    size_t send_impl(const buffs_type& buffs,
+                     size_t nsamps_per_buff,
+                     uint64_t& time_stamp,
+                     uint32_t sample_format,
+                     double timeout_sec);
+    void configure_hardware_locked();
+    void fill_packet(uint8_t* packet,
+                     const void* samples,
+                     size_t sample_count,
+                     size_t padded_samples,
+                     uint64_t timestamp,
+                     uint32_t sample_format);
+
+    sdr::driver::m300_xdma_ctrl::sptr _ctrl;
+    sdr::core::xdma_zero_copy::sptr _tx_xport;
+    size_t _max_packet_bytes = 0;
+    size_t _max_packets_per_write = 0;
+    size_t _max_samples_per_packet = 0;
+    size_t _max_samples_per_send = 0;
+    size_t _samples_per_packet = 0;
+    uint8_t _channel_enable = 0x01u;
+    uint32_t _tx_source = kTxSourceIq;
+    bool _ignore_timestamps = true;
+    bool _active = false;
+    uint16_t _sequence = 0;
+    std::mutex _mutex;
+};
+
+#endif // SOAPY_M300_TX_STREAMER_HPP

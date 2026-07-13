@@ -132,5 +132,6 @@ struct xdma_m300_c2h_ring_get_payload_bulk {
 #define IOCTL_XDMA_M300_C2H_RING_GET   _IOWR('q', 22, struct xdma_m300_c2h_ring_get *)
 #define IOCTL_XDMA_M300_C2H_RING_GET_BULK _IOWR('q', 23, struct xdma_m300_c2h_ring_get_bulk *)
 #define IOCTL_XDMA_M300_C2H_RING_GET_PAYLOAD_BULK _IOWR('q', 24, struct xdma_m300_c2h_ring_get_payload_bulk *)
+#define IOCTL_XDMA_M300_SYNC_TIMEOUT_SET _IOW('q', 25, uint32_t *)
 
 #endif /* _XDMA_IOCALLS_POSIX_H_ */

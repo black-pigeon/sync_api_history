@@ -4,6 +4,7 @@
 #include "./E206/e206_impl.hpp"
 #ifndef _WIN32
 #include "./M300/m300_xdma_impl.hpp"
+#include "./M300/m300_xdma_discovery.hpp"
 #endif
 
 using namespace sdr::api;
@@ -31,7 +32,13 @@ namespace sdr::api {
 #ifndef _WIN32
         else if (device == "M300" || device == "M300_XDMA" ||
                  device == "M300_PCIE" || device == "FNIC_XDMA") {
-            auto dev = std::make_shared<M300XdmaImpl>(addr);
+            const std::string path = addr.empty() ? "/dev/xdma0" : addr;
+            sdr::driver::m300_discovery_info info;
+            std::string error;
+            if (!sdr::driver::probe_m300_xdma(path, &info, &error)) {
+                return nullptr;
+            }
+            auto dev = std::make_shared<M300XdmaImpl>(info.addr);
             if (dev->isInitialSuccess()) {
                 return dev;
             }

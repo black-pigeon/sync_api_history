@@ -1,5 +1,6 @@
 #include <SoapySDR/Registry.hpp>
 #include "iqtaxiDevice.hpp"
+#include "src/driver/M300/m300_xdma_discovery.hpp"
 // #include <boost/filesystem.hpp>
 // #include <boost/format.hpp>
 // #include <boost/functional/hash.hpp>
@@ -128,7 +129,8 @@ static SoapySDR::Kwargs make_device_info(
     return devInfo;
 }
 
-static SoapySDR::Kwargs make_m300_device_info(const std::string &addr)
+static SoapySDR::Kwargs make_m300_device_info(
+    const sdr::driver::m300_discovery_info &info)
 {
     SoapySDR::Kwargs devInfo;
     devInfo["type"] = "soapy";
@@ -137,8 +139,14 @@ static SoapySDR::Kwargs make_m300_device_info(const std::string &addr)
     devInfo["product"] = MICROPHASE_NAME_M300;
     devInfo["transport"] = "pcie";
     devInfo["iface"] = "xdma";
-    devInfo["addr"] = addr;
-    devInfo["label"] = "Microphase M300 PCIe";
+    devInfo["addr"] = info.addr;
+    devInfo["serial"] = info.serial;
+    devInfo["protocol"] = std::to_string(info.protocol_version);
+    devInfo["capabilities"] = std::to_string(info.capabilities);
+    if (!info.pci_bdf.empty()) {
+        devInfo["pci_bdf"] = info.pci_bdf;
+    }
+    devInfo["label"] = "Microphase M300 PCIe [" + info.serial + "]";
     return devInfo;
 }
 
@@ -332,9 +340,27 @@ static SoapySDR::KwargsList findMySDR(const SoapySDR::Kwargs &args)
     const bool direct_addr = args.count("addr") != 0;
 
     if (is_m300_request(args)) {
-        const std::string addr = direct_addr ? args.at("addr") : "/dev/xdma0";
-        if (direct_addr || access((addr + "_h2c_0").c_str(), F_OK) == 0) {
-            results.push_back(make_m300_device_info(addr));
+        std::vector<std::string> candidates;
+        if (direct_addr) {
+            candidates.push_back(
+                sdr::driver::normalize_m300_xdma_base(args.at("addr")));
+        } else {
+            candidates = sdr::driver::enumerate_m300_xdma_candidates();
+        }
+
+        for (const std::string &addr : candidates) {
+            sdr::driver::m300_discovery_info info;
+            std::string error;
+            if (!sdr::driver::probe_m300_xdma(addr, &info, &error)) {
+                SoapySDR::logf(SOAPY_SDR_DEBUG,
+                               "Ignoring XDMA candidate %s: %s",
+                               addr.c_str(), error.c_str());
+                continue;
+            }
+            if (args.count("serial") != 0 && args.at("serial") != info.serial) {
+                continue;
+            }
+            results.push_back(make_m300_device_info(info));
         }
         return results;
     }

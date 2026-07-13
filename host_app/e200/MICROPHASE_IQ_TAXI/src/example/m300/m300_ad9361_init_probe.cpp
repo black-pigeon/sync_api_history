@@ -101,6 +101,9 @@ int main(int argc, char** argv)
 
         m300_ad9361_ctrl ad9361(ctrl);
         ad9361.init(options);
+        std::cout << "resolved_bandwidth=" << ad9361.get_bandwidth()
+                  << " bandwidth_auto=" << (ad9361.bandwidth_is_auto() ? 1 : 0)
+                  << "\n";
 
         const uint8_t product_id_after = ctrl->ad9361_spi_read(kAd9361RegProductId, 1.0);
         std::cout << "ad9361_product_id_after=0x" << std::hex << std::setw(2)

@@ -139,7 +139,9 @@ bool rx_source_impl::start()
     {
         std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
         d_rx_stream->set_rx_mode(kStreamMode);
-        d_rx_stream->set_max_sample_nums_per_packet(kE100MaxPacketSamples);
+        if (!d_context->is_m300()) {
+            d_rx_stream->set_max_sample_nums_per_packet(kE100MaxPacketSamples);
+        }
         d_rx_stream->set_recv_param(kStreamMode, d_samples_per_work, d_timestamp, 1, 0);
     }
     d_streaming = true;

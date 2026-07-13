@@ -13,7 +13,8 @@ constexpr size_t kDefaultRecvFrames = 16u;
 constexpr size_t kDefaultSendFrames = 16u;
 constexpr size_t kDefaultPacketBytes = 16384u;
 constexpr size_t kDefaultRxFrameSize = 16384u;
-constexpr size_t kDefaultTxFrameSize = 16384u;
+constexpr size_t kTxPacketsPerWrite = 16u;
+constexpr size_t kDefaultTxFrameSize = kDefaultPacketBytes * kTxPacketsPerWrite;
 constexpr uint32_t kDefaultRxRingDepth = 256u;
 
 size_t align_up_size(size_t value, size_t align)
@@ -39,19 +40,20 @@ zero_copy_xport_params make_xport_params(size_t recv_frames,
 
 void M300XdmaImpl::parse_device_path(const std::string& device_path)
 {
-    if (device_path.find('=') == std::string::npos) {
-        _ctrl_h2c_path = device_path + "_h2c_0";
-        _resp_c2h_path = device_path + "_c2h_0";
-        _rx_c2h_path = device_path + "_c2h_1";
-        _tx_h2c_path = device_path + "_h2c_1";
+    const std::string base = device_path.empty() ? "/dev/xdma0" : device_path;
+    if (base.find('=') == std::string::npos) {
+        _ctrl_h2c_path = base + "_h2c_0";
+        _resp_c2h_path = base + "_c2h_0";
+        _rx_c2h_path = base + "_c2h_1";
+        _tx_h2c_path = base + "_h2c_1";
         return;
     }
 
     std::map<std::string, std::string> kv;
     size_t begin = 0;
-    while (begin < device_path.size()) {
-        const size_t end = device_path.find(',', begin);
-        const std::string item = device_path.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
+    while (begin < base.size()) {
+        const size_t end = base.find(',', begin);
+        const std::string item = base.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
         const size_t eq = item.find('=');
         if (eq != std::string::npos)
             kv[item.substr(0, eq)] = item.substr(eq + 1);
@@ -140,7 +142,12 @@ rx_streamer::sptr M300XdmaImpl::get_rx_stream()
 
 tx_streamer::sptr M300XdmaImpl::get_tx_stream()
 {
-    return nullptr;
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (!_tx_stream) {
+        _tx_stream = std::make_shared<m300_tx_streamer>(
+            _ctrl, _tx_xport, kDefaultPacketBytes);
+    }
+    return _tx_stream;
 }
 
 uint64_t M300XdmaImpl::getTimeTicks()
@@ -180,6 +187,18 @@ void M300XdmaImpl::setSampleRate(double rate)
     if (_rf_ctrl) {
         _rf_ctrl->set_sample_rate(static_cast<uint32_t>(rate));
     }
+}
+
+void M300XdmaImpl::set_bandwidth(uint32_t bandwidth_hz)
+{
+    if (_rf_ctrl) {
+        _rf_ctrl->set_bandwidth(bandwidth_hz);
+    }
+}
+
+uint32_t M300XdmaImpl::get_bandwidth() const
+{
+    return _rf_ctrl ? _rf_ctrl->get_bandwidth() : 0u;
 }
 
 void M300XdmaImpl::set_rx_freq(uint64_t rx_lo,size_t channel)

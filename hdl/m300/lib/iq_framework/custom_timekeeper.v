@@ -27,24 +27,24 @@ module custom_timekeeper#(
     input wire reset, 
     input wire pps, 
     input wire sync_in, 
-    input wire strobe,/*synthesis keep*/
-    input wire  [2:0]   time_mode,/*synthesis keep*/   
-    input wire          time_mode_strobe,/*synthesis keep*/
-    input wire  [63:0]  set_vita_timestamp,/*synthesis keep*/
-    output reg  [63:0]  vita_time, /*synthesis keep*/
-    output reg  [63:0]  vita_time_lastpps,/*synthesis keep*/
+    input wire strobe,
+    input wire  [2:0]   time_mode,
+    input wire          time_mode_strobe,
+    input wire  [63:0]  set_vita_timestamp,
+    output reg  [63:0]  vita_time,
+    output reg  [63:0]  vita_time_lastpps,
     output reg sync_out);
 
    //////////////////////////////////////////////////////////////////////////
    // timer settings for this module
    //////////////////////////////////////////////////////////////////////////
-   wire [63:0] time_at_next_event;/*synthesis keep*/
-   reg  set_time_pps;/*synthesis keep*/
-   reg  set_time_now;/*synthesis keep*/
-   reg  set_time_sync;/*synthesis keep*/
-   wire cmd_trigger;/*synthesis keep*/
-   reg  [2:0]    time_mode_strobe_del;/*synthesis keep*/
-   reg  [5:0]    time_mode_del;/*synthesis keep*/
+   wire [63:0] time_at_next_event;
+   reg  set_time_pps;
+   reg  set_time_now;
+   reg  set_time_sync;
+   wire cmd_trigger;
+   reg  [2:0]    time_mode_strobe_del;
+   reg  [5:0]    time_mode_del;
    always @(posedge clk ) begin
     if (reset==1'b1) begin
         time_mode_strobe_del <= 3'd0;
@@ -79,8 +79,8 @@ module custom_timekeeper#(
    //////////////////////////////////////////////////////////////////////////
    // arm the trigger to latch a new time when the ctrl register is written
    //////////////////////////////////////////////////////////////////////////
-   reg armed;/*synthesis keep*/
-   wire time_event;/*synthesis keep*/
+   reg armed;
+   wire time_event;
    assign time_event = armed && ((set_time_now) || (set_time_pps && pps_edge) || (set_time_sync && sync_in));
    always @(posedge clk) begin
      if (reset) armed <= 1'b0;

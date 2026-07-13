@@ -9,6 +9,7 @@
 #include "src/driver/transport/super_recv_packet_handler.hpp"
 #include "include/sdr/log.hpp"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 using namespace sdr::api;
@@ -37,6 +38,8 @@ public:
     void closeStream( SoapySDR::Stream *handle);
     
     size_t getStreamMTU( SoapySDR::Stream *handle) const;
+    std::vector<std::string> getStreamFormats(int direction, size_t channel) const;
+    std::string getNativeStreamFormat(int direction, size_t channel, double &fullScale) const;
 
     SoapySDR::RangeList getFrequencyRange( const int direction, const size_t channel, const std::string &name ) const;
     std::vector<std::string> listFrequencies( const int direction, const size_t channel ) const;
@@ -55,6 +58,9 @@ public:
     double getSampleRate(int direction, size_t channel);
     void setSampleRate(int direction, size_t channel, const double rate);
     std::vector<double> listSampleRates( const int direction, const size_t channel ) const;
+    void setBandwidth(int direction, size_t channel, double bandwidth) override;
+    double getBandwidth(int direction, size_t channel) const override;
+    SoapySDR::RangeList getBandwidthRange(int direction, size_t channel) const override;
     SoapySDR::Range getGainRange(int direction, size_t channel, const std::string &name) const ;
     SoapySDR::Stream* setupStream(const int direction,const std::string &format,const std::vector<size_t> &channels,const SoapySDR::Kwargs & ) ;
 
@@ -82,6 +88,8 @@ private:
     bool _rx_stream_active = false;
     bool _tx_stream_active = false;
     bool _tx_supported = true;
+    bool _is_m300 = false;
+    std::atomic<double> _sample_rate_hz{1.0};
     uint64_t timestamp = 0;
 };
 

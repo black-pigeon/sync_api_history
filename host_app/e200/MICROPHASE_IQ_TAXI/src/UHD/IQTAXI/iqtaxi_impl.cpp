@@ -2,12 +2,88 @@
 #include "uhd/transport/if_addrs.hpp"
 #include "uhd/transport/udp_simple.hpp"
 #include "uhd/utils/byteswap.hpp"
+#include "../../driver/M300/m300_xdma_discovery.hpp"
 #include <boost/asio/ip/address_v4.hpp>
 #include <boost/foreach.hpp>
 
 using namespace uhd;
 using namespace uhd::usrp;
 using namespace uhd::transport;
+
+namespace {
+
+bool hint_requests_m300(const device_addr_t& hint)
+{
+    auto matches = [](const std::string& value) {
+        return value == "M300" || value == "m300" ||
+               value == "M300_XDMA" || value == "m300_xdma";
+    };
+    if (hint.has_key("type") && matches(hint["type"])) return true;
+    if (hint.has_key("product") && matches(hint["product"])) return true;
+    if (hint.has_key("name") && matches(hint["name"])) return true;
+    if (hint.has_key("device") && matches(hint["device"])) return true;
+    if (hint.has_key("driver") && hint["driver"] == "M300_XDMA") return true;
+    return hint.has_key("addr") && hint["addr"].rfind("/dev/xdma", 0) == 0;
+}
+
+bool hint_allows_m300(const device_addr_t& hint)
+{
+    if (hint_requests_m300(hint)) {
+        return true;
+    }
+    if (hint.has_key("type")) {
+        const std::string type = hint["type"];
+        if (type != "iqtaxi" && type != "ant" && type != "microphase") {
+            return false;
+        }
+    }
+    if (hint.has_key("product") || hint.has_key("name") ||
+        hint.has_key("device") || hint.has_key("driver") || hint.has_key("addr")) {
+        return false;
+    }
+    return true;
+}
+
+device_addrs_t find_m300(const device_addr_t& hint)
+{
+    std::vector<std::string> candidates;
+    if (hint.has_key("addr")) {
+        candidates.push_back(sdr::driver::normalize_m300_xdma_base(hint["addr"]));
+    } else {
+        candidates = sdr::driver::enumerate_m300_xdma_candidates();
+    }
+
+    device_addrs_t found_devices;
+    for (const std::string& addr : candidates) {
+        sdr::driver::m300_discovery_info info;
+        std::string error;
+        if (!sdr::driver::probe_m300_xdma(addr, &info, &error)) {
+            UHD_LOGGER_DEBUG("Microphase")
+                << "Ignoring XDMA candidate " << addr << ": " << error;
+            continue;
+        }
+        if (hint.has_key("serial") && hint["serial"] != info.serial) {
+            continue;
+        }
+
+        device_addr_t found;
+        found["type"] = "m300";
+        found["driver"] = "M300_XDMA";
+        found["product"] = MICROPHASE_NAME_M300;
+        found["name"] = "Microphase M300";
+        found["addr"] = info.addr;
+        found["serial"] = info.serial;
+        found["protocol"] = std::to_string(info.protocol_version);
+        found["capabilities"] = std::to_string(info.capabilities);
+        if (!info.pci_bdf.empty()) {
+            found["pci_bdf"] = info.pci_bdf;
+        }
+        found_devices.push_back(found);
+    }
+    return found_devices;
+}
+
+} // namespace
 
 std::string check_e100_option_valid(const std::string& name,
     const std::vector<std::string>& valid_options,
@@ -189,6 +265,14 @@ static device_addrs_t iqtaxi_find(const device_addr_t& hint)
     device_addr_t hint_ = hints[0];
     device_addrs_t e100_addrs;
 
+    if (hint_requests_m300(hint_)) {
+        return find_m300(hint_);
+    }
+
+    if (hint_allows_m300(hint_)) {
+        e100_addrs = find_m300(hint_);
+    }
+
     if (hint_.has_key("type")) {
         const std::string type = hint_["type"];
         if (type != "iqtaxi" && type != "ant" && type != "microphase" &&
@@ -361,6 +445,7 @@ UHD_STATIC_BLOCK(register_iqtaxi_device){
 iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
     _tree = property_tree::make();
     _type = device::USRP;
+    _tick_rate = defaultClockRate;
 
     _time_source = UNKNOWN;
     const fs_path mb_path = "/mboards/0";
@@ -374,8 +459,12 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
          device_addr["type"] == "E200" ||
          device_addr["type"] == "e200" ||
          device_addr["type"] == "E206" ||
-         device_addr["type"] == "e206")) {
-        const std::string addr = device_addr["addr"];
+         device_addr["type"] == "e206" ||
+         device_addr["type"] == "M300" ||
+         device_addr["type"] == "m300" ||
+         device_addr["type"] == "M300_XDMA" ||
+         device_addr["type"] == "m300_xdma")) {
+        const std::string addr = device_addr.has_key("addr") ? device_addr["addr"] : "/dev/xdma0";
         std::string product_name = device_addr.has_key("product") ? device_addr["product"] : "E100";
         if (device_addr["type"] == "E200" || device_addr["type"] == "e200") {
             product_name = MICROPHASE_NAME_E200;
@@ -384,13 +473,20 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
         } else if (device_addr["type"] == "E100" || device_addr["type"] == "e100") {
             product_name = MICROPHASE_NAME_E100;
         }
-        if (is_e206_product(product_name)) {
+        _is_m300 = product_name == MICROPHASE_NAME_M300 ||
+                   device_addr["type"] == "M300" || device_addr["type"] == "m300" ||
+                   device_addr["type"] == "M300_XDMA" || device_addr["type"] == "m300_xdma";
+        if (_is_m300) {
+            product_name = MICROPHASE_NAME_M300;
+            _tick_rate = 61.44e6;
+        } else if (is_e206_product(product_name)) {
             product_name = MICROPHASE_NAME_E206;
         }
         const bool use_e200_backend = is_e200_product(product_name);
         const bool use_e206_backend = is_e206_product(product_name);
-        const std::string backend_name = use_e200_backend ? MICROPHASE_NAME_E200 :
-            (use_e206_backend ? MICROPHASE_NAME_E206 : MICROPHASE_NAME_E100);
+        const std::string backend_name = _is_m300 ? "M300_XDMA" :
+            (use_e200_backend ? MICROPHASE_NAME_E200 :
+             (use_e206_backend ? MICROPHASE_NAME_E206 : MICROPHASE_NAME_E100));
 
         UHD_LOGGER_INFO("ANT") << "Detected Device: ANTSDR-" << product_name;
 
@@ -425,9 +521,7 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
         * */
         device_addr_t filtered_hints = device_addr;
 
-        auto device = sdr::api::Device::makeDevice(
-            backend_name, addr);
-        iqtaxi_device = std::dynamic_pointer_cast<IqtaxiUdpImpl>(device);
+        iqtaxi_device = sdr::api::Device::makeDevice(backend_name, addr);
         if (!iqtaxi_device) {
             throw uhd::runtime_error(
                 str(boost::format("failed to create IQTAXI %s backend at %s") %
@@ -437,13 +531,16 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
         //uoe
         iqtaxi_device->set_dma_mode(0);
         
-        _local_bus = iqtaxi_device->get_local_bus();
-        _rx_stream_bus = iqtaxi_device->get_rx_stream_bus();
-        _tx_stream_bus = iqtaxi_device->get_tx_stream_bus();
+        if (auto udp_device = std::dynamic_pointer_cast<IqtaxiUdpImpl>(iqtaxi_device)) {
+            _local_bus = udp_device->get_local_bus();
+            _rx_stream_bus = udp_device->get_rx_stream_bus();
+            _tx_stream_bus = udp_device->get_tx_stream_bus();
+        }
         ////////////////////////////////////////////////////////////////////
         // Initialize the properties tree
         ////////////////////////////////////////////////////////////////////
-        _tree->create<std::string>("/name").set("AntSDR-E-Series Device");
+        _tree->create<std::string>("/name").set(
+            _is_m300 ? "Microphase M300" : "AntSDR-E-Series Device");
         _tree->create<std::string>(mb_path / "name").set(product_name);
         _tree->create<std::string>(mb_path / "codename").set( "HuangPu River");
 
@@ -507,19 +604,20 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
         //                 std::bind(&iqtaxi_impl::update_subdev_spec, this, "tx", std::placeholders::_1));
         
         
-        std::vector<size_t> default_map(2, 0); default_map[1] = 1;
+        std::vector<size_t> default_map(_is_m300 ? 1u : 2u, 0);
+        if (!_is_m300) default_map[1] = 1;
         _tree->create<std::vector<size_t> >(mb_path / "rx_chan_dsp_mapping").set(default_map);
 
         _tree->create<std::vector<size_t> >(mb_path / "tx_chan_dsp_mapping").set(default_map);
 
-        _rx_frontend_map.resize(2, 0);
+        _rx_frontend_map.resize(default_map.size(), 0);
         
         _tree->create<uhd::usrp::subdev_spec_t>(mb_path / "rx_subdev_spec")
             .set_publisher(std::bind(&iqtaxi_impl::get_frontend_mapping, this, RX_DIRECTION))
             .set(subdev_spec_t())
             .add_coerced_subscriber(std::bind(&iqtaxi_impl::set_frontend_mapping, this, RX_DIRECTION, std::placeholders::_1));
 
-        _tx_frontend_map.resize(2, 0);
+        _tx_frontend_map.resize(default_map.size(), 0);
         _tree->create<uhd::usrp::subdev_spec_t>(mb_path / "tx_subdev_spec")
             .set_publisher(std::bind(&iqtaxi_impl::get_frontend_mapping, this, TX_DIRECTION))
             .set(subdev_spec_t())
@@ -557,7 +655,7 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
                     .add_coerced_subscriber(std::bind(
                             &iqtaxi_impl::set_time_next_pps, this, std::placeholders::_1));
         }
-        UHD_LOGGER_INFO("CM200G") << "register time now and pps onto available radio cores...";
+        UHD_LOGGER_INFO("ANT") << "register time now and pps onto available radio cores...";
         // setup time source props
         const std::vector<std::string> time_sources = std::vector<std::string>{"none", "internal", "external"};
 
@@ -578,7 +676,7 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
                 .add_coerced_subscriber(
                         std::bind(&iqtaxi_impl::update_clock_source, this, std::placeholders::_1));
 
-        UHD_LOGGER_INFO("CM200G") << "setup time source props...";
+        UHD_LOGGER_INFO("ANT") << "setup time source props...";
         ////////////////////////////////////////////////////////////////////
         // front panel gpio
         ////////////////////////////////////////////////////////////////////
@@ -611,16 +709,18 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
 
         subdev_spec_t spec;
         spec.push_back(subdev_spec_pair_t("A", "A"));
-        spec.push_back(subdev_spec_pair_t("A", "A"));
+        if (!_is_m300) spec.push_back(subdev_spec_pair_t("A", "A"));
         _tree->access<subdev_spec_t>(mb_path / "rx_subdev_spec").set(spec);
         _tree->access<subdev_spec_t>(mb_path / "tx_subdev_spec").set(spec);
 
+
+        _tick_rate = _is_m300 ? 61.44e6 : defaultClockRate;
+        _tree->access<double>(mb_path / "tick_rate").set(_tick_rate);
 
         //init to internal clock and time source
         _tree->access<std::string>(mb_path / "clock_source/value").set("internal");
         _tree->access<std::string>(mb_path / "time_source/value").set("internal");
        
-        UHD_LOGGER_INFO("ANT") << "E100_Impl constructor ....'.";
     }
 }
 
@@ -743,24 +843,16 @@ void iqtaxi_impl::setup_radio(const size_t dspno) {
 			_tree->create< std::list<std::string> >(rf_fe_path / "gain/agc/mode/options").set(mode_strings);
 		}
 
-		//TODO LimeSDR have 3 RX ant and 2 TX ant 
-		if (dir == RX_DIRECTION)
-		{
-			static const std::vector<std::string> ants = boost::assign::list_of("TX/RX")("RX2");
-			_tree->create<std::vector<std::string> >(rf_fe_path / "antenna" / "options").set(ants);
+			const std::string antenna = dir == RX_DIRECTION ? "RX" : "TX";
+			const std::vector<std::string> antennas(1, antenna);
+			_tree->create<std::vector<std::string> >(rf_fe_path / "antenna" / "options")
+				.set(antennas);
 			_tree->create<std::string>(rf_fe_path / "antenna" / "value")
-				.add_coerced_subscriber(std::bind(&iqtaxi_impl::setAntenna, this, dir, dspno, std::placeholders::_1))
-				.set("RX2");
-
-		}
-		else if (dir == TX_DIRECTION)
-		{
-			static const std::vector<std::string> ants(1, "TX/RX");
-			_tree->create<std::vector<std::string> >(rf_fe_path / "antenna" / "options").set(ants);
-			_tree->create<std::string>(rf_fe_path / "antenna" / "value")
-				.add_coerced_subscriber(std::bind(&iqtaxi_impl::setAntenna, this, dir, dspno, std::placeholders::_1))
-				.set("TX/RX");
-		}
+				.set_coercer(std::bind(&check_e100_option_valid,
+					antenna + " antenna", antennas, std::placeholders::_1))
+				.add_coerced_subscriber(std::bind(&iqtaxi_impl::setAntenna,
+					this, dir, dspno, std::placeholders::_1))
+				.set(antenna);
 	}
 }
 
@@ -835,6 +927,9 @@ void iqtaxi_impl::set_frontend_mapping(const uhd::direction_t dir, const uhd::us
 
 
 uhd::meta_range_t iqtaxi_impl::get_sample_range(){
+    if (_is_m300) {
+        return uhd::meta_range_t(2.083333e6, 61.44e6);
+    }
     return uhd::meta_range_t(1.92e6, 122.88e6);
 }
 
@@ -946,17 +1041,34 @@ void iqtaxi_impl::old_issue_stream_cmd(const size_t chan, const uhd::stream_cmd_
         
 }
 
-void iqtaxi_impl::setAntenna(const uhd::direction_t, const size_t channel, const std::string &name){
-
+void iqtaxi_impl::setAntenna(const uhd::direction_t direction,
+                             const size_t,
+                             const std::string& name)
+{
+    const std::string expected = direction == RX_DIRECTION ? "RX" : "TX";
+    if (name != expected) {
+        throw uhd::value_error(
+            str(boost::format("Invalid %s antenna: %s") % expected % name));
+    }
 }
 
 double iqtaxi_impl::getBandwidth(const uhd::direction_t dir, const size_t channel){
+    if (_is_m300) {
+        auto m300 = std::dynamic_pointer_cast<M300XdmaImpl>(iqtaxi_device);
+        return m300 ? static_cast<double>(m300->get_bandwidth()) : 0.0;
+    }
     return 10e6;
 }
 void iqtaxi_impl::setBandwidth(const uhd::direction_t dir, const size_t channel, const double bw){
-
+    if (_is_m300) {
+        auto m300 = std::dynamic_pointer_cast<M300XdmaImpl>(iqtaxi_device);
+        if (m300) m300->set_bandwidth(bw <= 0.0 ? 0u : static_cast<uint32_t>(bw));
+    }
 }
 uhd::meta_range_t iqtaxi_impl::getBandwidthRange(const uhd::direction_t dir, const size_t channel){
+    if (_is_m300) {
+        return uhd::meta_range_t(200e3, 56e6, 1.0);
+    }
     return uhd::meta_range_t(200e3, 100e6, 100e3);
 }
 
@@ -973,7 +1085,7 @@ void iqtaxi_impl::setIQBalance(const uhd::direction_t direction, const size_t ch
 }
 
 bool iqtaxi_impl::getDCOffsetMode(const uhd::direction_t direction, const size_t channel){
-
+    return false;
 }
 
 void iqtaxi_impl::setAutoTickRate(const bool enable){
@@ -982,6 +1094,9 @@ void iqtaxi_impl::setAutoTickRate(const bool enable){
 
 sensor_value_t iqtaxi_impl::get_ref_locked(void)
 {
+    if (_is_m300 || !_local_bus) {
+        return sensor_value_t("Ref", true, "locked", "unlocked");
+    }
     const bool lock = (_local_bus->peek32(CUSTOM_RB32_CORE_MISC) & 0x1) == 0x1;
     return sensor_value_t("Ref", lock, "locked", "unlocked");
 }
@@ -989,6 +1104,7 @@ sensor_value_t iqtaxi_impl::get_ref_locked(void)
 void iqtaxi_impl::set_time(const uhd::time_spec_t& t)
 {
     set_time_sync(t);
+    if (_is_m300 || !_local_bus) return;
     _local_bus->poke32(CUSTOM_SET_TIME_SYNC, 1 << 2 | uint32_t(_time_source));
     _local_bus->poke32(CUSTOM_SET_TIME_SYNC, _time_source);
 }
@@ -1011,6 +1127,11 @@ uhd::time_spec_t iqtaxi_impl::get_time_now(void)
 uhd::time_spec_t iqtaxi_impl::get_time_last_pps(void)
 {
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
+
+    if (_is_m300 || !_local_bus) {
+        const uint64_t ticks = iqtaxi_device->getTimeTicks();
+        return uhd::time_spec_t::from_ticks(ticks, _tick_rate);
+    }
 
     const uint64_t ticks = _local_bus->peek64(CUSTOM_RB_GET_VITA_TIME_LAST_PPS_ADDR);
     return uhd::time_spec_t::from_ticks(ticks, _tick_rate);
@@ -1059,10 +1180,10 @@ void iqtaxi_impl::update_time_source(const std::string& source)
         value = EXTERNAL;
     else
         throw uhd::key_error("update_time_source: unknown source: " + source);
-    if (_time_source != value) {
+    if (_time_source != value && !_is_m300 && _local_bus) {
         _local_bus->poke32(CUSTOM_SET_TIME_SYNC, value);
-        _time_source = value;
     }
+    _time_source = value;
 }
 
 

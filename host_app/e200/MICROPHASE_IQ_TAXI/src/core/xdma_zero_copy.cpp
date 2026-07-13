@@ -109,6 +109,8 @@ ssize_t write_retry(int fd, const void* buf, size_t len)
                 continue;
             return rc;
         }
+        if (rc == 0)
+            return static_cast<ssize_t>(total);
         total += static_cast<size_t>(rc);
     }
     return static_cast<ssize_t>(total);

@@ -8,22 +8,22 @@ module custom_rx_framer(
     input   wire    [63:0]  cpack_data                  ,
     input   wire            cpack_valid                 ,
 
-    input   wire    [7:0]   channel_enable              , /*synthesis keep*/ // how many channels were enabled
-    input   wire    [1:0]   rx_mode                     , /*synthesis keep*/ // set rx mode
-    input   wire            rx_mode_strobe              , /*synthesis keep*/ // rx mode valid
-    input   wire            mode_exit                   , /*synthesis keep*/ // change to other mode, for example stream mode to packet mode
-    input   wire            stream_start                , /*synthesis keep*/ // continuous stream start signal
-    input   wire    [63:0]  rx_sync_timestamp           , /*synthesis keep*/ // when sync mode is enable, sample will be captured when the vitatime match this time value
-    input   wire            rx_sync_timestamp_strobe    , /*synthesis keep*/ // rx_sync_timestamp valid signal
-    input   wire            capture_one_block           , /*synthesis keep*/ // capture one packet
-    input   wire    [31:0]  rx_sample_bytes             , /*synthesis keep*/ // 用户一次需要的采样点的字节长度
-    input   wire    [31:0]  max_sample_bytes_per_packet , /*synthesis keep*/ // 一个数据包里面最多有多少个采样点，以字节长度
-    input   wire    [15:0]  dma_s2mm_pkt_per_burst      , /*synthesis keep*/ 
+    input   wire    [7:0]   channel_enable              ,  // how many channels were enabled
+    input   wire    [1:0]   rx_mode                     ,  // set rx mode
+    input   wire            rx_mode_strobe              ,  // rx mode valid
+    input   wire            mode_exit                   ,  // change to other mode, for example stream mode to packet mode
+    input   wire            stream_start                ,  // continuous stream start signal
+    input   wire    [63:0]  rx_sync_timestamp           ,  // when sync mode is enable, sample will be captured when the vitatime match this time value
+    input   wire            rx_sync_timestamp_strobe    ,  // rx_sync_timestamp valid signal
+    input   wire            capture_one_block           ,  // capture one packet
+    input   wire    [31:0]  rx_sample_bytes             ,  // 用户一次需要的采样点的字节长度
+    input   wire    [31:0]  max_sample_bytes_per_packet ,  // 一个数据包里面最多有多少个采样点，以字节长度
+    input   wire    [15:0]  dma_s2mm_pkt_per_burst      ,  
 
-    output  wire            rx_tvalid                   ,/*synthesis keep*/
+    output  wire            rx_tvalid                   ,
     output  wire    [63:0]  rx_tdata                    ,
     output  wire            rx_tlast                    ,
-    input   wire            rx_tready /*synthesis keep*/          
+    input   wire            rx_tready           
     );
 
     //====================================================
@@ -60,70 +60,70 @@ module custom_rx_framer(
     //internal signal and register
     //====================================================
 
-    reg [13:0]          state = IDLE       ; /*synthesis keep*/ // state rx工作模式控制状态机
-    reg [13:0]          state_dly = IDLE   ; /*synthesis keep*/ // 状态机延时一拍，方便调试的时候确定各个状态的跳转
+    reg [13:0]          state = IDLE       ;  // state rx工作模式控制状态机
+    reg [13:0]          state_dly = IDLE   ;  // 状态机延时一拍，方便调试的时候确定各个状态的跳转
 
-    reg [31:0]          cnt_packed_bytes;               /*synthesis keep*/    //计数当前已经打包了多少samples
-    reg [31:0]          cnt_packed_bytes_per_packet;    /*synthesis keep*/    //计数当前一个数据包内已经打包了多少samples
-    wire [4:0]          samples_per_packed_data;        /*synthesis keep*/    //当前每个传输的数据当中包含多少个sample
-    wire [4:0]          bytes_per_packed_data;          /*synthesis keep*/    // 每个传输的数据有多少bytes
-    reg                 sync_rx_time_stamp_valid    ;   /*synthesis keep*/    // 标志同步接收的时间戳有效
-    wire                user_buffer_done    ;           /*synthesis keep*/    // 一整个帧结束, 比如用户需要的4096个采样点全部发送完毕
-    wire                one_packet_done     ;           /*synthesis keep*/    // 一个分包的结束， 比如4096个采样点，按照一定长度进行分批次发送，其中的一个包结束
+    reg [31:0]          cnt_packed_bytes;                   //计数当前已经打包了多少samples
+    reg [31:0]          cnt_packed_bytes_per_packet;        //计数当前一个数据包内已经打包了多少samples
+    wire [4:0]          samples_per_packed_data;            //当前每个传输的数据当中包含多少个sample
+    wire [4:0]          bytes_per_packed_data;              // 每个传输的数据有多少bytes
+    reg                 sync_rx_time_stamp_valid    ;       // 标志同步接收的时间戳有效
+    wire                user_buffer_done    ;               // 一整个帧结束, 比如用户需要的4096个采样点全部发送完毕
+    wire                one_packet_done     ;               // 一个分包的结束， 比如4096个采样点，按照一定长度进行分批次发送，其中的一个包结束
 
-    reg                 wr_time_fifo_en;    /*synthesis keep*/          // 记录时间戳的fifo写使能
-    wire [63:0]         wr_time_fifo_data;  /*synthesis keep*/         // 记录的时间戳
-    wire                rd_time_fifo_en;    /*synthesis keep*/           // 组帧的时候读取时间戳使能
-    wire [63:0]         rd_time_fifo_data;  /*synthesis keep*/         // 从fifo当中读取的时间戳信息
-    wire                time_fifo_full;     /*synthesis keep*/
-    wire                time_fifo_empty;    /*synthesis keep*/
-    wire [6 : 0]        time_data_count;    /*synthesis keep*/
+    reg                 wr_time_fifo_en;              // 记录时间戳的fifo写使能
+    wire [63:0]         wr_time_fifo_data;           // 记录的时间戳
+    wire                rd_time_fifo_en;               // 组帧的时候读取时间戳使能
+    wire [63:0]         rd_time_fifo_data;           // 从fifo当中读取的时间戳信息
+    wire                time_fifo_full;     
+    wire                time_fifo_empty;    
+    wire [6 : 0]        time_data_count;    
 
-    reg                 wr_head_fifo_en;   /*synthesis keep*/         // 记录包头的fifo写使能
-    wire [63:0]         wr_head_fifo_data; /*synthesis keep*/         // 记录包头数据
-    wire                rd_head_fifo_en;   /*synthesis keep*/         // 组帧的时候读包头使能
-    wire [63:0]         rd_head_fifo_data; /*synthesis keep*/         // 从fifo当中读取的包头信息
-    wire                head_fifo_full;    /*synthesis keep*/
-    wire                head_fifo_empty;   /*synthesis keep*/
-    wire [6 : 0]        head_data_count;   /*synthesis keep*/
+    reg                 wr_head_fifo_en;            // 记录包头的fifo写使能
+    wire [63:0]         wr_head_fifo_data;          // 记录包头数据
+    wire                rd_head_fifo_en;            // 组帧的时候读包头使能
+    wire [63:0]         rd_head_fifo_data;          // 从fifo当中读取的包头信息
+    wire                head_fifo_full;    
+    wire                head_fifo_empty;   
+    wire [6 : 0]        head_data_count;   
 
 
-    reg                 wr_data_fifo_en;        /*synthesis keep*/  // 要缓存的数据
-    reg                 wr_data_tlast;          /*synthesis keep*/  // 一帧数据的最后一个数据
-    reg                 wr_data_terror;         /*synthesis keep*/  // 该帧数据是否存在错误
-    wire    [65:0]      wr_data_fifo_data;      /*synthesis keep*/  //64bit data, 1bit tlast, 1bit terror
-    wire                rd_data_fifo_en;        /*synthesis keep*/  // pop pakcet enable
-    wire    [65:0]      rd_data_fifo_data;      /*synthesis keep*/
-    wire                data_fifo_full;         /*synthesis keep*/  
-    wire                data_fifo_empty;        /*synthesis keep*/ 
-    wire                data_fifo_almost_full;  /*synthesis keep*/  // data fifo 快要满，一帧中间可能不连续，需要丢弃这个包
-    wire    [9:0]       data_fifo_count;        /*synthesis keep*/  
+    reg                 wr_data_fifo_en;          // 要缓存的数据
+    reg                 wr_data_tlast;            // 一帧数据的最后一个数据
+    reg                 wr_data_terror;           // 该帧数据是否存在错误
+    wire    [65:0]      wr_data_fifo_data;        //64bit data, 1bit tlast, 1bit terror
+    wire                rd_data_fifo_en;          // pop pakcet enable
+    wire    [65:0]      rd_data_fifo_data;      
+    wire                data_fifo_full;           
+    wire                data_fifo_empty;         
+    wire                data_fifo_almost_full;    // data fifo 快要满，一帧中间可能不连续，需要丢弃这个包
+    wire    [9:0]       data_fifo_count;          
 
-    reg  [3:0]          out_state           ; /*synthesis keep*/   // state machine 用于产生输出的数据
-    wire                time_fifo_tvalid    ; /*synthesis keep*/   // 上游模块时间戳有效
-    wire [63:0]         time_fifo_tdata     ; /*synthesis keep*/   // 上游模块输出的有效的时间戳
-    wire                time_fifo_tready    ; /*synthesis keep*/   // 下游模块ready to pop时间戳
-    wire                head_fifo_tvalid    ; /*synthesis keep*/   // 上游模块时间戳有效
-    wire [63:0]         head_fifo_tdata     ; /*synthesis keep*/   // 上游模块输出的有效的时间戳
-    wire                head_fifo_tready    ; /*synthesis keep*/   // 下游模块ready to pop时间戳
-    wire                data_fifo_tvalid    ; /*synthesis keep*/   // 上游模块数据有效
-    wire [65:0]         data_fifo_tdata     ; /*synthesis keep*/   
-    wire                data_fifo_tready    ; /*synthesis keep*/  
+    reg  [3:0]          out_state           ;    // state machine 用于产生输出的数据
+    wire                time_fifo_tvalid    ;    // 上游模块时间戳有效
+    wire [63:0]         time_fifo_tdata     ;    // 上游模块输出的有效的时间戳
+    wire                time_fifo_tready    ;    // 下游模块ready to pop时间戳
+    wire                head_fifo_tvalid    ;    // 上游模块时间戳有效
+    wire [63:0]         head_fifo_tdata     ;    // 上游模块输出的有效的时间戳
+    wire                head_fifo_tready    ;    // 下游模块ready to pop时间戳
+    wire                data_fifo_tvalid    ;    // 上游模块数据有效
+    wire [65:0]         data_fifo_tdata     ;    
+    wire                data_fifo_tready    ;   
 
     reg     [31:0]      cnt_frame_bytes     ;
 
-    wire                out_tvalid          ; /*synthesis keep*/   // 产生的组帧数据
-    wire                out_tready          ; /*synthesis keep*/   // 帧校验模块ready信号
-    wire                out_tlast           ; /*synthesis keep*/   
-    wire                out_terror          ; /*synthesis keep*/   //当前帧错误标志信号
-    wire [63:0]         out_tdata           ; /*synthesis keep*/  
-    wire                out_tlast_int       ; /*synthesis keep*/  
+    wire                out_tvalid          ;    // 产生的组帧数据
+    wire                out_tready          ;    // 帧校验模块ready信号
+    wire                out_tlast           ;    
+    wire                out_terror          ;    //当前帧错误标志信号
+    wire [63:0]         out_tdata           ;   
+    wire                out_tlast_int       ;   
 
-    reg [15:0]          rx_seq                      ;/*synthesis keep*/ // 当前包的序列号
-    reg [31:0]          packet_length_in_bytes      ;/*synthesis keep*/ // 一个数据包的字节长度
-    reg [31:0]          sample_left_in_bytes        ;/*synthesis keep*/ // 还剩多少字节数据没有发送完毕
-    reg                 one_packet_last             ;/*synthesis keep*/ // 一帧数据结束
-    reg                 one_packet_error            ;/*synthesis keep*/ // 一帧数据出现错误
+    reg [15:0]          rx_seq                      ; // 当前包的序列号
+    reg [31:0]          packet_length_in_bytes      ; // 一个数据包的字节长度
+    reg [31:0]          sample_left_in_bytes        ; // 还剩多少字节数据没有发送完毕
+    reg                 one_packet_last             ; // 一帧数据结束
+    reg                 one_packet_error            ; // 一帧数据出现错误
 
     
     // every 64bit have how many samples? for example, 1r1t, 64bit have 2samples, 2r2t 64bit have 1 sample
@@ -823,7 +823,7 @@ module custom_rx_framer(
 
 
     //如果一个packet检测到错误，那么丢弃这个包
-    wire rx_tlast_int; /*synthesis keep*/  
+    wire rx_tlast_int;   
     axi_packet_gate #(
         .WIDTH(64), .SIZE(14), .USE_AS_BUFF(1), .MIN_PKT_SIZE(1)
     ) rx_packet_gate (

@@ -43,6 +43,7 @@ private:
     const std::string d_device_name;
     const std::string d_addr;
     const std::size_t d_samples_per_packet;
+    const std::size_t d_samples_per_work;
     const bool d_timed;
     const double d_start_delay_ms;
 

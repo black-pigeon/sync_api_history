@@ -5,11 +5,11 @@ module custom_tx_control(
     input   wire            radio_clk               ,
     input   wire            bus_clk                 ,
     input   wire            radio_rst               ,
-    output  reg     [15:0]  ch0_dac_i               ,/*synthesis keep*/
-    output  reg     [15:0]  ch0_dac_q               ,/*synthesis keep*/
-    output  wire            ch0_dac_valid           ,/*synthesis keep*/
-    input   wire            ch0_dac_ready           ,/*synthesis keep*/
-    output  wire            ch0_dac_data_valid      ,/*synthesis keep*/
+    output  reg     [15:0]  ch0_dac_i               ,
+    output  reg     [15:0]  ch0_dac_q               ,
+    output  wire            ch0_dac_valid           ,
+    input   wire            ch0_dac_ready           ,
+    output  wire            ch0_dac_data_valid      ,
     output  wire    [15:0]  ch1_dac_i               ,
     output  wire    [15:0]  ch1_dac_q               ,
     output  wire            ch1_dac_valid           ,
@@ -18,7 +18,7 @@ module custom_tx_control(
 
     input   wire    [7:0]   channel_enable          , // how many channels were enabled
     input   wire    [31:0]  tx_samples_per_packet   , // how many samples one packet have, for all the modes
-    input   wire    [2:0]   tx_source_sel           , // tx source select, dds, noise or iq/*synthesis keep*/
+    input   wire    [2:0]   tx_source_sel           , // tx source select, dds, noise or iq
     input   wire            ignore_tx_timestamps    , // ignore tx timestamp(packet do not have timestamp)
     input   wire    [31:0]  tx_dds_freq_ctrl_word   , // tx dds frequency control word
     input   wire    [31:0]  fc_window               , // tx flow control window
@@ -45,13 +45,13 @@ module custom_tx_control(
     wire            upack_tvalid    ;
     wire            upack_tready    ;
 
-    wire            dds_tx_valid  ;/*synthesis keep*/
-    wire    [15:0]  dds_tx_i ;/*synthesis keep*/
-    wire    [15:0]  dds_tx_q ;/*synthesis keep*/
+    wire            dds_tx_valid  ;
+    wire    [15:0]  dds_tx_i ;
+    wire    [15:0]  dds_tx_q ;
 
-    wire            iq_tx_valid  ;/*synthesis keep*/
-    wire    [15:0]  iq_tx_i ;/*synthesis keep*/
-    wire    [15:0]  iq_tx_q ;/*synthesis keep*/
+    wire            iq_tx_valid  ;
+    wire    [15:0]  iq_tx_i ;
+    wire    [15:0]  iq_tx_q ;
     wire    [15:0]  iq_tx_i1;
     wire    [15:0]  iq_tx_q1;
 

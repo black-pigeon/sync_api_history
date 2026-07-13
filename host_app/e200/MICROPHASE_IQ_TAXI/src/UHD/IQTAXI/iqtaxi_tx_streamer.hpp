@@ -9,9 +9,16 @@ using namespace uhd::transport;
 
 class iqtaxi_tx_streamer : public uhd::tx_streamer {
 public:
-    iqtaxi_tx_streamer(sdr::api::tx_streamer::sptr tx_stream,local_ctrl::sptr local_bus, const size_t max_num_samps, bool big_endian):
+    iqtaxi_tx_streamer(sdr::api::tx_streamer::sptr tx_stream,
+        local_ctrl::sptr local_bus,
+        const size_t max_num_samps,
+        bool big_endian,
+        sdr::api::Device::sptr device = sdr::api::Device::sptr(),
+        bool manage_stream = false):
     _tx_stream(tx_stream),
     _local_bus(local_bus),
+    _device(device),
+    _manage_stream(manage_stream),
     _max_num_samps(max_num_samps),
     _bige(big_endian)
     {
@@ -19,10 +26,19 @@ public:
         _header_offset_words32 = 0;
         _queue_error_for_next_call = false;
         this->resize(1);
+        if (_manage_stream) {
+            _tx_stream->set_tx_source(1u);
+            _tx_stream->set_stream_tx_start();
+        }
     }
 
     ~iqtaxi_tx_streamer(){
-
+        if (_manage_stream && _tx_stream) {
+            try {
+                _tx_stream->set_stream_tx_stop();
+            } catch (...) {
+            }
+        }
     }
 
     size_t get_num_channels(void) const override
@@ -100,9 +116,12 @@ public:
         if (metadata.has_time_spec) {
             send_timestamp = metadata.time_spec.to_ticks(_tick_rate);
             has_time = true;
-        } else if (!has_time) {
+        } else if (!has_time && _local_bus) {
             has_time = true;
             send_timestamp = _local_bus->peek64(CUSTOM_RB_GET_VITA_TIME_ADDR);
+        } else if (!has_time && _device) {
+            has_time = true;
+            send_timestamp = _device->getTimeTicks();
         }
 
         if (input_format == "sc16" || input_format == "cs16") {
@@ -177,6 +196,8 @@ size_t _header_offset_words32;
     std::vector<const void*> _zero_buffs;
     uint64_t timestamp = 0; 
     local_ctrl::sptr _local_bus;
+    sdr::api::Device::sptr _device;
+    bool _manage_stream = false;
     bool has_time = false;
 };
 

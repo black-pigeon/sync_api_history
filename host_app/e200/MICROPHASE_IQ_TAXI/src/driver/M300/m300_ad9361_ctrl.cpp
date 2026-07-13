@@ -21,7 +21,8 @@ namespace {
 constexpr uint32_t kM300Ad9361BaseAddr = 0x44a00000u;
 constexpr uint32_t kM300Ad9361RxBaseAddr = kM300Ad9361BaseAddr;
 constexpr uint32_t kM300Ad9361TxBaseAddr = kM300Ad9361BaseAddr + 0x4000u;
-constexpr uint32_t kDefaultBandwidthHz = 18000000u;
+constexpr uint32_t kMinBandwidthHz = 200000u;
+constexpr uint32_t kMaxBandwidthHz = 56000000u;
 constexpr uint8_t kVcoLockMask = 0x02u;
 
 class scoped_noos_context
@@ -52,10 +53,13 @@ void check_noos(int32_t ret, const char* what)
 
 uint32_t bandwidth_for_rate(uint32_t rate_hz)
 {
-    const uint32_t bw = static_cast<uint32_t>(
-        std::min<uint64_t>(static_cast<uint64_t>(rate_hz) * 3u / 4u,
-                           kDefaultBandwidthHz));
-    return std::max<uint32_t>(bw, 200000u);
+    const uint32_t bw = std::min(rate_hz, kMaxBandwidthHz);
+    return std::max(bw, kMinBandwidthHz);
+}
+
+uint32_t sanitize_bandwidth(uint32_t bandwidth_hz)
+{
+    return std::clamp(bandwidth_hz, kMinBandwidthHz, kMaxBandwidthHz);
 }
 
 void check_rfpll_locks(ad9361_rf_phy* phy)
@@ -106,6 +110,11 @@ void m300_ad9361_ctrl::init(const m300_ad9361_init_options& options)
     }
 
     scoped_noos_context active(&_context);
+    _sample_rate_hz = options.sample_rate_hz;
+    _bandwidth_explicit = options.bandwidth_hz != 0u;
+    _bandwidth_hz = _bandwidth_explicit ?
+        sanitize_bandwidth(options.bandwidth_hz) :
+        bandwidth_for_rate(_sample_rate_hz);
 
     m300_default_rx_adc_init.base = kM300Ad9361RxBaseAddr;
     m300_default_tx_dac_init.base = kM300Ad9361TxBaseAddr;
@@ -133,8 +142,8 @@ void m300_ad9361_ctrl::init(const m300_ad9361_init_options& options)
     init_param.aux_adc_rate = options.reference_clk_rate_hz;
     init_param.rx_synthesizer_frequency_hz = options.rx_lo_hz;
     init_param.tx_synthesizer_frequency_hz = options.tx_lo_hz;
-    init_param.rf_rx_bandwidth_hz = options.bandwidth_hz;
-    init_param.rf_tx_bandwidth_hz = options.bandwidth_hz;
+    init_param.rf_rx_bandwidth_hz = _bandwidth_hz;
+    init_param.rf_tx_bandwidth_hz = _bandwidth_hz;
     init_param.tx_attenuation_mdB = options.tx_attenuation_mdB;
     if (options.skip_initial_digital_tune) {
         init_param.digital_interface_tune_skip_mode = 2;
@@ -144,6 +153,9 @@ void m300_ad9361_ctrl::init(const m300_ad9361_init_options& options)
               << " xo_disable_use_ext_refclk_enable="
               << static_cast<uint32_t>(init_param.xo_disable_use_ext_refclk_enable)
               << " aux_adc_rate=" << init_param.aux_adc_rate
+              << " sample_rate=" << _sample_rate_hz
+              << " bandwidth=" << _bandwidth_hz
+              << " bandwidth_auto=" << (_bandwidth_explicit ? 0 : 1)
               << " digital_tune_skip="
               << static_cast<uint32_t>(init_param.digital_interface_tune_skip_mode)
               << "\n";
@@ -162,13 +174,13 @@ void m300_ad9361_ctrl::init(const m300_ad9361_init_options& options)
     check_noos(axi_dac_set_datasel(_tx_dac, -1, AXI_DAC_DATA_SEL_DMA),
                "TX DAC DMA select");
 
-    check_noos(ad9361_set_rx_sampling_freq(_phy, options.sample_rate_hz),
+    check_noos(ad9361_set_rx_sampling_freq(_phy, _sample_rate_hz),
                "default RX sample rate");
-    check_noos(ad9361_set_tx_sampling_freq(_phy, options.sample_rate_hz),
+    check_noos(ad9361_set_tx_sampling_freq(_phy, _sample_rate_hz),
                "default TX sample rate");
-    check_noos(ad9361_set_rx_rf_bandwidth(_phy, options.bandwidth_hz),
+    check_noos(ad9361_set_rx_rf_bandwidth(_phy, _bandwidth_hz),
                "default RX bandwidth");
-    check_noos(ad9361_set_tx_rf_bandwidth(_phy, options.bandwidth_hz),
+    check_noos(ad9361_set_tx_rf_bandwidth(_phy, _bandwidth_hz),
                "default TX bandwidth");
     check_noos(ad9361_set_rx_gain_control_mode(_phy, RX1, RF_GAIN_MGC),
                "RX1 MGC mode");
@@ -228,11 +240,36 @@ void m300_ad9361_ctrl::set_sample_rate(uint32_t rate_hz)
 {
     scoped_noos_context active(&_context);
     require_initialized();
-    const uint32_t bandwidth = bandwidth_for_rate(rate_hz);
+    _sample_rate_hz = rate_hz;
     check_noos(ad9361_set_rx_sampling_freq(_phy, rate_hz), "set RX sample rate");
     check_noos(ad9361_set_tx_sampling_freq(_phy, rate_hz), "set TX sample rate");
-    check_noos(ad9361_set_rx_rf_bandwidth(_phy, bandwidth), "set RX bandwidth");
-    check_noos(ad9361_set_tx_rf_bandwidth(_phy, bandwidth), "set TX bandwidth");
+    if (!_bandwidth_explicit) {
+        _bandwidth_hz = bandwidth_for_rate(rate_hz);
+        check_noos(ad9361_set_rx_rf_bandwidth(_phy, _bandwidth_hz), "set RX bandwidth");
+        check_noos(ad9361_set_tx_rf_bandwidth(_phy, _bandwidth_hz), "set TX bandwidth");
+    }
+}
+
+void m300_ad9361_ctrl::set_bandwidth(uint32_t bandwidth_hz)
+{
+    scoped_noos_context active(&_context);
+    require_initialized();
+    _bandwidth_explicit = bandwidth_hz != 0u;
+    _bandwidth_hz = _bandwidth_explicit ?
+        sanitize_bandwidth(bandwidth_hz) :
+        bandwidth_for_rate(_sample_rate_hz);
+    check_noos(ad9361_set_rx_rf_bandwidth(_phy, _bandwidth_hz), "set RX bandwidth");
+    check_noos(ad9361_set_tx_rf_bandwidth(_phy, _bandwidth_hz), "set TX bandwidth");
+}
+
+uint32_t m300_ad9361_ctrl::get_bandwidth() const
+{
+    return _bandwidth_hz;
+}
+
+bool m300_ad9361_ctrl::bandwidth_is_auto() const
+{
+    return !_bandwidth_explicit;
 }
 
 void m300_ad9361_ctrl::set_rx_freq(uint64_t freq_hz, size_t channel)

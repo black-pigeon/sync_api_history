@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include "m300_xdma_protocol.hpp"
@@ -70,6 +71,7 @@ private:
     sdr::core::xdma_zero_copy::sptr _ctrl_xport;
     sdr::core::xdma_zero_copy::sptr _resp_xport;
     uint16_t _seq = 0;
+    std::mutex _command_mutex;
 };
 
 }} // namespace sdr::driver

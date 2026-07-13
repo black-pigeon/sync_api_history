@@ -75,7 +75,7 @@ module iq_framework_wrapper(
     // wire            rx_tlast_r       ;
     // wire            rx_tready_r      ;
     // wire            rx_tvalid_r      ;
-    wire            rx_sample_strobe                ; /*synthesis keep*/
+    wire            rx_sample_strobe                ;
     wire    [63:0]  vita_time                       ;
     wire    [63:0]  vita_time_last_pps              ;
     wire 	[63:0]	set_vita_timestamp 	            ;

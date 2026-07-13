@@ -4,10 +4,10 @@
 module custom_tx_deframer(
     input   wire            clk                         ,
     input   wire            rst                         ,
-    input   wire    [63:0]  vita_time                   ,/*synthesis keep*/
-    output  wire    [127:0] upack_tdata                 ,/*synthesis keep*/
-    output  wire            upack_tvalid                ,/*synthesis keep*/
-    input   wire            upack_tready                ,/*synthesis keep*/
+    input   wire    [63:0]  vita_time                   ,
+    output  wire    [127:0] upack_tdata                 ,
+    output  wire            upack_tvalid                ,
+    input   wire            upack_tready                ,
 
     input   wire    [7:0]   channel_enable              , // how many channels were enabled
     input   wire    [31:0]  tx_samples_per_packet       , // how many samples one packet have, for all the modes
@@ -16,11 +16,11 @@ module custom_tx_deframer(
     input   wire    [31:0]  fc_window                   , // flow control window        
 
 
-    /*synthesis keep*/ input   wire            tx_tvalid                   ,
-    /*synthesis keep*/ input   wire    [127:0] tx_tdata                    ,
-    /*synthesis keep*/ input   wire    [63:0]  tx_tuser                    ,
-    /*synthesis keep*/ input   wire            tx_tlast                    ,
-    /*synthesis keep*/ output  reg             tx_tready,
+    input   wire            tx_tvalid                   ,
+    input   wire    [127:0] tx_tdata                    ,
+    input   wire    [63:0]  tx_tuser                    ,
+    input   wire            tx_tlast                    ,
+    output  reg             tx_tready,
     output  wire    [4:0]   debug_state,
     output  wire    [7:0]   debug_flags
     );
@@ -38,13 +38,13 @@ module custom_tx_deframer(
     //====================================================
     //internal signal and register
     //====================================================
-    reg     [4:0]   state;/*synthesis keep*/
+    reg     [4:0]   state;
     wire    [7:0]   samples_per_packed_data;
-    wire now;   /*synthesis keep*/
-    wire early; /*synthesis keep*/
-    wire late;  /*synthesis keep*/
-    wire too_early; /*synthesis keep*/
-    wire            time_compare_enable;/*synthesis keep*/
+    wire now;
+    wire early;
+    wire late;
+    wire too_early;
+    wire            time_compare_enable;
     wire            triger_fc       ;
     reg     [15:0]  current_tx_seq  ;
     reg     [31:0]  cnt_tx_pkt      ;

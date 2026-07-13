@@ -48,7 +48,7 @@ struct GuiConfig {
     char base[128] = "/dev/xdma0";
     double center_mhz = 2400.0;
     double sample_rate_msps = 61.44;
-    double bandwidth_mhz = 18.0;
+    double bandwidth_mhz = 0.0;
     int rx_gain_db = 20;
     int channel_mask = 0x3;
     int display_channel = 0;
@@ -183,7 +183,9 @@ GuiConfig sanitized_config(GuiConfig cfg)
 {
     cfg.center_mhz = std::clamp(cfg.center_mhz, 70.0, 6000.0);
     cfg.sample_rate_msps = std::clamp(cfg.sample_rate_msps, 2.083333, 61.44);
-    cfg.bandwidth_mhz = std::clamp(cfg.bandwidth_mhz, 0.2, 56.0);
+    if (cfg.bandwidth_mhz != 0.0) {
+        cfg.bandwidth_mhz = std::clamp(cfg.bandwidth_mhz, 0.2, 56.0);
+    }
     cfg.rx_gain_db = std::clamp(cfg.rx_gain_db, 0, 71);
     cfg.channel_mask = std::clamp(cfg.channel_mask, 1, 3);
     cfg.display_channel = std::clamp(cfg.display_channel, 0, enabled_channel_count(cfg.channel_mask) - 1);
@@ -286,6 +288,8 @@ void configure_ad9361(m300_ad9361_ctrl& ad9361, const GuiConfig& cfg, bool& cont
 
     const uint32_t sample_rate_hz = static_cast<uint32_t>(std::llround(cfg.sample_rate_msps * 1.0e6));
     const uint64_t center_hz = static_cast<uint64_t>(std::llround(cfg.center_mhz * 1.0e6));
+    const uint32_t bandwidth_hz = static_cast<uint32_t>(std::llround(cfg.bandwidth_mhz * 1.0e6));
+    ad9361.set_bandwidth(bandwidth_hz);
     ad9361.set_sample_rate(sample_rate_hz);
     ad9361.set_rx_freq(center_hz, 1);
     ad9361.set_rx_freq(center_hz, 2);

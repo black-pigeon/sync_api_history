@@ -129,6 +129,22 @@ uint32_t m300_rf_ctrl::get_sample_rate() const
     return _sample_rate;
 }
 
+void m300_rf_ctrl::set_bandwidth(uint32_t bandwidth_hz)
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (_ad9361) {
+        _ad9361->set_bandwidth(bandwidth_hz);
+        _bandwidth = _ad9361->get_bandwidth();
+        _no_os_driver_attached = _ad9361->initialized();
+    }
+}
+
+uint32_t m300_rf_ctrl::get_bandwidth() const
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _ad9361 ? _ad9361->get_bandwidth() : _bandwidth;
+}
+
 void m300_rf_ctrl::set_rx_freq(uint64_t freq_hz, size_t channel)
 {
     (void)channel;

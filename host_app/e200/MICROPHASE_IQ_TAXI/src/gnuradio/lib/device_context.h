@@ -15,6 +15,7 @@ struct device_context {
     using sptr = std::shared_ptr<device_context>;
 
     device_context(std::string device_name, std::string device_addr);
+    bool is_m300() const;
     void ensure_open();
     void configure_common_locked(double sample_rate);
     void configure_rx_locked(double sample_rate, double center_freq, double gain);

@@ -1,4 +1,5 @@
 #include "iqtaxiDevice.hpp"
+#include "src/driver/M300/m300_xdma_impl.hpp"
 
 #include <exception>
 #include <mutex>
@@ -20,6 +21,10 @@ std::vector<double> IQTaxiDevice::listSampleRates( const int direction, const si
 {
     SoapySDR_logf(SOAPY_SDR_DEBUG, "listSampleRates");
 	std::vector<double> options;
+
+    if (_is_m300) {
+        return {61.44e6, 30.72e6, 15.36e6, 7.68e6, 3.84e6, 2.083333e6};
+    }
 
     options.push_back(122.88e6);
     options.push_back(61.44e6);
@@ -77,6 +82,7 @@ void IQTaxiDevice::setSampleRate(int direction, size_t channel, const double rat
 
     try {
         device->setSampleRate(samplerate);
+        _sample_rate_hz.store(static_cast<double>(samplerate));
     } catch (...) {
         const std::exception_ptr sample_rate_error = std::current_exception();
         try {
@@ -103,6 +109,47 @@ double IQTaxiDevice::getSampleRate(int direction, size_t channel){
     SoapySDR_logf(SOAPY_SDR_WARNING, "getSampleRate:%d",sampleRate);
     std::cout << "getSampleRate:" << sampleRate << std::endl;
     return sampleRate;
+}
+
+void IQTaxiDevice::setBandwidth(int direction, size_t channel, double bandwidth)
+{
+    (void)direction;
+    (void)channel;
+    if (!_is_m300) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+    auto m300 = std::dynamic_pointer_cast<M300XdmaImpl>(device);
+    if (!m300) {
+        throw std::runtime_error("M300 bandwidth control is unavailable");
+    }
+    const uint32_t bandwidth_hz = bandwidth <= 0.0 ? 0u :
+        static_cast<uint32_t>(bandwidth);
+    m300->set_bandwidth(bandwidth_hz);
+}
+
+double IQTaxiDevice::getBandwidth(int direction, size_t channel) const
+{
+    (void)direction;
+    (void)channel;
+    if (!_is_m300) {
+        return 0.0;
+    }
+
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+    auto m300 = std::dynamic_pointer_cast<M300XdmaImpl>(device);
+    return m300 ? static_cast<double>(m300->get_bandwidth()) : 0.0;
+}
+
+SoapySDR::RangeList IQTaxiDevice::getBandwidthRange(int direction, size_t channel) const
+{
+    (void)direction;
+    (void)channel;
+    if (!_is_m300) {
+        return {};
+    }
+    return {SoapySDR::Range(200000.0, 56000000.0)};
 }
 
 std::vector<std::string> IQTaxiDevice::listAntennas( const int direction, const size_t channel ) const
@@ -207,11 +254,11 @@ void IQTaxiDevice::setGain(int direction, size_t channel, const std::string &nam
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
     uint32_t value = (uint32_t)value_;
     if (direction== SOAPY_SDR_TX){
-		device->set_tx_atten(value,channel);
+		device->set_tx_atten(value,channel + 1u);
         std::cout << "set Tx attenuation: " << value << std::endl;
 	} else
 	{
-		device->set_rx_gain(value,channel);
+		device->set_rx_gain(value,channel + 1u);
         std::cout << "set Rx gain: " << value << std::endl;
 	}
 }

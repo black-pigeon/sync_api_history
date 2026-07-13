@@ -12,6 +12,22 @@
 
 namespace {
 constexpr auto kSettingsFailureRetryDelay = std::chrono::milliseconds(250);
+constexpr std::size_t kM300PacketsPerWork = 16u;
+constexpr std::size_t kMaxWorkSamples = 65536u;
+
+bool is_m300_device(const std::string& device)
+{
+    return device == "M300" || device == "M300_XDMA" ||
+           device == "FNIC" || device == "FNIC_XDMA";
+}
+
+std::size_t work_samples(const std::string& device, std::size_t packet_samples)
+{
+    if (!is_m300_device(device)) {
+        return packet_samples;
+    }
+    return std::min(kMaxWorkSamples, packet_samples * kM300PacketsPerWork);
+}
 } // namespace
 
 namespace gr {
@@ -50,13 +66,14 @@ tx_sink_impl::tx_sink_impl(const std::string& device,
     , d_device_name(device)
     , d_addr(addr)
     , d_samples_per_packet(std::max<std::size_t>(samples_per_packet, 1u))
+    , d_samples_per_work(work_samples(d_device_name, d_samples_per_packet))
     , d_timed(timed)
     , d_start_delay_ms(start_delay_ms)
     , d_sample_rate(sample_rate)
     , d_center_freq(center_freq)
     , d_attenuation(attenuation)
 {
-    set_output_multiple(static_cast<int>(std::min<std::size_t>(d_samples_per_packet, 32768u)));
+    set_output_multiple(static_cast<int>(d_samples_per_work));
     d_context = acquire_device_context(d_device_name, d_addr);
 }
 
@@ -212,7 +229,7 @@ int tx_sink_impl::work(int noutput_items,
     }
 
     const size_t to_send = std::min<std::size_t>(
-        d_samples_per_packet, static_cast<std::size_t>(noutput_items));
+        d_samples_per_work, static_cast<std::size_t>(noutput_items));
     const void* ptr = in;
     std::vector<const void*> buffs{ptr};
 

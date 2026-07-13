@@ -20,6 +20,9 @@ uhd::rx_streamer::sptr iqtaxi_impl::get_rx_stream(const uhd::stream_args_t& args
     if (args.otw_format.empty())
         args.otw_format = "sc16";
     args.channels = args.channels.empty() ? std::vector<size_t>(1, 0) : args.channels;
+    if (_is_m300 && (args.channels.size() != 1u || args.channels[0] != 0u)) {
+        throw uhd::value_error("M300 UHD RX currently supports channel 0 only");
+    }
 
     std::shared_ptr<iqtaxi_rx_streamer> my_streamer;
     const size_t radio_index =
@@ -31,10 +34,11 @@ uhd::rx_streamer::sptr iqtaxi_impl::get_rx_stream(const uhd::stream_args_t& args
     radio_perifs_t& perif = _radio_perifs[0];
     // calculate packet size
     static const size_t hdr_size = 16;
-    const size_t bpp = _rx_stream_bus->get_xport()->get_recv_frame_size() - hdr_size;
+    const size_t bpp = _is_m300 ? (16384u - hdr_size) :
+        (_rx_stream_bus->get_xport()->get_recv_frame_size() - hdr_size);
     const size_t bpi = convert::get_bytes_per_item(args.otw_format);
     const size_t wire_spp = bpp / bpi;
-    const size_t stream_spp = wire_spp * 12;
+    const size_t stream_spp = _is_m300 ? wire_spp * 16u : wire_spp * 12u;
     size_t spp = unsigned(args.args.cast<double>("spp", wire_spp));
     spp = std::min(wire_spp, spp);
     std::cout << "spp:" << spp << " stream_spp:" << stream_spp << std::endl;
@@ -83,6 +87,9 @@ uhd::tx_streamer::sptr iqtaxi_impl::get_tx_stream(const uhd::stream_args_t& args
     if (args.otw_format.empty())
         args.otw_format = "sc16";
     args.channels = args.channels.empty() ? std::vector<size_t>(1, 0) : args.channels;
+    if (_is_m300 && (args.channels.size() != 1u || args.channels[0] != 0u)) {
+        throw uhd::value_error("M300 UHD TX currently supports channel 0 only");
+    }
 
     UHD_LOGGER_INFO("IQTAXI TX streamer") << (boost::format("get tx streamer."));
 
@@ -96,13 +103,23 @@ uhd::tx_streamer::sptr iqtaxi_impl::get_tx_stream(const uhd::stream_args_t& args
     radio_perifs_t& perif = _radio_perifs[radio_index];
      // calculate packet size
     static const size_t hdr_size = 16;
-    static size_t bpp = _rx_stream_bus->get_xport()->get_send_frame_size() - hdr_size;
-    const size_t spp        = bpp / convert::get_bytes_per_item(args.otw_format);
+    const auto native_tx = iqtaxi_device->get_tx_stream();
+    const size_t bpp = _is_m300 ? (16384u - hdr_size) :
+        (_rx_stream_bus->get_xport()->get_send_frame_size() - hdr_size);
+    const size_t wire_spp = bpp / convert::get_bytes_per_item(args.otw_format);
+    const size_t spp = _is_m300 ? native_tx->get_max_num_samps() : wire_spp;
 
 
     // make the new streamer given the samples per packet
-    if (not my_streamer)
-        my_streamer = std::make_shared<iqtaxi_tx_streamer>(iqtaxi_device->get_tx_stream(), _local_bus, spp, false);
+    if (not my_streamer) {
+        if (_is_m300) {
+            if (auto m300_tx = std::dynamic_pointer_cast<m300_tx_streamer>(native_tx)) {
+                m300_tx->configure(wire_spp, false, 0x01u);
+            }
+        }
+        my_streamer = std::make_shared<iqtaxi_tx_streamer>(
+            native_tx, _local_bus, spp, false, iqtaxi_device, _is_m300);
+    }
     my_streamer->resize(args.channels.size());
 
     UHD_LOGGER_INFO("IQTAXI TX streamer") << (boost::format("get tx streamer."));
