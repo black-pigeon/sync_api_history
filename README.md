@@ -17,8 +17,70 @@ Live 配置的唯一管理者：
 ```text
 /home/wcc/vm_box/codex_sync/
 ├── codex_shared_history.py
+├── fix-codex
 └── README.md
 ```
+
+## VS Code Codex 界面不刷新时一键恢复
+
+`fix-codex` 用于恢复卡在加载、页面空白或内容不再刷新的 VS Code
+Codex 面板。它适用于 Linux 版 VS Code，依赖 Bash、`flock`、`pgrep`/`pkill`、
+`setsid` 以及可用的 `code` 命令。
+
+### 直接运行
+
+先保存正在编辑的文件，在仓库目录执行：
+
+```bash
+./fix-codex
+```
+
+脚本会完整退出 VS Code，将 `~/.config/Code/Service Worker` 原子改名为
+带时间戳的备份，然后重新启动 VS Code。即使从 VS Code 集成终端执行，
+恢复任务也会脱离终端继续运行。它不会修改 Codex 登录态、会话数据库、
+VS Code 设置或工作区文件。执行日志保存在 `~/.cache/fix-codex/`。
+
+如果想在任意目录直接输入 `fix-codex`，可安装到当前用户的命令目录：
+
+```bash
+install -Dm755 ./fix-codex ~/.local/bin/fix-codex
+fix-codex
+```
+
+如果 `~/.local/bin` 不在 `PATH` 中，请重新登录系统，或将它加入 shell 的
+`PATH`。
+
+### 可用选项
+
+```text
+--dry-run      只显示将要执行的操作
+--deep         额外重建 Cache、CachedData 和 GPUCache
+--no-restart   修复完成后不重新启动 VS Code
+-h, --help     显示帮助
+```
+
+如果默认恢复仍无效，可以再执行深度缓存恢复：
+
+```bash
+fix-codex --deep
+```
+
+深度模式还会备份并重建 `Cache`、`CachedData` 和 `GPUCache`，但仍不碰
+Codex 认证和历史。可先用 `fix-codex --dry-run` 预览操作。
+
+### 备份和回滚
+
+脚本不会删除旧缓存，而是在原目录旁边生成类似下面的备份：
+
+```text
+Service Worker.bak-fix-codex-YYYYMMDD-HHMMSS
+```
+
+如需回滚，请先完全退出 VS Code，移走新生成的 `Service Worker`，再将所需备份
+改回 `Service Worker`。深度模式的其他缓存目录也采用相同命名方式。
+
+> 说明：这是本地 UI/缓存恢复工具，不会重装 Codex 扩展，也不会修复账号认证、
+> API 配置或网络故障。
 
 ## 依赖
 

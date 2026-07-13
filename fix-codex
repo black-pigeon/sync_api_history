@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Recover a VS Code Codex webview that has stopped refreshing.  The public
+# entry point detaches first, because closing VS Code also closes its
+# integrated terminals.
+
+SCRIPT_PATH="$(readlink -f "${BASH_SOURCE[0]}")"
+DRY_RUN=0
+DEEP=0
+NO_RESTART=0
+WORKER=0
+
+usage() {
+    cat <<'EOF'
+用法: fix-codex [--dry-run] [--deep] [--no-restart]
+
+默认操作：
+  1. 完整退出当前用户的 VS Code
+  2. 将 Service Worker 缓存改名备份（不删除）
+  3. 重新启动 VS Code
+
+选项：
+  --dry-run      只显示将执行的操作
+  --deep         同时重建 Cache、CachedData 和 GPUCache
+  --no-restart   修复后不启动 VS Code
+  -h, --help     显示帮助
+
+不会修改 ~/.codex/auth.json、Codex 会话数据库、VS Code 设置或工作区文件。
+EOF
+}
+
+while (($#)); do
+    case "$1" in
+        --dry-run) DRY_RUN=1 ;;
+        --deep) DEEP=1 ;;
+        --no-restart) NO_RESTART=1 ;;
+        --worker) WORKER=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) printf '未知参数: %s\n' "$1" >&2; usage >&2; exit 2 ;;
+    esac
+    shift
+done
+
+if [[ ${EUID} -eq 0 ]]; then
+    printf '请用普通用户运行，不要使用 sudo。\n' >&2
+    exit 1
+fi
+
+CODE_BIN="${VSCODE_CODE_BIN:-}"
+if [[ -z "$CODE_BIN" ]]; then
+    for candidate in code code-insiders codium; do
+        if command -v "$candidate" >/dev/null 2>&1; then
+            CODE_BIN="$candidate"
+            break
+        fi
+    done
+fi
+if [[ -z "$CODE_BIN" ]]; then
+    printf '找不到 code、code-insiders 或 codium 命令。\n' >&2
+    exit 1
+fi
+
+case "$(basename "$CODE_BIN")" in
+    code-insiders) DEFAULT_DATA_DIR="${HOME}/.config/Code - Insiders" ;;
+    codium) DEFAULT_DATA_DIR="${HOME}/.config/VSCodium" ;;
+    *) DEFAULT_DATA_DIR="${HOME}/.config/Code" ;;
+esac
+DATA_DIR="${VSCODE_USER_DATA_DIR:-$DEFAULT_DATA_DIR}"
+LOG_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/fix-codex"
+STAMP="$(date +%Y%m%d-%H%M%S)"
+LOG_FILE="${LOG_DIR}/recover-${STAMP}.log"
+
+if ((DRY_RUN)); then
+    printf 'VS Code 命令: %s\n用户数据目录: %s\n' "$CODE_BIN" "$DATA_DIR"
+    printf '[预演] 完整退出 VS Code\n'
+    printf '[预演] 备份: %s\n' "$DATA_DIR/Service Worker"
+    if ((DEEP)); then
+        printf '[预演] 额外备份: %s\n' "$DATA_DIR/Cache, $DATA_DIR/CachedData, $DATA_DIR/GPUCache"
+    fi
+    ((NO_RESTART)) || printf '[预演] 重新启动: %s\n' "$CODE_BIN"
+    exit 0
+fi
+
+if ((!WORKER)); then
+    mkdir -p "$LOG_DIR"
+    worker_args=(--worker)
+    ((DEEP)) && worker_args+=(--deep)
+    ((NO_RESTART)) && worker_args+=(--no-restart)
+
+    # setsid keeps the recovery alive after VS Code closes this terminal.
+    nohup setsid "$SCRIPT_PATH" "${worker_args[@]}" >"$LOG_FILE" 2>&1 </dev/null &
+    printf '恢复任务已启动；约 10 秒后会重新打开 VS Code。\n'
+    printf '日志: %s\n' "$LOG_FILE"
+    printf '请先保存文件；VS Code 将在 2 秒后退出。\n'
+    exit 0
+fi
+
+mkdir -p "$LOG_DIR"
+exec 9>"${LOG_DIR}/recover.lock"
+if ! flock -n 9; then
+    printf '已有一个恢复任务正在运行。\n'
+    exit 1
+fi
+
+log() { printf '[%(%F %T)T] %s\n' -1 "$*"; }
+
+backup_cache() {
+    local source="$1"
+    if [[ ! -e "$source" ]]; then
+        log "跳过（不存在）: $source"
+        return
+    fi
+
+    local destination="${source}.bak-fix-codex-${STAMP}"
+    local suffix=0
+    while [[ -e "$destination" ]]; do
+        ((suffix += 1))
+        destination="${source}.bak-fix-codex-${STAMP}-${suffix}"
+    done
+    mv -- "$source" "$destination"
+    log "已备份: $source -> $destination"
+}
+
+sleep 2
+log "开始恢复；用户数据目录: $DATA_DIR"
+
+# Ask VS Code to quit cleanly first so hot-exit can preserve dirty editors.
+"$CODE_BIN" --command workbench.action.quit >/dev/null 2>&1 || true
+
+process_name="$(basename "$CODE_BIN")"
+for _ in {1..20}; do
+    pgrep -u "$UID" -x "$process_name" >/dev/null 2>&1 || break
+    sleep 0.25
+done
+
+if pgrep -u "$UID" -x "$process_name" >/dev/null 2>&1; then
+    log "正常退出超时，发送 TERM"
+    pkill -TERM -u "$UID" -x "$process_name" 2>/dev/null || true
+    sleep 2
+fi
+if pgrep -u "$UID" -x "$process_name" >/dev/null 2>&1; then
+    log "仍有残留进程，发送 KILL"
+    pkill -KILL -u "$UID" -x "$process_name" 2>/dev/null || true
+    sleep 1
+fi
+
+backup_cache "$DATA_DIR/Service Worker"
+if ((DEEP)); then
+    backup_cache "$DATA_DIR/Cache"
+    backup_cache "$DATA_DIR/CachedData"
+    backup_cache "$DATA_DIR/GPUCache"
+fi
+
+if ((NO_RESTART)); then
+    log "恢复完成；按要求未重新启动 VS Code"
+else
+    log "正在重新启动 VS Code"
+    nohup setsid "$CODE_BIN" >/dev/null 2>&1 </dev/null &
+    log "恢复完成"
+fi
