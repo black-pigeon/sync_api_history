@@ -90,6 +90,9 @@
 		output [C_M_AXI_DATA_WIDTH-1:0] 	fifo_post_din,
 		input [FIFO_POST_WR_DATA_COUNT_WIDTH-1:0] 		fifo_post_wr_count,
 		output reg  [31:0]					buffer_used,
+		input wire                             flush_request,
+		output wire                            core_idle,
+		output wire [15:0]                     debug_status,
 		// User ports ends
 		// Do not modify the ports beyond this line
 
@@ -226,6 +229,11 @@
 	localparam addr_width = log2_ram_size_addr;		// maximum fifo addr width
 	localparam ptr_width = log2_ram_size_addr + 1;	// maximum fifo ptr width
 	localparam burst_in_bytes = C_M_AXI_BURST_LEN * C_M_AXI_DATA_WIDTH/8; //axi burst in bytes
+	// A write address commits us to a complete AXI burst.  Never start one
+	// unless the pre FIFO already contains every beat, even if the caller
+	// supplied a smaller tuning threshold.
+	localparam integer effective_fifo_pre_threshold =
+		(fifo_pre_threshold < C_M_AXI_BURST_LEN) ? C_M_AXI_BURST_LEN : fifo_pre_threshold;
 
 	// C_TRANSACTIONS_NUM is the width of the index counter for 
 	// number of write or read transaction.
@@ -246,6 +254,7 @@
 	wire  	axi_wlast;
 	reg  	axi_wvalid;
 	reg  	axi_bready;
+	reg     write_response_pending;
 	reg [C_M_AXI_ADDR_WIDTH-1 : 0] 	axi_araddr;
 	reg  	axi_arvalid;
 	reg  	axi_rready;
@@ -309,7 +318,9 @@
 	assign M_AXI_WSTRB	= {(C_M_AXI_DATA_WIDTH/8){1'b1}};
 	assign M_AXI_WLAST	= axi_wlast;
 	assign M_AXI_WUSER	= 'b0;
-	assign M_AXI_WVALID	= axi_wvalid;
+	// AXI allows bubbles within a burst.  Suppress WVALID if the pre FIFO is
+	// unexpectedly empty so that an underflow can never be accepted by DDR.
+	assign M_AXI_WVALID	= axi_wvalid & (~fifo_pre_empty);
 	//Write Response (B)
 	assign M_AXI_BREADY	= axi_bready;
 	//Read Address (AR)
@@ -339,6 +350,22 @@
 	assign fifo_pre_rd_en = bypass_mode ? b_fifo_pre_rd_en : n_fifo_pre_rd_en;
 	assign fifo_post_din = bypass_mode ? b_fifo_post_din : n_fifo_post_din;
 	assign fifo_post_wr_en = bypass_mode ? b_fifo_post_wr_en : n_fifo_post_wr_en;
+	assign core_idle = (~axi_awvalid) & (~axi_wvalid) & (~axi_wr_work_on) &
+		(~axi_arvalid) & (~axi_rready) & (~axi_rd_work_on) &
+		(~wr_burst_start) & (~rd_burst_start) &
+		(~write_response_pending) & (~M_AXI_BVALID) & (~axi_bready) &
+		(~M_AXI_RVALID);
+	// [15:0] = bypass, empty, full, write-start, write-active,
+	// write-response-pending, read-start, read-active, AW-active,
+	// W-burst-active, AR-active, R-ready, pre-empty, post-full,
+	// flush-request, core-idle.
+	assign debug_status = {
+		bypass_mode, deep_fifo_empty, deep_fifo_full,
+		wr_burst_start, axi_wr_work_on, write_response_pending,
+		rd_burst_start, axi_rd_work_on, axi_awvalid, axi_wvalid,
+		axi_arvalid, axi_rready, fifo_pre_empty, fifo_post_full,
+		flush_request, core_idle
+	};
 
 
 	//----------------bypass_mode------------------
@@ -347,11 +374,11 @@
 			bypass_mode <= 1'b1;
 		end
 		// pre fifo is above threshold and the deep_fifo is now totally empty
-		else if ((fifo_pre_rd_count < fifo_pre_threshold) && (deep_fifo_empty == 1'b1) && (axi_rlast_neg_pls == 1'b1)) begin
+		else if ((fifo_pre_rd_count < effective_fifo_pre_threshold) && (deep_fifo_empty == 1'b1) && (axi_rlast_neg_pls == 1'b1)) begin
 			bypass_mode <= 1'b1;
 		end
 		// pre fifo is under the threshold
-		else if (fifo_pre_rd_count >= fifo_pre_threshold) begin
+		else if (fifo_pre_rd_count >= effective_fifo_pre_threshold) begin
 			bypass_mode <=  1'b0;
 		end
 	end
@@ -410,7 +437,10 @@
 		end
 		else if (bypass_mode == 1'b0) begin
 			// in non-bypss mode, the deep fifo is not full, the axi bus is not working and  the pre fifo has enough data for bust
-			if ((fifo_pre_rd_count >= fifo_pre_threshold) && (deep_fifo_full == 1'b0) && (axi_wr_work_on == 1'b0)) begin
+			if ((flush_request == 1'b0) &&
+				(fifo_pre_rd_count >= effective_fifo_pre_threshold) &&
+				(deep_fifo_full == 1'b0) && (axi_wr_work_on == 1'b0) &&
+				(write_response_pending == 1'b0)) begin
 				wr_burst_start <= 1'b1;
 			end
 			else begin
@@ -432,7 +462,7 @@
 			if ((axi_wr_work_on == 1'b1) && (end_cnt_wr_burst == 1'b1)) begin
 				axi_wr_work_on <= 1'b0;
 			end
-			else if(wr_burst_start == 1'b1)begin
+			else if ((wr_burst_start == 1'b1) && (flush_request == 1'b0)) begin
 				axi_wr_work_on <= 1'b1;
 			end
 		end
@@ -449,7 +479,8 @@
 		else if ((axi_awvalid == 1'b1) && (M_AXI_AWREADY == 1'b1)) begin
 			axi_awvalid <= 1'b0;
 		end
-		else if ((wr_burst_start==1'b1) && (axi_awvalid == 1'b0) && (axi_wvalid == 1'b0)) begin
+		else if ((flush_request == 1'b0) && (wr_burst_start==1'b1) &&
+			(axi_awvalid == 1'b0) && (axi_wvalid == 1'b0)) begin
 			axi_awvalid <= 1'b1;
 		end                                                                                                                               
 	end
@@ -467,10 +498,11 @@
 		end
 	end
 
-	// read data from pre fifo in bypass mode
-	assign n_fifo_pre_rd_en = axi_wvalid & M_AXI_WREADY;
+	// Consume one pre-FIFO word only when DDR accepts the corresponding beat.
+	assign n_fifo_pre_rd_en = M_AXI_WVALID & M_AXI_WREADY;
 	assign axi_wdata = fifo_pre_dout;
-	assign axi_wlast = end_cnt_wr_burst;
+	assign axi_wlast = M_AXI_WVALID &&
+		(cnt_wr_burst == (C_M_AXI_BURST_LEN - 1'b1));
 
 	//----------------cnt_wr_burst------------------
 	always @(posedge M_AXI_ACLK) begin
@@ -485,8 +517,21 @@
 		end
 	end
 	
-	assign add_cnt_wr_burst = axi_wvalid & M_AXI_WREADY;
+	assign add_cnt_wr_burst = M_AXI_WVALID & M_AXI_WREADY;
 	assign end_cnt_wr_burst = add_cnt_wr_burst && (cnt_wr_burst == (C_M_AXI_BURST_LEN - 1'b1));
+
+	// Keep at most one write response outstanding.  This makes core_idle a
+	// reliable indication that resetting the RX deepfifo cannot abandon a late
+	// B response, with negligible overhead for 256-beat bursts.
+	always @(posedge M_AXI_ACLK) begin
+		if (M_AXI_ARESETN == 1'b0) begin
+			write_response_pending <= 1'b0;
+		end else if (axi_awvalid && M_AXI_AWREADY) begin
+			write_response_pending <= 1'b1;
+		end else if (M_AXI_BVALID && M_AXI_BREADY) begin
+			write_response_pending <= 1'b0;
+		end
+	end
 
 
 
@@ -497,7 +542,9 @@
 		end
 		else if (bypass_mode == 1'b0) begin
 			// the deep fifo is not empty, the post fifo is under the threshold  and the axi read bus is not working
-			if((fifo_post_wr_count <= fifo_post_threshold - 2) && (deep_fifo_empty == 1'b0) && (axi_rd_work_on == 1'b0))begin
+			if ((flush_request == 1'b0) &&
+				(fifo_post_wr_count <= fifo_post_threshold - 2) &&
+				(deep_fifo_empty == 1'b0) && (axi_rd_work_on == 1'b0)) begin
 				rd_burst_start <= 1'b1;
 			end
 			else begin
@@ -519,7 +566,7 @@
 			if ((axi_rd_work_on == 1'b1) && (end_cnt_rd_burst == 1'b1)) begin
 				axi_rd_work_on <= 1'b0;
 			end
-			else if(rd_burst_start == 1'b1)begin
+			else if ((rd_burst_start == 1'b1) && (flush_request == 1'b0)) begin
 				axi_rd_work_on <= 1'b1;
 			end
 		end
@@ -536,7 +583,8 @@
 		else if ((axi_arvalid == 1'b1) && (M_AXI_ARREADY == 1'b1)) begin
 			axi_arvalid <= 1'b0;
 		end
-		else if ((rd_burst_start==1'b1) && (axi_arvalid == 1'b0) && (M_AXI_RVALID== 1'b0)) begin
+		else if ((flush_request == 1'b0) && (rd_burst_start==1'b1) &&
+			(axi_arvalid == 1'b0) && (M_AXI_RVALID== 1'b0)) begin
 			axi_arvalid <= 1'b1;
 		end                                                                                                                               
 	end

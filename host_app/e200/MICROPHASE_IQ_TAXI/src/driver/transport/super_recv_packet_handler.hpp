@@ -45,6 +45,16 @@ struct queued_rx_packet {
     size_t sample_count = 0;
 };
 
+// recv_from_fifo() status bits. A discontinuity is reported on the first
+// returned sample after the gap. The call never joins samples from the two
+// sides of that gap, so callers can treat each non-empty result as one
+// timestamp-contiguous segment.
+enum recv_fifo_status_flags : int {
+    IQTAXI_RX_FIFO_FLAG_NONE = 0,
+    IQTAXI_RX_FIFO_FLAG_DISCONTINUITY_BEFORE = 1 << 0,
+    IQTAXI_RX_FIFO_FLAG_TIMESTAMP_BACKWARDS = 1 << 1,
+};
+
 class recv_packet_streamer : public sdr::api::rx_streamer
 {
 public:
@@ -179,7 +189,7 @@ public:
                 uint32_t sample_format) override
     {
         return recv_with_timeout(
-            buffs, nsamps_per_buff, time_stamp, sample_format, kRxConsumerTimeoutUs);
+            buffs, nsamps_per_buff, time_stamp, sample_format, kRxConsumerTimeoutUs, nullptr, false);
     }
 
     void set_sample_format(uint32_t format){
@@ -197,16 +207,35 @@ public:
         int &flags,
         long long &timeNs,
         const long timeoutUs){
-            (void)flags;
-            const unsigned int timeout_us = (timeoutUs > 0) ? static_cast<unsigned int>(timeoutUs) : kRxConsumerTimeoutUs;
             uint64_t timestamp = 0;
-            const size_t items =
-                recv_with_timeout(ref_vector<void*>(buffs, 1), numElems, timestamp, sample_format, timeout_us);
+            const size_t items = recv_from_fifo_ticks(
+                buffs, numElems, flags, timestamp, timeoutUs);
             if (items > 0) {
                 timeNs = static_cast<int64_t>(
                     (static_cast<long double>(timestamp) * 1e9L) / std::max<size_t>(sample_rate, 1u));
             }
             return items;
+    }
+
+    // Native E200 path for consumers that schedule directly in sample ticks.
+    // This avoids precision loss and int64 overflow in the legacy nanosecond
+    // compatibility output above.
+    size_t recv_from_fifo_ticks(void * const *buffs,
+        const size_t numElems,
+        int &flags,
+        uint64_t &timeTicks,
+        const long timeoutUs){
+            flags = IQTAXI_RX_FIFO_FLAG_NONE;
+            const unsigned int timeout_us = (timeoutUs > 0)
+                                                ? static_cast<unsigned int>(timeoutUs)
+                                                : kRxConsumerTimeoutUs;
+            return recv_with_timeout(ref_vector<void*>(buffs, 1),
+                                     numElems,
+                                     timeTicks,
+                                     sample_format,
+                                     timeout_us,
+                                     &flags,
+                                     true);
     }
 
 
@@ -292,7 +321,9 @@ private:
                              const size_t nsamps_per_buff,
                              uint64_t& time_stamp,
                              uint32_t format,
-                             unsigned int timeout_us)
+                             unsigned int timeout_us,
+                             int* status_flags,
+                             bool stop_at_discontinuity)
     {
         size_t samples_copied = 0;
         bool first_packet = true;
@@ -315,12 +346,34 @@ private:
                     _pending_hdr = packet.hdr;
                     _pending_sample_count = packet.sample_count;
                     _pending_sample_offset = 0;
+
+                    const bool timestamp_gap =
+                        _consumer_have_expected_timestamp &&
+                        _pending_hdr.timestamp != _consumer_expected_timestamp;
+                    if (timestamp_gap && stop_at_discontinuity) {
+                        _pending_discontinuity_before = true;
+                        _pending_timestamp_backwards =
+                            _pending_hdr.timestamp < _consumer_expected_timestamp;
+                        // Finish the continuous prefix now. The packet remains
+                        // pending and becomes the first packet of the next call.
+                        if (samples_copied > 0) {
+                            return samples_copied;
+                        }
+                    }
                 }
 
                 if (first_packet) {
                     first_packet = false;
                     time_stamp = _pending_hdr.timestamp +
                                  (_pending_sample_offset / get_active_channel_count());
+                    if (status_flags != nullptr && _pending_discontinuity_before) {
+                        *status_flags |= IQTAXI_RX_FIFO_FLAG_DISCONTINUITY_BEFORE;
+                        if (_pending_timestamp_backwards) {
+                            *status_flags |= IQTAXI_RX_FIFO_FLAG_TIMESTAMP_BACKWARDS;
+                        }
+                    }
+                    _pending_discontinuity_before = false;
+                    _pending_timestamp_backwards = false;
                 }
 
                 uint32_t* vrt_hdr = _pending_rx_buff->cast<uint32_t*>();
@@ -348,6 +401,10 @@ private:
                 samples_copied += to_copy_samples;
                 samples_left_to_copy -= to_copy_samples;
                 _pending_sample_offset += to_copy_samples;
+                _consumer_have_expected_timestamp = true;
+                _consumer_expected_timestamp =
+                    _pending_hdr.timestamp +
+                    (_pending_sample_offset / get_active_channel_count());
 
                 if (_pending_sample_offset >= _pending_sample_count) {
                     _pending_rx_buff.reset();
@@ -373,6 +430,10 @@ private:
         _pending_rx_buff.reset();
         _pending_sample_offset = 0;
         _pending_sample_count = 0;
+        _pending_discontinuity_before = false;
+        _pending_timestamp_backwards = false;
+        _consumer_have_expected_timestamp = false;
+        _consumer_expected_timestamp = 0;
     }
 
     void stop_rx_worker()
@@ -487,6 +548,10 @@ private:
     managed_recv_buffer::sptr _pending_rx_buff;
     size_t _pending_sample_offset = 0;
     size_t _pending_sample_count = 0;
+    bool _pending_discontinuity_before = false;
+    bool _pending_timestamp_backwards = false;
+    bool _consumer_have_expected_timestamp = false;
+    uint64_t _consumer_expected_timestamp = 0;
     uint32_t buff_size_samples;
     size_t sample_size_bytes = 2;
 

@@ -86,6 +86,9 @@ module deepfifo_module
 	output 	wire 							fifo_post_tlast 	,
 	output 	wire [log2_fifo_words-1:0] 		fifo_post_rd_count	,
 	output 	wire  [31:0]					buffer_used,
+	input   wire                            flush_request,
+	output  wire                            core_idle,
+	output  wire [15:0]                     debug_status,
 
 
 	//----------------user post fifo interface------------------
@@ -361,6 +364,9 @@ module deepfifo_module
 		.fifo_post_din          ( fifo_post_din       ),
 		.fifo_post_wr_count     ( fifo_post_wr_count  ),
 		.buffer_used 			( buffer_used 		  ),
+		.flush_request          ( flush_request       ),
+		.core_idle              ( core_idle           ),
+		.debug_status           ( debug_status        ),
 
 		.M_AXI_ACLK             ( M_AXI_ACLK          ),
 		.M_AXI_ARESETN          ( M_AXI_ARESETN       ),

@@ -453,9 +453,21 @@ module e200_iqtaxi(
     wire                                rx_deepfifo_tlast           ;
     wire                                rx_deepfifo_tready          ;
     wire                                rx_deepfifo_tvalid          ;
+    wire                                rx_deepfifo_input_ready     ;
     wire               [  31: 0]        rx_deepfifo_buffer_used     ;
+    wire               [   8: 0]        rx_deepfifo_pre_wr_count    ;
+    wire               [   8: 0]        rx_deepfifo_post_rd_count   ;
+    wire               [  15: 0]        rx_deepfifo_debug_status    ;
+    wire                                rx_deepfifo_core_idle       ;
+    wire                                rx_deepfifo_clear           ;
+    wire                                rx_deepfifo_local_rst       ;
+    wire                                rx_deepfifo_local_rst_n     ;
+    wire                                rx_deepfifo_session_block   ;
     wire                                rx_uoe_deepfifo_tready      ;
     reg                                 rx_deepfifo_pause           ;
+    reg                                 rx_deepfifo_cleanup_pending ;
+    reg                [   5: 0]        rx_deepfifo_clear_shift     ;
+    reg                [  15: 0]        rx_deepfifo_cleanup_timeout ;
 
     wire               [  63: 0]        iq_frame_rx_tdata           ;
     wire               [   7: 0]        iq_frame_rx_tkeep           ;
@@ -478,8 +490,13 @@ module e200_iqtaxi(
     wire                                get_lastpps_vita_time       ;
     localparam [31:0] DEEPFIFO_PAUSE_HIGH = 32'd3670016;
     localparam [31:0] DEEPFIFO_PAUSE_LOW  = 32'd2097152;
-    localparam [31:0] RX_DEEPFIFO_PAUSE_HIGH = 32'd3670016;
-    localparam [31:0] RX_DEEPFIFO_PAUSE_LOW  = 32'd2097152;
+    // RX deep FIFO uses 64 MiB at 0x1840_0000--0x1C3F_FFFF. Ask the IQ
+    // framer to stop starting packets at 63 MiB, then retain a separate hard
+    // input-pause threshold at 63.5 MiB for in-flight packet/AXI data.
+    localparam integer RX_DEEPFIFO_ADDR_WIDTH = 26;
+    localparam [31:0] RX_DEEPFIFO_PACKET_PAUSE_HIGH = 32'd66060288;
+    localparam [31:0] RX_DEEPFIFO_INPUT_PAUSE_HIGH  = 32'd66584576;
+    localparam [31:0] RX_DEEPFIFO_PAUSE_LOW         = 32'd33554432;
     wire               [  63: 0]        vita_time                   ;
     wire               [  63: 0]        vita_time_last_pps          ;
     wire               [  63: 0]        set_vita_timestamp          ;
@@ -666,6 +683,40 @@ module e200_iqtaxi(
     assign dma_mode = (iq_frame_sor_sel == 2'd1);
     assign rx_path_rst = bus_rst | ~ctrl_axi_dma_rst_n | ~internal_dma_rst_n | (|rx_path_rst_shift);
     assign rx_path_rst_n = bus_rst_n & ctrl_axi_dma_rst_n & internal_dma_rst_n & ~(|rx_path_rst_shift);
+
+    // A stream stop must discard the previous RX session, but AXI-MM must not
+    // be reset in the middle of a burst.  Block new traffic, wait for the
+    // current DDR transaction to finish, then pulse-reset only the RX deepfifo.
+    assign rx_deepfifo_clear = |rx_deepfifo_clear_shift;
+    assign rx_deepfifo_local_rst = rx_path_rst | rx_deepfifo_clear;
+    assign rx_deepfifo_local_rst_n = rx_path_rst_n & ~rx_deepfifo_clear;
+    assign rx_deepfifo_session_block = mode_exit | rx_path_rst |
+                                       rx_deepfifo_cleanup_pending | rx_deepfifo_clear;
+
+    always @(posedge bus_clk) begin
+        if (bus_rst || rx_path_rst) begin
+            rx_deepfifo_cleanup_pending <= 1'b0;
+            rx_deepfifo_clear_shift <= 6'd0;
+            rx_deepfifo_cleanup_timeout <= 16'd0;
+        end else begin
+            if (rx_deepfifo_clear_shift != 6'd0) begin
+                rx_deepfifo_clear_shift <= {1'b0, rx_deepfifo_clear_shift[5:1]};
+            end
+
+            if (mode_exit && !rx_deepfifo_clear) begin
+                rx_deepfifo_cleanup_pending <= 1'b1;
+                rx_deepfifo_cleanup_timeout <= 16'd0;
+            end else if (rx_deepfifo_cleanup_pending) begin
+                if (rx_deepfifo_core_idle || (&rx_deepfifo_cleanup_timeout)) begin
+                    rx_deepfifo_cleanup_pending <= 1'b0;
+                    rx_deepfifo_clear_shift <= 6'h3F;
+                    rx_deepfifo_cleanup_timeout <= 16'd0;
+                end else begin
+                    rx_deepfifo_cleanup_timeout <= rx_deepfifo_cleanup_timeout + 1'b1;
+                end
+            end
+        end
+    end
 
     always @(posedge bus_clk) begin
         if (bus_rst) begin
@@ -942,8 +993,9 @@ module e200_iqtaxi(
     assign rx_iq_tdata = dma_mode ? iq_frame_dma_rx_tdata : iq_frame_rx_tdata;
     assign rx_iq_tlast = dma_mode ? iq_frame_dma_rx_tlast : iq_frame_rx_tlast;
     assign rx_iq_tvalid = dma_mode ? iq_frame_dma_rx_tvalid : iq_frame_rx_tvalid;
+    assign rx_iq_tready = rx_deepfifo_input_ready & ~rx_deepfifo_session_block;
 
-    assign internal_rx_dma_valid = dma_mode & rx_path_rst_n &
+    assign internal_rx_dma_valid = dma_mode & rx_path_rst_n & ~rx_deepfifo_session_block &
                                    rx_deepfifo_tvalid & (internal_rx_hold_count == 5'd0);
     assign internal_rx_dma_ready = internal_rx_tready & (internal_rx_hold_count == 5'd0);
     assign internal_rx_dma_fire = internal_rx_dma_valid & internal_rx_tready;
@@ -965,54 +1017,54 @@ module e200_iqtaxi(
     end
 
     always @(posedge bus_clk) begin
-        if (bus_rst) begin
+        if (bus_rst || rx_path_rst || rx_deepfifo_clear) begin
             rx_deepfifo_pause <= 1'b0;
-        end else if (rx_deepfifo_buffer_used >= RX_DEEPFIFO_PAUSE_HIGH) begin
+        end else if (rx_deepfifo_buffer_used >= RX_DEEPFIFO_PACKET_PAUSE_HIGH) begin
             rx_deepfifo_pause <= 1'b1;
         end else if (rx_deepfifo_buffer_used <= RX_DEEPFIFO_PAUSE_LOW) begin
             rx_deepfifo_pause <= 1'b0;
         end
     end
 
-`ifndef SIMULATION
-    wire [255:0] probe0;
-    assign probe0 = {
-        iq_frame_dma_rx_tdata,             // [255:192] DMA framer output data
-        rx_deepfifo_tdata,                 // [191:128] RX deepfifo output data
-        internal_rx_tdata,                 // [127:64]  AXI DMA S2MM input data
-        rx_deepfifo_buffer_used,           // [63:32]   RX deepfifo DDR usage
-        internal_rx_hold_count,            // [31:27]
-        channel_enable[2:0],               // [26:24]
-        rx_mode,                           // [23:22]
-        rx_mode_strobe,                    // [21]
-        mode_exit,                         // [20]
-        stream_start,                      // [19]
-        capture_one_block,                 // [18]
-        rx_deepfifo_pause,                 // [17]
-        bus_rst_n,                         // [16]
-        bus_rst,                           // [15]
-        rx_path_rst,                       // [14]
-        internal_dma_rst_n,                // [13]
-        dma_mode,                          // [12]
-        iq_frame_dma_rx_tvalid,            // [11]
-        iq_frame_dma_rx_tready,            // [10]
-        iq_frame_dma_rx_tlast,             // [9]
-        rx_iq_tvalid,                      // [8]
-        rx_iq_tready,                      // [7]
-        rx_iq_tlast,                       // [6]
-        rx_deepfifo_tvalid,                // [5]
-        rx_deepfifo_tready,                // [4]
-        rx_deepfifo_tlast,                 // [3]
-        internal_rx_tvalid,                // [2]
-        internal_rx_tready,                // [1]
-        internal_rx_tlast                  // [0]
-    };
+// `ifndef SIMULATION
+//     wire [255:0] probe0;
+//     assign probe0 = {
+//         iq_frame_dma_rx_tdata,             // [255:192] DMA framer output data
+//         rx_deepfifo_tdata,                 // [191:128] RX deepfifo output data
+//         internal_rx_tdata,                 // [127:64]  AXI DMA S2MM input data
+//         rx_deepfifo_buffer_used,           // [63:32]   RX deepfifo DDR usage
+//         internal_rx_hold_count,            // [31:27]
+//         channel_enable[2:0],               // [26:24]
+//         rx_mode,                           // [23:22]
+//         rx_mode_strobe,                    // [21]
+//         mode_exit,                         // [20]
+//         stream_start,                      // [19]
+//         capture_one_block,                 // [18]
+//         rx_deepfifo_pause,                 // [17]
+//         bus_rst_n,                         // [16]
+//         bus_rst,                           // [15]
+//         rx_path_rst,                       // [14]
+//         internal_dma_rst_n,                // [13]
+//         dma_mode,                          // [12]
+//         iq_frame_dma_rx_tvalid,            // [11]
+//         iq_frame_dma_rx_tready,            // [10]
+//         iq_frame_dma_rx_tlast,             // [9]
+//         rx_iq_tvalid,                      // [8]
+//         rx_iq_tready,                      // [7]
+//         rx_iq_tlast,                       // [6]
+//         rx_deepfifo_tvalid,                // [5]
+//         rx_deepfifo_tready,                // [4]
+//         rx_deepfifo_tlast,                 // [3]
+//         internal_rx_tvalid,                // [2]
+//         internal_rx_tready,                // [1]
+//         internal_rx_tlast                  // [0]
+//     };
 
-    ila_0 u_ila_internal_dma_rx (
-        .clk(bus_clk),
-        .probe0(probe0)
-    );
-`endif
+//     ila_0 u_ila_internal_dma_rx (
+//         .clk(bus_clk),
+//         .probe0(probe0)
+//     );
+// `endif
 
     iq_framework_wrapper u_iq_framework_wrapper(
         .radio_clk                          (radio_clk                 ),
@@ -1051,7 +1103,7 @@ module e200_iqtaxi(
         .rx_mode_strobe_b                   (rx_mode_strobe            ),
         .mode_exit_b                        (mode_exit                 ),
         .stream_start_b                     (stream_start              ),
-        .rx_packet_pause_b                  (rx_deepfifo_pause         ),
+        .rx_packet_pause_b                  (rx_deepfifo_pause | rx_deepfifo_session_block),
         .dma_mode_b                         (dma_mode                  ),
         .channel_enable_b                   (channel_enable            ),
         .rx_sample_bytes_b                  (rx_sample_bytes           ),
@@ -1094,7 +1146,7 @@ module e200_iqtaxi(
         .clear                              (1'b0                      ),
         .i_tdata                            ({rx_deepfifo_tdata, fc_tdata}),
         .i_tlast                            ({rx_deepfifo_tlast, fc_tlast}),
-        .i_tvalid                           ({rx_deepfifo_tvalid & ~dma_mode, fc_tvalid}),
+        .i_tvalid                           ({rx_deepfifo_tvalid & ~dma_mode & ~rx_deepfifo_session_block, fc_tvalid}),
         .i_tready                           ({rx_uoe_deepfifo_tready, fc_tready}),
         .o_tdata                            (rx_tdata                  ),
         .o_tlast                            (rx_tlast                  ),
@@ -1130,58 +1182,79 @@ module e200_iqtaxi(
         .fc_tready                          (fc_tready                 ) 
     );
 
-// `ifndef SIMULATION
-//     wire [255:0] probe0;
-//     assign probe0 = {
-//         rx_iq_tdata,                        // [255:192]
-//         rx_deepfifo_tdata,                  // [191:128]
-//         rx_deepfifo_buffer_used,            // [127:96]
-//         m_axi_vfifo_rx_awaddr[15:0],        // [95:80]
-//         m_axi_vfifo_rx_araddr[15:0],        // [79:64]
-//         m_axi_vfifo_rx_awlen,               // [63:56]
-//         m_axi_vfifo_rx_arlen,               // [55:48]
-//         13'd0,                              // [47:35]
-//         rx_mode,                            // [34:33]
-//         bus_rst,                            // [32]
-//         bus_rst_n,                          // [31]
-//         rx_deepfifo_pause,                  // [30]
-//         rx_mode_strobe,                     // [29]
-//         mode_exit,                          // [28]
-//         stream_start,                       // [27]
-//         rx_iq_tvalid,                       // [26]
-//         rx_iq_tready,                       // [25]
-//         rx_iq_tlast,                        // [24]
-//         rx_deepfifo_tvalid,                 // [23]
-//         rx_deepfifo_tready,                 // [22]
-//         rx_deepfifo_tlast,                  // [21]
-//         rx_tvalid,                          // [20]
-//         rx_tready,                          // [19]
-//         rx_tlast,                           // [18]
-//         rx_v2x_tvalid,                      // [17]
-//         rx_v2x_tready,                      // [16]
-//         rx_v2x_tlast,                       // [15]
-//         fc_tvalid,                          // [14]
-//         fc_tready,                          // [13]
-//         fc_tlast,                           // [12]
-//         m_axi_vfifo_rx_awvalid,             // [11]
-//         m_axi_vfifo_rx_awready,             // [10]
-//         m_axi_vfifo_rx_wvalid,              // [9]
-//         m_axi_vfifo_rx_wready,              // [8]
-//         m_axi_vfifo_rx_wlast,               // [7]
-//         m_axi_vfifo_rx_bvalid,              // [6]
-//         m_axi_vfifo_rx_bready,              // [5]
-//         m_axi_vfifo_rx_arvalid,             // [4]
-//         m_axi_vfifo_rx_arready,             // [3]
-//         m_axi_vfifo_rx_rvalid,              // [2]
-//         m_axi_vfifo_rx_rready,              // [1]
-//         m_axi_vfifo_rx_rlast                // [0]
-//     };
+`ifndef SIMULATION
+    // RX stream/deepfifo diagnostic probe.  Capture on rx_deepfifo_pause == 1
+    // after the stream stalls; the mapping keeps all AXI-MM handshakes and
+    // both sides of the AXI-stream path in one bus-clock-domain trace.
+    wire [255:0] probe0;
+    assign probe0 = {
+        rx_deepfifo_tdata,                  // [255:192]
+        rx_deepfifo_buffer_used,            // [191:160]
+        m_axi_vfifo_rx_awaddr,              // [159:128]
+        m_axi_vfifo_rx_araddr,              // [127:96]
+        rx_deepfifo_pre_wr_count,           // [95:87]
+        rx_deepfifo_post_rd_count,          // [86:78]
+        internal_rx_hold_count,             // [77:73]
+        rx_deepfifo_debug_status,           // [72:57]
+        rx_mode,                            // [56:55]
+        channel_enable[2:0],                // [54:52]
+        m_axi_vfifo_rx_bresp,               // [51:50]
+        m_axi_vfifo_rx_rresp,               // [49:48]
+        bus_rst,                            // [47]
+        bus_rst_n,                          // [46]
+        rx_path_rst,                        // [45]
+        rx_path_rst_n,                      // [44]
+        dma_mode,                           // [43]
+        rx_deepfifo_pause,                  // [42]
+        mode_exit,                          // [41]
+        stream_start,                       // [40]
+        rx_mode_strobe,                     // [39]
+        capture_one_block,                  // [38]
+        rx_iq_tvalid,                       // [37]
+        rx_iq_tready,                       // [36]
+        rx_iq_tlast,                        // [35]
+        rx_deepfifo_tvalid,                 // [34]
+        rx_deepfifo_tready,                 // [33]
+        rx_deepfifo_tlast,                  // [32]
+        rx_tvalid,                          // [31]
+        rx_tready,                          // [30]
+        rx_tlast,                           // [29]
+        rx_v2x_tvalid,                      // [28]
+        rx_v2x_tready,                      // [27]
+        rx_v2x_tlast,                       // [26]
+        iq_frame_rx_tvalid,                 // [25]
+        iq_frame_rx_tready,                 // [24]
+        iq_frame_rx_tlast,                  // [23]
+        fc_tvalid,                          // [22]
+        fc_tready,                          // [21]
+        fc_tlast,                           // [20]
+        m_axi_vfifo_rx_awvalid,             // [19]
+        m_axi_vfifo_rx_awready,             // [18]
+        m_axi_vfifo_rx_wvalid,              // [17]
+        m_axi_vfifo_rx_wready,              // [16]
+        m_axi_vfifo_rx_wlast,               // [15]
+        m_axi_vfifo_rx_bvalid,              // [14]
+        m_axi_vfifo_rx_bready,              // [13]
+        m_axi_vfifo_rx_arvalid,             // [12]
+        m_axi_vfifo_rx_arready,             // [11]
+        m_axi_vfifo_rx_rvalid,              // [10]
+        m_axi_vfifo_rx_rready,              // [9]
+        m_axi_vfifo_rx_rlast,               // [8]
+        internal_rx_tvalid,                 // [7]
+        internal_rx_tready,                 // [6]
+        internal_rx_tlast,                  // [5]
+        rx_deepfifo_cleanup_pending,        // [4]
+        rx_deepfifo_clear,                  // [3]
+        rx_deepfifo_session_block,          // [2]
+        rx_uoe_deepfifo_tready,             // [1]
+        eth_rx_rst_n                        // [0]
+    };
 
-//     ila_0 u_ila_uoe_rx_deepfifo (
-//         .clk(bus_clk),
-//         .probe0(probe0)
-//     );
-// `endif
+    ila_0 u_ila_uoe_rx_deepfifo (
+        .clk(bus_clk),
+        .probe0(probe0)
+    );
+`endif
 
 // `ifndef SIMULATION
 //     generate
@@ -1231,7 +1304,7 @@ module e200_iqtaxi(
     deepfifo_module # (
         .log2_ram_size_addr                 (22                        ),
         .log2_fifo_words                    (9                         ),
-        .fifo_pre_threshold                 (128                       ),
+        .fifo_pre_threshold                 (256                       ),
         .fifo_post_threshold                (128                       ),
         .FIFO_DATA_WIDTH                    (64                        ),
         .INPUT_PAUSE_ENABLE                 (0                         ),
@@ -1261,6 +1334,9 @@ module e200_iqtaxi(
         .fifo_post_tlast                    (tx_tlast                  ),
         .fifo_post_rd_count                 (                          ),
         .buffer_used                        (buffer_used               ),
+        .flush_request                      (1'b0                      ),
+        .core_idle                          (                          ),
+        .debug_status                       (                          ),
         .M_AXI_ACLK                         (bus_clk                   ),
         .M_AXI_ARESETN                      (bus_rst_n                 ),
         .M_AXI_AWID                         (m_axi_vfifo_us5_awid      ),
@@ -1308,15 +1384,15 @@ module e200_iqtaxi(
     );
 
     deepfifo_module # (
-        .log2_ram_size_addr                 (22                        ),
+        .log2_ram_size_addr                 (RX_DEEPFIFO_ADDR_WIDTH    ),
         .log2_fifo_words                    (9                         ),
-        .fifo_pre_threshold                 (128                       ),
+        .fifo_pre_threshold                 (256                       ),
         .fifo_post_threshold                (128                       ),
         .FIFO_DATA_WIDTH                    (64                        ),
         .VFIFO_PACKET_TYPE                  (16'h5503                  ),
         .VFIFO_PACKET_SID                   (8'hA0                     ),
         .INPUT_PAUSE_ENABLE                 (1                         ),
-        .INPUT_PAUSE_LEVEL                  (RX_DEEPFIFO_PAUSE_HIGH    ),
+        .INPUT_PAUSE_LEVEL                  (RX_DEEPFIFO_INPUT_PAUSE_HIGH),
         .INPUT_RESUME_LEVEL                 (RX_DEEPFIFO_PAUSE_LOW     ),
         .C_M_AXI_TARGET_SLAVE_BASE_ADDR     (32'h18400000              ),
         .C_M_AXI_BURST_LEN                  (256                       ),
@@ -1331,19 +1407,22 @@ module e200_iqtaxi(
         )
     u_rx_deepfifo_module (
         .fifo_clk                           (bus_clk                   ),
-        .fifo_rst                           (rx_path_rst               ),
-        .fifo_pre_tvalid                    (rx_iq_tvalid              ),
-        .fifo_pre_tready                    (rx_iq_tready              ),
+        .fifo_rst                           (rx_deepfifo_local_rst     ),
+        .fifo_pre_tvalid                    (rx_iq_tvalid & ~rx_deepfifo_session_block),
+        .fifo_pre_tready                    (rx_deepfifo_input_ready   ),
         .fifo_pre_tdata                     (rx_iq_tdata               ),
-        .fifo_pre_wr_count                  (                          ),
+        .fifo_pre_wr_count                  (rx_deepfifo_pre_wr_count  ),
         .fifo_post_tvalid                   (rx_deepfifo_tvalid        ),
-        .fifo_post_tready                   (rx_deepfifo_tready        ),
+        .fifo_post_tready                   (rx_deepfifo_tready & ~rx_deepfifo_session_block),
         .fifo_post_tdata                    (rx_deepfifo_tdata         ),
         .fifo_post_tlast                    (rx_deepfifo_tlast         ),
-        .fifo_post_rd_count                 (                          ),
+        .fifo_post_rd_count                 (rx_deepfifo_post_rd_count ),
         .buffer_used                        (rx_deepfifo_buffer_used   ),
+        .flush_request                      (rx_deepfifo_session_block ),
+        .core_idle                          (rx_deepfifo_core_idle     ),
+        .debug_status                       (rx_deepfifo_debug_status  ),
         .M_AXI_ACLK                         (bus_clk                   ),
-        .M_AXI_ARESETN                      (rx_path_rst_n             ),
+        .M_AXI_ARESETN                      (rx_deepfifo_local_rst_n   ),
         .M_AXI_AWID                         (                          ),
         .M_AXI_AWADDR                       (m_axi_vfifo_rx_awaddr     ),
         .M_AXI_AWLEN                        (m_axi_vfifo_rx_awlen      ),
