@@ -463,6 +463,7 @@ module e200_iqtaxi(
     wire                                rx_deepfifo_local_rst       ;
     wire                                rx_deepfifo_local_rst_n     ;
     wire                                rx_deepfifo_session_block   ;
+    wire                                rx_deepfifo_clear_req       ;
     wire                                rx_uoe_deepfifo_tready      ;
     reg                                 rx_deepfifo_pause           ;
     reg                                 rx_deepfifo_cleanup_pending ;
@@ -490,13 +491,18 @@ module e200_iqtaxi(
     wire                                get_lastpps_vita_time       ;
     localparam [31:0] DEEPFIFO_PAUSE_HIGH = 32'd3670016;
     localparam [31:0] DEEPFIFO_PAUSE_LOW  = 32'd2097152;
-    // RX deep FIFO uses 64 MiB at 0x1840_0000--0x1C3F_FFFF. Ask the IQ
-    // framer to stop starting packets at 63 MiB, then retain a separate hard
-    // input-pause threshold at 63.5 MiB for in-flight packet/AXI data.
-    localparam integer RX_DEEPFIFO_ADDR_WIDTH = 26;
-    localparam [31:0] RX_DEEPFIFO_PACKET_PAUSE_HIGH = 32'd66060288;
-    localparam [31:0] RX_DEEPFIFO_INPUT_PAUSE_HIGH  = 32'd66584576;
-    localparam [31:0] RX_DEEPFIFO_PAUSE_LOW         = 32'd33554432;
+    // Linux owns 0x0000_0000--0x0FFF_FFFF.  UOE and record/replay are
+    // mutually exclusive and may reuse the upper 256 MiB.  Within UOE, TX and
+    // RX are simultaneous, so they retain non-overlapping regions.
+    localparam [31:0] RECORD_REPLAY_DDR_BASE = 32'h1000_0000;
+    localparam [31:0] TX_DEEPFIFO_DDR_BASE   = 32'h1000_0000;
+    localparam [31:0] TX_DEEPFIFO_SIZE_BYTES = 32'h0040_0000; // 4 MiB
+    localparam [31:0] RX_DEEPFIFO_DDR_BASE   = 32'h1040_0000;
+    localparam [31:0] RX_DEEPFIFO_SIZE_BYTES = 32'h0C00_0000; // 192 MiB
+    localparam integer RX_DEEPFIFO_ADDR_WIDTH = 28;
+    localparam [31:0] RX_DEEPFIFO_PACKET_PAUSE_HIGH = 32'h0BF0_0000; // 191 MiB
+    localparam [31:0] RX_DEEPFIFO_INPUT_PAUSE_HIGH  = 32'h0BF8_0000; // 191.5 MiB
+    localparam [31:0] RX_DEEPFIFO_PAUSE_LOW         = 32'h0600_0000; // 96 MiB
     wire               [  63: 0]        vita_time                   ;
     wire               [  63: 0]        vita_time_last_pps          ;
     wire               [  63: 0]        set_vita_timestamp          ;
@@ -631,6 +637,7 @@ module e200_iqtaxi(
         .rx_mode_strobe                     (rx_mode_strobe            ),
         .mode_exit                          (mode_exit                 ),
         .stream_start                       (stream_start              ),
+        .rx_deepfifo_clear_req              (rx_deepfifo_clear_req      ),
         .channel_enable                     (channel_enable            ),
         .dma_s2mm_pkt_per_burst             (dma_s2mm_pkt_per_burst    ),
         .axi_dma_rst_n                      (ctrl_axi_dma_rst_n       ),
@@ -691,6 +698,7 @@ module e200_iqtaxi(
     assign rx_deepfifo_local_rst = rx_path_rst | rx_deepfifo_clear;
     assign rx_deepfifo_local_rst_n = rx_path_rst_n & ~rx_deepfifo_clear;
     assign rx_deepfifo_session_block = mode_exit | rx_path_rst |
+                                       rx_deepfifo_clear_req |
                                        rx_deepfifo_cleanup_pending | rx_deepfifo_clear;
 
     always @(posedge bus_clk) begin
@@ -703,7 +711,7 @@ module e200_iqtaxi(
                 rx_deepfifo_clear_shift <= {1'b0, rx_deepfifo_clear_shift[5:1]};
             end
 
-            if (mode_exit && !rx_deepfifo_clear) begin
+            if ((mode_exit || rx_deepfifo_clear_req) && !rx_deepfifo_clear) begin
                 rx_deepfifo_cleanup_pending <= 1'b1;
                 rx_deepfifo_cleanup_timeout <= 16'd0;
             end else if (rx_deepfifo_cleanup_pending) begin
@@ -798,7 +806,7 @@ module e200_iqtaxi(
     assign ch0_dac_ready = dac_valid_i0;
 
     axi_sample_buffer_v1_0 #(
-        .C_M00_AXI_TARGET_SLAVE_BASE_ADDR   ( 32'h10000000                ),
+        .C_M00_AXI_TARGET_SLAVE_BASE_ADDR   ( RECORD_REPLAY_DDR_BASE      ),
         .C_M00_AXI_BURST_LEN                ( 256                          ),
         .C_M00_AXI_ID_WIDTH                 ( 3                           ),
         .C_M00_AXI_ADDR_WIDTH               ( 32                          ),
@@ -911,7 +919,7 @@ module e200_iqtaxi(
 // `endif
 
     axi_replay_sample_v1_0 #(
-        .C_M00_AXI_TARGET_SLAVE_BASE_ADDR   ( 32'h10000000                ),
+        .C_M00_AXI_TARGET_SLAVE_BASE_ADDR   ( RECORD_REPLAY_DDR_BASE      ),
         .C_M00_AXI_BURST_LEN                ( 256                          ),
         .C_M00_AXI_ID_WIDTH                 ( 3                           ),
         .C_M00_AXI_ADDR_WIDTH               ( 32                          ),
@@ -1303,6 +1311,7 @@ module e200_iqtaxi(
     //====================================================
     deepfifo_module # (
         .log2_ram_size_addr                 (22                        ),
+        .RAM_SIZE_BYTES                     (TX_DEEPFIFO_SIZE_BYTES    ),
         .log2_fifo_words                    (9                         ),
         .fifo_pre_threshold                 (256                       ),
         .fifo_post_threshold                (128                       ),
@@ -1310,7 +1319,7 @@ module e200_iqtaxi(
         .INPUT_PAUSE_ENABLE                 (0                         ),
         .INPUT_PAUSE_LEVEL                  (DEEPFIFO_PAUSE_HIGH       ),
         .INPUT_RESUME_LEVEL                 (DEEPFIFO_PAUSE_LOW        ),
-        .C_M_AXI_TARGET_SLAVE_BASE_ADDR     (32'h18000000              ),
+        .C_M_AXI_TARGET_SLAVE_BASE_ADDR     (TX_DEEPFIFO_DDR_BASE      ),
         .C_M_AXI_BURST_LEN                  (256                        ),
         .C_M_AXI_ID_WIDTH                   (4                         ),
         .C_M_AXI_ADDR_WIDTH                 (32                        ),
@@ -1385,6 +1394,7 @@ module e200_iqtaxi(
 
     deepfifo_module # (
         .log2_ram_size_addr                 (RX_DEEPFIFO_ADDR_WIDTH    ),
+        .RAM_SIZE_BYTES                     (RX_DEEPFIFO_SIZE_BYTES    ),
         .log2_fifo_words                    (9                         ),
         .fifo_pre_threshold                 (256                       ),
         .fifo_post_threshold                (128                       ),
@@ -1394,7 +1404,7 @@ module e200_iqtaxi(
         .INPUT_PAUSE_ENABLE                 (1                         ),
         .INPUT_PAUSE_LEVEL                  (RX_DEEPFIFO_INPUT_PAUSE_HIGH),
         .INPUT_RESUME_LEVEL                 (RX_DEEPFIFO_PAUSE_LOW     ),
-        .C_M_AXI_TARGET_SLAVE_BASE_ADDR     (32'h18400000              ),
+        .C_M_AXI_TARGET_SLAVE_BASE_ADDR     (RX_DEEPFIFO_DDR_BASE      ),
         .C_M_AXI_BURST_LEN                  (256                       ),
         .C_M_AXI_ID_WIDTH                   (1                         ),
         .C_M_AXI_ADDR_WIDTH                 (32                        ),

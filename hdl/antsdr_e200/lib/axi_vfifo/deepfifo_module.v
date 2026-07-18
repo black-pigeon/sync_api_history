@@ -48,6 +48,7 @@
 module deepfifo_module
 #(
 	parameter log2_ram_size_addr = 26,
+	parameter [31:0] RAM_SIZE_BYTES = (32'd1 << log2_ram_size_addr),
 	parameter log2_fifo_words = 9,
 	parameter fifo_pre_threshold = 128,
 	parameter fifo_post_threshold = 128,
@@ -340,6 +341,7 @@ module deepfifo_module
 
 	deep_fifo_core #(
 		.log2_ram_size_addr(log2_ram_size_addr),
+		.RAM_SIZE_BYTES(RAM_SIZE_BYTES),
 		.FIFO_POST_WR_DATA_COUNT_WIDTH(FIFO_POST_WR_DATA_COUNT_WIDTH),
 		.fifo_pre_threshold(fifo_pre_threshold),	
 		.fifo_post_threshold(fifo_post_threshold),	

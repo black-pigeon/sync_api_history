@@ -33,6 +33,10 @@
     output reg                          rx_mode_strobe             ,
     output reg                          mode_exit                  ,
     output reg                          stream_start               ,
+    // One-shot request used by software when changing RX LO frequency.
+    // This is intentionally separate from mode_exit so a retune does not
+    // terminate the IQ stream state machine.
+    output reg                          rx_deepfifo_clear_req       ,
     output wire          [   7: 0]      channel_enable             ,
     output wire          [  15: 0]      dma_s2mm_pkt_per_burst     ,
     output wire          [  31: 0]      tx_samples_per_packet      ,
@@ -49,7 +53,7 @@
     output wire                         axi_dma_rst_n  ,
     output wire          [  31: 0]      dma_rx_bytes_len,
     output wire                         dma_rx_start   ,
-    output wire          [   1: 0]      iq_frame_sor_sel,//0：eth �?：dma
+    output wire          [   1: 0]      iq_frame_sor_sel,// 0: eth, 1: dma
     output wire          [  31: 0]      replay_len,
     output wire                         replay_start,
     output wire                         replay_stop,
@@ -165,6 +169,7 @@
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg68;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg69;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg70;
+	// Register 73 is a write-only command strobe (no backing storage).
 	wire	 slv_reg_rden;
 	wire	 slv_reg_wren;
 	wire [OPT_MEM_ADDR_BITS:0] write_reg_index;
@@ -942,7 +947,8 @@
 
  
 	localparam	STROBE_MAX_CNT = 1000;
-	//为了能够使得radio clock在十分低速的情况下，依然可以正常地响应单个strobe信号�?	// 我们需要将单周期的strobe信号延长足够长的时间，再radio clock时钟域，可以来检测这些信号的上升�?
+	// Stretch control strobes so that the radio-clock domain can observe them
+	// even when it is running substantially slower than the AXI clock.
 	reg [15:0] cnt_get_current_vita_time;
 	reg [15:0] cnt_get_lastpps_vita_time;  
 	reg [15:0] cnt_time_mode_strobe;
@@ -951,6 +957,18 @@
 	reg [15:0] cnt_rx_mode_strobe;
 	reg [15:0] cnt_mode_exit;
 	reg [15:0] cnt_stream_start;
+
+	// RX deepfifo clear request.  A write to register 73 produces a single
+	// AXI-clock pulse; the top level then waits for any outstanding AXI-MM
+	// transaction to become idle before resetting the deepfifo.
+	always @( posedge S_AXI_ACLK ) begin
+		if ( S_AXI_ARESETN == 1'b0 ) begin
+			rx_deepfifo_clear_req <= 1'b0;
+		end else begin
+			rx_deepfifo_clear_req <= slv_reg_wren &&
+				(axi_awaddr[ADDR_LSB+OPT_MEM_ADDR_BITS:ADDR_LSB] == 7'h49);
+		end
+	end
 		
 	// get_current_vita_time
 	always @( posedge S_AXI_ACLK )begin

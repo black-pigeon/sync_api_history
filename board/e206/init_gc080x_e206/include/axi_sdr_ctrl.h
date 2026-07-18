@@ -80,6 +80,7 @@
 #define AXI_SDR_CTRL_S00_AXI_SLV_REG70_OFFSET 280
 #define AXI_SDR_CTRL_S00_AXI_SLV_REG71_OFFSET 284
 #define AXI_SDR_CTRL_S00_AXI_SLV_REG72_OFFSET 288
+#define AXI_SDR_CTRL_S00_AXI_SLV_REG73_OFFSET 292
 
 #define GET_VITA_TIME_STROBE AXI_SDR_CTRL_S00_AXI_SLV_REG0_OFFSET
 #define GET_VITA_TIME_LAST_PPS_STROBE AXI_SDR_CTRL_S00_AXI_SLV_REG2_OFFSET
@@ -152,6 +153,8 @@
 #define SET_CAPTURE_START AXI_SDR_CTRL_S00_AXI_SLV_REG70_OFFSET
 #define GET_DMA_IS_READY AXI_SDR_CTRL_S00_AXI_SLV_REG71_OFFSET
 #define GET_TRANSFERED_LEN_SAMP AXI_SDR_CTRL_S00_AXI_SLV_REG72_OFFSET
+/* Write-only pulse: discard samples retained by the RX DDR deepfifo. */
+#define SET_RX_DEEPFIFO_CLEAR AXI_SDR_CTRL_S00_AXI_SLV_REG73_OFFSET
 
 #define SET_SAMP_RATE_CHOISE SET_HB_CHAIN_SEL
 #define SET_TEST_LOOPBACK_OR_NORMAL SET_DMA_MODE
@@ -195,6 +198,7 @@ int axi_sdr_ctrl_set_packet_capture_start(axi_sdr_ctrl *device, uint32_t val);
 int axi_sdr_ctrl_set_sync_rx_timestamps(axi_sdr_ctrl *device, uint64_t val);
 int axi_sdr_ctrl_set_rx_mode(axi_sdr_ctrl *device, uint32_t val);
 int axi_sdr_ctrl_set_rx_mode_exit(axi_sdr_ctrl *device, uint32_t val);
+int axi_sdr_ctrl_clear_rx_deepfifo(axi_sdr_ctrl *device);
 int axi_sdr_ctrl_set_rx_stream_start(axi_sdr_ctrl *device, uint32_t val);
 int axi_sdr_ctrl_set_channel_enable(axi_sdr_ctrl *device, uint32_t val);
 int axi_sdr_ctrl_set_dma_s2mm_pkt_per_burst(axi_sdr_ctrl *device, uint32_t val);

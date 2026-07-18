@@ -832,8 +832,12 @@ static int set_rx_freq(server_state_t *state, uint64_t flo_hz)
 {
 	int ret = e200_rf_set_rx_lo(state->rf, flo_hz);
 
-	if (ret == 0)
+	if (ret == 0) {
 		state_sync_rx_lo(state, flo_hz);
+		/* The LO has now been changed successfully.  Discard samples captured
+		 * at the previous frequency from the FPGA RX DDR deepfifo. */
+		axi_sdr_ctrl_clear_rx_deepfifo(state->sdr_ctrl);
+	}
 	return ret;
 }
 

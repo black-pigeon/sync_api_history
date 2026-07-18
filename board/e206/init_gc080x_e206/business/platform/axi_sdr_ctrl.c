@@ -268,6 +268,14 @@ int axi_sdr_ctrl_set_rx_mode_exit(axi_sdr_ctrl *device, uint32_t val)
     return 0;
 }
 
+int axi_sdr_ctrl_clear_rx_deepfifo(axi_sdr_ctrl *device)
+{
+    /* Register 73 is write-only; the AXI slave turns each write into a
+     * one-cycle request consumed by the RX deepfifo cleanup logic. */
+    axi_sdr_ctrl_poke(device, SET_RX_DEEPFIFO_CLEAR, 1u);
+    return 0;
+}
+
 int axi_sdr_ctrl_set_rx_stream_start(axi_sdr_ctrl *device, uint32_t val)
 {
     axi_sdr_ctrl_poke(device, SET_RX_STREAM_START, 1);

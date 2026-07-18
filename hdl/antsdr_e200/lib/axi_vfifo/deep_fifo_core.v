@@ -51,6 +51,7 @@
 	(
 		// Users to add parameters here
 		parameter log2_ram_size_addr = 26,
+		parameter [31:0] RAM_SIZE_BYTES = (32'd1 << log2_ram_size_addr),
 		parameter FIFO_POST_WR_DATA_COUNT_WIDTH = 9,
 		parameter fifo_pre_threshold = 128,	
 		parameter fifo_post_threshold = 256,
@@ -226,8 +227,6 @@
 	//====================================================
 	//parameter define
 	//====================================================
-	localparam addr_width = log2_ram_size_addr;		// maximum fifo addr width
-	localparam ptr_width = log2_ram_size_addr + 1;	// maximum fifo ptr width
 	localparam burst_in_bytes = C_M_AXI_BURST_LEN * C_M_AXI_DATA_WIDTH/8; //axi burst in bytes
 	// A write address commits us to a complete AXI burst.  Never start one
 	// unless the pre FIFO already contains every beat, even if the caller
@@ -261,14 +260,10 @@
 
 	reg  						bypass_mode			;
 
-	reg [ptr_width-1 : 0] 		wr_ram_ptr			;
-	wire[addr_width-1: 0]		wr_ram_addr 		;
-	wire   						wr_ram_overflow		;
-	reg [ptr_width-1 : 0] 		rd_ram_ptr			;
-	wire[addr_width-1: 0]		rd_ram_addr 		;
-	wire  						rd_ram_overflow		;
-	reg   						deep_fifo_empty		;
-	reg  						deep_fifo_full		;
+	reg [C_M_AXI_ADDR_WIDTH-1:0]	wr_ram_addr 		;
+	reg [C_M_AXI_ADDR_WIDTH-1:0]	rd_ram_addr 		;
+	wire  						deep_fifo_empty		;
+	wire 						deep_fifo_full		;
 
 	reg  						b_fifo_pre_rd_en	;// pre fifo read enable in bypass mode
 	reg 						b_fifo_post_wr_en	;// post fifo write enable in bypass mode
@@ -621,59 +616,47 @@
 	assign n_fifo_post_wr_en = M_AXI_RVALID & axi_rready;
 	assign n_fifo_post_din = M_AXI_RDATA;
 
-	//----------------wr_ram_ptr------------------
+	// The DDR ring size is explicit rather than inferred from an address bit.
+	// This permits non-power-of-two regions such as 192 MiB.  RAM_SIZE_BYTES
+	// must be an integer multiple of burst_in_bytes.
+	//----------------wr_ram_addr------------------
 	always @(posedge M_AXI_ACLK ) begin
 		if (M_AXI_ARESETN==1'b0) begin
-			wr_ram_ptr <= 'd0;
+			wr_ram_addr <= 'd0;
 		end
 		else if (end_cnt_wr_burst == 1'b1) begin
-			wr_ram_ptr <= wr_ram_ptr + burst_in_bytes;
+			if (wr_ram_addr >= (RAM_SIZE_BYTES - burst_in_bytes))
+				wr_ram_addr <= 'd0;
+			else
+				wr_ram_addr <= wr_ram_addr + burst_in_bytes;
 		end
 	end
 
-	//----------------rd_ram_ptr------------------
+	//----------------rd_ram_addr------------------
 	always @(posedge M_AXI_ACLK ) begin
 		if (M_AXI_ARESETN==1'b0) begin
-			rd_ram_ptr <= 'd0;
+			rd_ram_addr <= 'd0;
 		end
 		else if (end_cnt_rd_burst == 1'b1) begin
-			rd_ram_ptr <= rd_ram_ptr + burst_in_bytes;
+			if (rd_ram_addr >= (RAM_SIZE_BYTES - burst_in_bytes))
+				rd_ram_addr <= 'd0;
+			else
+				rd_ram_addr <= rd_ram_addr + burst_in_bytes;
 		end
 	end
 
-	//----------------wr/rd_ram_overflow------------------
-	assign {wr_ram_overflow, wr_ram_addr} = wr_ram_ptr;
-	assign {rd_ram_overflow, rd_ram_addr} = rd_ram_ptr;
-
-	always @(*) begin
-		// The read pointer catches up with the write pointer, the deep fifo is empty
-		if((wr_ram_overflow == rd_ram_overflow) && (wr_ram_addr <= rd_ram_addr))begin
-			deep_fifo_empty = 1'b1;
-		end
-		else begin
-			deep_fifo_empty = 1'b0;
-		end
-	end
-
-	always @(*) begin
-		// The write pointer catches up with the read pointer, the deep fifo is full
-		if((wr_ram_overflow != rd_ram_overflow) && (wr_ram_addr >= rd_ram_addr))begin
-			deep_fifo_full = 1'b1;
-		end
-		else begin
-			deep_fifo_full = 1'b0;
-		end
-	end
+	assign deep_fifo_empty = (buffer_used == 32'd0);
+	assign deep_fifo_full = (buffer_used >= RAM_SIZE_BYTES);
 
 	always @(posedge M_AXI_ACLK ) begin
 		if (M_AXI_ARESETN==1'b0) begin
 			buffer_used <= 'd0;
-		end else if ((wr_ram_overflow == rd_ram_overflow)) begin
-			buffer_used <= wr_ram_ptr - rd_ram_ptr;
-		end else if ((wr_ram_overflow==1'b1) && (rd_ram_overflow==1'b0) )begin
-			buffer_used <=  wr_ram_ptr - rd_ram_ptr;
-		end else if ((wr_ram_overflow==1'b0) && (rd_ram_overflow==1'b1) ) begin
-			buffer_used <= (1<<ptr_width) -'d8 - rd_ram_ptr + wr_ram_ptr;
+		end else begin
+			case ({end_cnt_wr_burst, end_cnt_rd_burst})
+				2'b10: buffer_used <= buffer_used + burst_in_bytes;
+				2'b01: buffer_used <= buffer_used - burst_in_bytes;
+				default: buffer_used <= buffer_used;
+			endcase
 		end
 	end
 
@@ -710,8 +693,8 @@
 	// 	M_AXI_RLAST		,
 	// 	M_AXI_RVALID	,
 	// 	M_AXI_RREADY	,
-	// 	wr_ram_ptr		,
-	// 	rd_ram_ptr		,
+	// 	wr_ram_addr		,
+	// 	rd_ram_addr		,
 	// 	deep_fifo_empty		,
 	// 	deep_fifo_full		,
 	// 	fifo_pre_dout		,	

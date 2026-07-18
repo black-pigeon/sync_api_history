@@ -475,9 +475,22 @@ module e206(
     wire                                rx_deepfifo_tlast           ;
     wire                                rx_deepfifo_tready          ;
     wire                                rx_deepfifo_tvalid          ;
+    wire                                rx_deepfifo_input_ready     ;
     wire                                rx_uoe_deepfifo_tready      ;
     wire               [  31: 0]        rx_deepfifo_buffer_used     ;
+    wire               [   8: 0]        rx_deepfifo_pre_wr_count    ;
+    wire               [   8: 0]        rx_deepfifo_post_rd_count   ;
+    wire               [  15: 0]        rx_deepfifo_debug_status    ;
+    wire                                rx_deepfifo_core_idle       ;
+    wire                                rx_deepfifo_clear           ;
+    wire                                rx_deepfifo_local_rst       ;
+    wire                                rx_deepfifo_local_rst_n     ;
+    wire                                rx_deepfifo_session_block   ;
+    wire                                rx_deepfifo_clear_req       ;
     reg                                 rx_deepfifo_pause           ;
+    reg                                 rx_deepfifo_cleanup_pending ;
+    reg                [   5: 0]        rx_deepfifo_clear_shift     ;
+    reg                [  15: 0]        rx_deepfifo_cleanup_timeout ;
 
     wire               [  63: 0]        iq_frame_rx_tdata           ;
     wire               [   7: 0]        iq_frame_rx_tkeep           ;
@@ -499,8 +512,18 @@ module e206(
     wire                                get_lastpps_vita_time       ;
     localparam [31:0] DEEPFIFO_PAUSE_HIGH = 32'd3670016;
     localparam [31:0] DEEPFIFO_PAUSE_LOW  = 32'd2097152;
-    localparam [31:0] RX_DEEPFIFO_PAUSE_HIGH = 32'd3670016;
-    localparam [31:0] RX_DEEPFIFO_PAUSE_LOW  = 32'd2097152;
+    // Linux owns 0x0000_0000--0x0FFF_FFFF.  UOE and record/replay are
+    // mutually exclusive and may reuse the upper 256 MiB.  Within UOE, TX and
+    // RX are simultaneous, so they retain non-overlapping regions.
+    localparam [31:0] RECORD_REPLAY_DDR_BASE = 32'h1000_0000;
+    localparam [31:0] TX_DEEPFIFO_DDR_BASE   = 32'h1000_0000;
+    localparam [31:0] TX_DEEPFIFO_SIZE_BYTES = 32'h0040_0000; // 4 MiB
+    localparam [31:0] RX_DEEPFIFO_DDR_BASE   = 32'h1040_0000;
+    localparam [31:0] RX_DEEPFIFO_SIZE_BYTES = 32'h0C00_0000; // 192 MiB
+    localparam integer RX_DEEPFIFO_ADDR_WIDTH = 28;
+    localparam [31:0] RX_DEEPFIFO_PACKET_PAUSE_HIGH = 32'h0BF0_0000; // 191 MiB
+    localparam [31:0] RX_DEEPFIFO_INPUT_PAUSE_HIGH  = 32'h0BF8_0000; // 191.5 MiB
+    localparam [31:0] RX_DEEPFIFO_PAUSE_LOW         = 32'h0600_0000; // 96 MiB
     wire               [  63: 0]        vita_time                   ;
     wire               [  63: 0]        vita_time_last_pps          ;
     wire               [  63: 0]        set_vita_timestamp          ;
@@ -664,6 +687,7 @@ module e206(
         .rx_mode_strobe                     (rx_mode_strobe            ),
         .mode_exit                          (mode_exit                 ),
         .stream_start                       (stream_start              ),
+        .rx_deepfifo_clear_req              (rx_deepfifo_clear_req      ),
         .channel_enable                     (channel_enable            ),
         .dma_s2mm_pkt_per_burst             (dma_s2mm_pkt_per_burst    ),
         .axi_dma_rst_n                      (ctrl_axi_dma_rst_n       ),
@@ -716,6 +740,41 @@ module e206(
     assign dma_mode = (iq_frame_sor_sel == 2'd1);
     assign rx_path_rst = bus_rst | ~ctrl_axi_dma_rst_n | ~internal_dma_rst_n | (|rx_path_rst_shift);
     assign rx_path_rst_n = bus_rst_n & ctrl_axi_dma_rst_n & internal_dma_rst_n & ~(|rx_path_rst_shift);
+
+    // A stream stop must discard the previous RX session, but AXI-MM must not
+    // be reset in the middle of a burst.  Block new traffic, wait for the
+    // current DDR transaction to finish, then pulse-reset only the RX deepfifo.
+    assign rx_deepfifo_clear = |rx_deepfifo_clear_shift;
+    assign rx_deepfifo_local_rst = rx_path_rst | rx_deepfifo_clear;
+    assign rx_deepfifo_local_rst_n = rx_path_rst_n & ~rx_deepfifo_clear;
+    assign rx_deepfifo_session_block = mode_exit | rx_path_rst |
+                                       rx_deepfifo_clear_req |
+                                       rx_deepfifo_cleanup_pending | rx_deepfifo_clear;
+
+    always @(posedge bus_clk) begin
+        if (bus_rst || rx_path_rst) begin
+            rx_deepfifo_cleanup_pending <= 1'b0;
+            rx_deepfifo_clear_shift <= 6'd0;
+            rx_deepfifo_cleanup_timeout <= 16'd0;
+        end else begin
+            if (rx_deepfifo_clear_shift != 6'd0) begin
+                rx_deepfifo_clear_shift <= {1'b0, rx_deepfifo_clear_shift[5:1]};
+            end
+
+            if ((mode_exit || rx_deepfifo_clear_req) && !rx_deepfifo_clear) begin
+                rx_deepfifo_cleanup_pending <= 1'b1;
+                rx_deepfifo_cleanup_timeout <= 16'd0;
+            end else if (rx_deepfifo_cleanup_pending) begin
+                if (rx_deepfifo_core_idle || (&rx_deepfifo_cleanup_timeout)) begin
+                    rx_deepfifo_cleanup_pending <= 1'b0;
+                    rx_deepfifo_clear_shift <= 6'h3F;
+                    rx_deepfifo_cleanup_timeout <= 16'd0;
+                end else begin
+                    rx_deepfifo_cleanup_timeout <= rx_deepfifo_cleanup_timeout + 1'b1;
+                end
+            end
+        end
+    end
 
     always @(posedge bus_clk) begin
         if (bus_rst) begin
@@ -817,7 +876,7 @@ module e206(
     assign ch0_dac_ready = dac_valid_i0;
 
     axi_sample_buffer_v1_0 #(
-        .C_M00_AXI_TARGET_SLAVE_BASE_ADDR   ( 32'h10000000                ),
+        .C_M00_AXI_TARGET_SLAVE_BASE_ADDR   ( RECORD_REPLAY_DDR_BASE      ),
         .C_M00_AXI_BURST_LEN                ( 256                          ),
         .C_M00_AXI_ID_WIDTH                 ( 3                           ),
         .C_M00_AXI_ADDR_WIDTH               ( 32                          ),
@@ -930,7 +989,7 @@ module e206(
 // `endif
 
     axi_replay_sample_v1_0 #(
-        .C_M00_AXI_TARGET_SLAVE_BASE_ADDR   ( 32'h10000000                ),
+        .C_M00_AXI_TARGET_SLAVE_BASE_ADDR   ( RECORD_REPLAY_DDR_BASE      ),
         .C_M00_AXI_BURST_LEN                ( 256                          ),
         .C_M00_AXI_ID_WIDTH                 ( 3                           ),
         .C_M00_AXI_ADDR_WIDTH               ( 32                          ),
@@ -1012,8 +1071,9 @@ module e206(
     assign rx_iq_tdata = dma_mode ? iq_frame_dma_rx_tdata : iq_frame_rx_tdata;
     assign rx_iq_tlast = dma_mode ? iq_frame_dma_rx_tlast : iq_frame_rx_tlast;
     assign rx_iq_tvalid = dma_mode ? iq_frame_dma_rx_tvalid : iq_frame_rx_tvalid;
+    assign rx_iq_tready = rx_deepfifo_input_ready & ~rx_deepfifo_session_block;
 
-    assign internal_rx_dma_valid = dma_mode & rx_path_rst_n &
+    assign internal_rx_dma_valid = dma_mode & rx_path_rst_n & ~rx_deepfifo_session_block &
                                    rx_deepfifo_tvalid & (internal_rx_hold_count == 5'd0);
     assign internal_rx_dma_ready = internal_rx_tready & (internal_rx_hold_count == 5'd0);
     assign internal_rx_dma_fire = internal_rx_dma_valid & internal_rx_tready;
@@ -1035,9 +1095,9 @@ module e206(
     end
 
     always @(posedge bus_clk) begin
-        if (bus_rst) begin
+        if (bus_rst || rx_path_rst || rx_deepfifo_clear) begin
             rx_deepfifo_pause <= 1'b0;
-        end else if (rx_deepfifo_buffer_used >= RX_DEEPFIFO_PAUSE_HIGH) begin
+        end else if (rx_deepfifo_buffer_used >= RX_DEEPFIFO_PACKET_PAUSE_HIGH) begin
             rx_deepfifo_pause <= 1'b1;
         end else if (rx_deepfifo_buffer_used <= RX_DEEPFIFO_PAUSE_LOW) begin
             rx_deepfifo_pause <= 1'b0;
@@ -1121,7 +1181,7 @@ module e206(
         .rx_mode_strobe_b                   (rx_mode_strobe            ),
         .mode_exit_b                        (mode_exit                 ),
         .stream_start_b                     (stream_start              ),
-        .rx_packet_pause_b                  (rx_deepfifo_pause         ),
+        .rx_packet_pause_b                  (rx_deepfifo_pause | rx_deepfifo_session_block),
         .dma_mode_b                         (dma_mode                  ),
         .channel_enable_b                   (channel_enable            ),
         .rx_sample_bytes_b                  (rx_sample_bytes           ),
@@ -1164,7 +1224,7 @@ module e206(
         .clear                              (1'b0                      ),
         .i_tdata                            ({rx_deepfifo_tdata, fc_tdata}),
         .i_tlast                            ({rx_deepfifo_tlast, fc_tlast}),
-        .i_tvalid                           ({rx_deepfifo_tvalid & ~dma_mode, fc_tvalid}),
+        .i_tvalid                           ({rx_deepfifo_tvalid & ~dma_mode & ~rx_deepfifo_session_block, fc_tvalid}),
         .i_tready                           ({rx_uoe_deepfifo_tready, fc_tready}),
         .o_tdata                            (rx_tdata                  ),
         .o_tlast                            (rx_tlast                  ),
@@ -1247,14 +1307,15 @@ module e206(
     //====================================================
     deepfifo_module # (
         .log2_ram_size_addr                 (22                        ),
+        .RAM_SIZE_BYTES                     (TX_DEEPFIFO_SIZE_BYTES    ),
         .log2_fifo_words                    (9                         ),
-        .fifo_pre_threshold                 (128                       ),
+        .fifo_pre_threshold                 (256                       ),
         .fifo_post_threshold                (128                       ),
         .FIFO_DATA_WIDTH                    (64                        ),
         .INPUT_PAUSE_ENABLE                 (0                         ),
         .INPUT_PAUSE_LEVEL                  (DEEPFIFO_PAUSE_HIGH       ),
         .INPUT_RESUME_LEVEL                 (DEEPFIFO_PAUSE_LOW        ),
-        .C_M_AXI_TARGET_SLAVE_BASE_ADDR     (32'h18000000              ),
+        .C_M_AXI_TARGET_SLAVE_BASE_ADDR     (TX_DEEPFIFO_DDR_BASE      ),
         .C_M_AXI_BURST_LEN                  (256                        ),
         .C_M_AXI_ID_WIDTH                   (4                         ),
         .C_M_AXI_ADDR_WIDTH                 (32                        ),
@@ -1278,6 +1339,9 @@ module e206(
         .fifo_post_tlast                    (tx_tlast                  ),
         .fifo_post_rd_count                 (                          ),
         .buffer_used                        (buffer_used               ),
+        .flush_request                      (1'b0                      ),
+        .core_idle                          (                          ),
+        .debug_status                       (                          ),
         .M_AXI_ACLK                         (bus_clk                   ),
         .M_AXI_ARESETN                      (bus_rst_n                 ),
         .M_AXI_AWID                         (m_axi_vfifo_us5_awid      ),
@@ -1325,17 +1389,18 @@ module e206(
     );
 
     deepfifo_module # (
-        .log2_ram_size_addr                 (22                        ),
+        .log2_ram_size_addr                 (RX_DEEPFIFO_ADDR_WIDTH    ),
+        .RAM_SIZE_BYTES                     (RX_DEEPFIFO_SIZE_BYTES    ),
         .log2_fifo_words                    (9                         ),
-        .fifo_pre_threshold                 (128                       ),
+        .fifo_pre_threshold                 (256                       ),
         .fifo_post_threshold                (128                       ),
         .FIFO_DATA_WIDTH                    (64                        ),
         .VFIFO_PACKET_TYPE                  (16'h5503                  ),
         .VFIFO_PACKET_SID                   (8'hA0                     ),
         .INPUT_PAUSE_ENABLE                 (1                         ),
-        .INPUT_PAUSE_LEVEL                  (RX_DEEPFIFO_PAUSE_HIGH    ),
+        .INPUT_PAUSE_LEVEL                  (RX_DEEPFIFO_INPUT_PAUSE_HIGH),
         .INPUT_RESUME_LEVEL                 (RX_DEEPFIFO_PAUSE_LOW     ),
-        .C_M_AXI_TARGET_SLAVE_BASE_ADDR     (32'h18400000              ),
+        .C_M_AXI_TARGET_SLAVE_BASE_ADDR     (RX_DEEPFIFO_DDR_BASE      ),
         .C_M_AXI_BURST_LEN                  (256                       ),
         .C_M_AXI_ID_WIDTH                   (1                         ),
         .C_M_AXI_ADDR_WIDTH                 (32                        ),
@@ -1348,19 +1413,22 @@ module e206(
         )
     u_rx_deepfifo_module (
         .fifo_clk                           (bus_clk                   ),
-        .fifo_rst                           (rx_path_rst               ),
-        .fifo_pre_tvalid                    (rx_iq_tvalid              ),
-        .fifo_pre_tready                    (rx_iq_tready              ),
+        .fifo_rst                           (rx_deepfifo_local_rst     ),
+        .fifo_pre_tvalid                    (rx_iq_tvalid & ~rx_deepfifo_session_block),
+        .fifo_pre_tready                    (rx_deepfifo_input_ready   ),
         .fifo_pre_tdata                     (rx_iq_tdata               ),
-        .fifo_pre_wr_count                  (                          ),
+        .fifo_pre_wr_count                  (rx_deepfifo_pre_wr_count  ),
         .fifo_post_tvalid                   (rx_deepfifo_tvalid        ),
-        .fifo_post_tready                   (rx_deepfifo_tready        ),
+        .fifo_post_tready                   (rx_deepfifo_tready & ~rx_deepfifo_session_block),
         .fifo_post_tdata                    (rx_deepfifo_tdata         ),
         .fifo_post_tlast                    (rx_deepfifo_tlast         ),
-        .fifo_post_rd_count                 (                          ),
+        .fifo_post_rd_count                 (rx_deepfifo_post_rd_count ),
         .buffer_used                        (rx_deepfifo_buffer_used   ),
+        .flush_request                      (rx_deepfifo_session_block ),
+        .core_idle                          (rx_deepfifo_core_idle     ),
+        .debug_status                       (rx_deepfifo_debug_status  ),
         .M_AXI_ACLK                         (bus_clk                   ),
-        .M_AXI_ARESETN                      (rx_path_rst_n             ),
+        .M_AXI_ARESETN                      (rx_deepfifo_local_rst_n   ),
         .M_AXI_AWID                         (                          ),
         .M_AXI_AWADDR                       (m_axi_vfifo_rx_awaddr     ),
         .M_AXI_AWLEN                        (m_axi_vfifo_rx_awlen      ),
