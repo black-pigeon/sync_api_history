@@ -3,7 +3,7 @@
 本文记录这台机器已经验证成功的组合方式。目标是：
 
 - cc-switch 负责 Codex Live 配置、代理路由和 provider 切换；
-- `codex_shared_history.py` 只做一次性的历史 provider 对齐；
+- `codex_shared_history.py` 对齐历史 provider，并由安全 watcher 持续修正新会话；
 - VS Code Codex 能看到迁移前的历史会话；
 - 不让多个程序同时改写 `~/.codex/config.toml` 或 `~/.codex/auth.json`。
 
@@ -16,9 +16,9 @@
 | `unifyCodexSessionHistory` | `true` |
 | `preserveCodexOfficialAuthOnSwitch` | `true` |
 | 当前 Live provider | 由 cc-switch 管理；本机为 `custom` |
-| `cc-switch-codex-unifier.service` | `disabled` 且 `inactive` |
+| `cc-switch-codex-unifier.service` | `enabled` 且 `active` |
 | `codex_shared_history.py apply` | 默认不修改 `config.toml` 和 `auth.json` |
-| 历史 provider | 与当前 Live provider 相同 |
+| 历史 provider | 当前已配置的 Live provider；本机为 `custom` |
 
 本机恢复时验证到 296 条数据库线程和 298 个 session 文件。数字在其他机器上可以不同，
 但迁移前后的数量应该一致。
@@ -31,13 +31,13 @@
 | --- | --- |
 | `~/.codex/config.toml` Live provider/代理 | cc-switch |
 | `~/.codex/auth.json` | Codex 登录流程及 cc-switch 官方认证保护 |
-| `~/.codex/state_5.sqlite` 历史 provider | 仅在迁移时由本工具修改 |
-| `~/.codex/sessions/**/*.jsonl` session provider | 仅在迁移时由本工具修改 |
+| `~/.codex/state_5.sqlite` 历史 provider | 本工具及其安全 watcher |
+| `~/.codex/sessions/**/*.jsonl` session provider | 本工具及其安全 watcher |
 
-禁止启用旧 watcher：
+安装当前安全 watcher：
 
 ```bash
-systemctl --user disable --now cc-switch-codex-unifier.service
+python3 ~/vm_box/codex_sync/codex_shared_history.py install-systemd
 ```
 
 不要在正常迁移中使用：
@@ -45,12 +45,12 @@ systemctl --user disable --now cc-switch-codex-unifier.service
 ```text
 --manage-auth
 --manage-config
-install-systemd
-watch
 ```
 
-这些是旧兼容入口。特别是 watcher 与 cc-switch 同时运行时，会反复抢写配置，导致
-VS Code Codex 停在启动 Logo。
+当前 watcher 不修改 `config.toml`/`auth.json`，不会与 cc-switch 抢写配置。它还会记录
+VS Code、Codex CLI、Codex 扩展及扩展内置 CLI 的版本；扩展升级或同版本重装覆盖补丁后，
+会自动重新校验和修补历史查询。已运行的 VS Code 需要在方便时执行一次
+`Developer: Reload Window` 才会加载新文件。
 
 ## 3. 迁移内容与安全边界
 
@@ -86,7 +86,7 @@ Git、网盘公开链接或聊天窗口，传输后保持权限 `0600`。
 
 1. 在 VS Code 中保存文件，然后完整退出所有 VS Code 窗口。
 2. 正常退出 cc-switch，确保数据库不再写入。
-3. 停用旧 watcher：
+3. 临时停用 watcher，以便做一致性导出：
 
 ```bash
 systemctl --user disable --now cc-switch-codex-unifier.service
@@ -256,10 +256,11 @@ mkdir -p ~/vm_box/codex_sync
 cp -a ~/codex-migration-export/tool/. ~/vm_box/codex_sync/
 ```
 
-### 5.6 将历史对齐到目标机器当前 provider
+### 5.6 将历史对齐到目标机器已配置的 provider
 
-cc-switch 保持运行，VS Code 保持退出。工具会读取目标机器当前
-`~/.codex/config.toml` 的 `model_provider`，不会固定写死为源机器 provider。
+cc-switch 保持运行，VS Code 保持退出。工具默认读取 `~/.codex/config.toml` 的
+`model_provider`；本机为 `custom`。历史必须使用已配置的 provider，否则虽然可能出现在
+列表中，点击时仍会因 provider 不存在而失败。
 
 先预演：
 
@@ -281,7 +282,7 @@ Codex auth.json: skipped (official auth preserved)
 python3 ~/vm_box/codex_sync/codex_shared_history.py apply
 ```
 
-工具会将数据库和 session 元数据迁移到当前 Live provider，并为设置和数据库创建
+工具会将数据库和 session 元数据迁移到当前已配置的 provider，并为设置和数据库创建
 `~/.cc-switch/backups/codex_shared_history_YYYYMMDD_HHMMSS/` 备份。
 
 对于重要迁移，建议在执行 `apply` 前另外完整备份 `sessions/`；工具本身不会为约
@@ -297,11 +298,11 @@ python3 ~/vm_box/codex_sync/codex_shared_history.py status
 
 必须满足：
 
-- `stable_provider` 等于 `codex_model_provider`；
-- `thread_provider_counts` 只包含当前 provider，或所有期望历史都在该 provider；
+- `stable_provider`、`routing_provider` 和 `codex_model_provider` 相同；本机均为 `custom`；
+- `thread_provider_counts` 和 `session_provider_counts` 只包含 `custom`；
 - 数据库线程数量与源机器导出记录一致；
 - VS Code 历史列表可见且旧会话能够打开；
-- `cc-switch-codex-unifier.service` 保持 `disabled/inactive`。
+- `cc-switch-codex-unifier.service` 为 `enabled/active`。
 
 可直接检查数据库：
 
@@ -314,7 +315,7 @@ sqlite3 ~/.codex/state_5.sqlite \
 
 ### 7.1 历史文件存在，但 VS Code 显示为空
 
-原因通常是数据库/session 的 `model_provider` 与当前 Live provider 不一致：
+原因通常是数据库/session 的 `model_provider` 没有统一到当前已配置的 provider：
 
 ```bash
 python3 ~/vm_box/codex_sync/codex_shared_history.py status
@@ -324,12 +325,25 @@ python3 ~/vm_box/codex_sync/codex_shared_history.py apply
 
 执行时保持 VS Code 退出。
 
-### 7.2 Codex 一直停在启动 Logo
-
-先检查是否仍有旧 watcher：
+如果两项 provider 统计已经全部是 `custom`，但界面仍返回空列表，则不是数据迁移问题。
+在仓库目录运行新版扩展兼容修复：
 
 ```bash
-systemctl --user disable --now cc-switch-codex-unifier.service
+./fix-codex --history --dry-run
+./fix-codex --history
+```
+
+普通 `./fix-codex` 只清理 Webview 缓存；修复扩展 `modelProviders=null` 回归必须带
+`--history`。安装新版 watcher 后，扩展升级会自动重新应用补丁；这里的手动命令用于立即
+修复、预演或处理 watcher 尚未重新安装的机器。
+
+### 7.2 Codex 一直停在启动 Logo
+
+先确认运行的是当前 history-only watcher；旧 unit 的 `ExecStart` 若仍指向未配置的
+`OpenAI`，重新安装：
+
+```bash
+python3 ~/vm_box/codex_sync/codex_shared_history.py install-systemd
 ```
 
 确认只有 cc-switch 管理 `config.toml`。然后完整退出 VS Code，备份并重建 Webview

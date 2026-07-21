@@ -10,10 +10,11 @@ DRY_RUN=0
 DEEP=0
 NO_RESTART=0
 WORKER=0
+HISTORY=0
 
 usage() {
     cat <<'EOF'
-用法: fix-codex [--dry-run] [--deep] [--no-restart]
+用法: fix-codex [--dry-run] [--deep] [--history] [--no-restart]
 
 默认操作：
   1. 完整退出当前用户的 VS Code
@@ -23,10 +24,12 @@ usage() {
 选项：
   --dry-run      只显示将执行的操作
   --deep         同时重建 Cache、CachedData 和 GPUCache
+  --history      修补新版扩展 modelProviders=null 导致历史列表为空的问题
   --no-restart   修复后不启动 VS Code
   -h, --help     显示帮助
 
 不会修改 ~/.codex/auth.json、Codex 会话数据库、VS Code 设置或工作区文件。
+使用 --history 时会先备份并修补当前 OpenAI Codex 扩展的两个 JS 文件。
 EOF
 }
 
@@ -34,6 +37,7 @@ while (($#)); do
     case "$1" in
         --dry-run) DRY_RUN=1 ;;
         --deep) DEEP=1 ;;
+        --history) HISTORY=1 ;;
         --no-restart) NO_RESTART=1 ;;
         --worker) WORKER=1 ;;
         -h|--help) usage; exit 0 ;;
@@ -78,11 +82,23 @@ if ((DRY_RUN)); then
     if ((DEEP)); then
         printf '[预演] 额外备份: %s\n' "$DATA_DIR/Cache, $DATA_DIR/CachedData, $DATA_DIR/GPUCache"
     fi
+    if ((HISTORY)); then
+        printf '[预演] 修补 Codex 扩展历史列表兼容问题\n'
+    fi
     ((NO_RESTART)) || printf '[预演] 重新启动: %s\n' "$CODE_BIN"
     exit 0
 fi
 
 if ((!WORKER)); then
+    if ((HISTORY)); then
+        SYNC_TOOL="$(dirname "$SCRIPT_PATH")/codex_shared_history.py"
+        if [[ ! -f "$SYNC_TOOL" ]]; then
+            printf '找不到扩展补丁工具: %s\n' "$SYNC_TOOL" >&2
+            printf '请从 codex_sync 仓库运行，或不要使用 --history。\n' >&2
+            exit 1
+        fi
+        python3 "$SYNC_TOOL" patch-extension
+    fi
     mkdir -p "$LOG_DIR"
     worker_args=(--worker)
     ((DEEP)) && worker_args+=(--deep)
