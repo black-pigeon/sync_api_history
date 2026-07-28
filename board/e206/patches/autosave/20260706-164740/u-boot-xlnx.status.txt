@@ -1,3 +1,0 @@
- M arch/arm/dts/Makefile
-?? arch/arm/dts/zynq-e206.dts
-?? tools/boot/

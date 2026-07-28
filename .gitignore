@@ -170,3 +170,4 @@ hdl/FNIC/fnic_xdma/sim/**/xsim_work/
 !hdl/t510_fnic/sim/
 !hdl/t510_fnic/sim/**
 hdl/t510_fnic/sim/**/xsim_work/
+board/*/patches/autosave/

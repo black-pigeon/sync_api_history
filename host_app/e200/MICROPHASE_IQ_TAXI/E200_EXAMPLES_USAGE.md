@@ -208,20 +208,105 @@ python3 src/gnuradio/e206_test.py
 - `--warmup-mb`：正式录制前先做一次丢弃录制，默认 `4`；如果不需要可设为 `0`
 - `--record-timeout`：等待 FPGA 录制完成的超时时间
 - `--chunk-timeout`：每个 UDP 数据块读回超时
+- `--iterations`：在同一个设备连接内连续录制的次数，默认 `1`
+- `--overwrite`：多次录制时反复覆盖同一个 `--output` 文件；不指定时会追加 `.0001`、`.0002` 等序号
 
 生成的 `e200_record.cs16` 可以直接作为回放输入文件。
+
+连续录制 10 次、每次 128 MiB，并始终覆盖同一个文件：
+
+```bash
+./e200_record_iq_test \
+  --addr 192.168.1.10 \
+  --output e200_record.cs16 \
+  --length-mb 128 \
+  --warmup-mb 0 \
+  --iterations 10 \
+  --overwrite \
+  --record-timeout 20 \
+  --chunk-timeout 8
+```
+
+每轮录制完成、尚未开始 DMA 读回时，程序会检查 `readback_bytes=0`；完整读回后再检查其等于本轮录制长度。如果发现上一轮遗留的读回计数，程序会立即报错退出。
 
 ## IQ 回放
 
 `e200_replay_iq_test` 会把一个 `cs16` 文件上传到 FPGA replay buffer，然后启动 replay。
+
+生成一个 128 MiB 的相干复数单音文件，但暂不访问 SDR：
+
+```bash
+./e200_replay_iq_test \
+  --generate-tone \
+  --generate-only \
+  --input e200_tone_128m.cs16 \
+  --length-mb 128 \
+  --sample-rate 30720000 \
+  --tone-hz 1000000 \
+  --tone-amplitude 0.25
+```
+
+程序会把请求的单音频率校准到最接近的相干频点，使文件首尾相位连续，避免循环边界产生额外跳变。
+
+生成一个 128 MiB、基带频率从 `-5 MHz` 线性扫描到 `+5 MHz` 的周期 LFM 文件：
+
+```bash
+./e200_replay_iq_test \
+  --generate-lfm \
+  --generate-only \
+  --input e200_lfm_128m.cs16 \
+  --length-mb 128 \
+  --sample-rate 30720000 \
+  --lfm-start-hz -5000000 \
+  --lfm-stop-hz 5000000 \
+  --amplitude 0.25
+```
+
+128 MiB 在 30.72 MSPS 下包含 `33,554,432` 个复数样点，每轮扫描约 `1.09227 s`。程序会微调 LFM 中心频率到相干频点，使循环边界相位连续；边界处的瞬时频率从终止频率跳回起始频率，形成周期性锯齿扫频。
+
+直接生成、上传并持续循环回放 LFM：
+
+```bash
+./e200_replay_iq_test \
+  --addr 192.168.1.10 \
+  --generate-lfm \
+  --input e200_lfm_128m.cs16 \
+  --length-mb 128 \
+  --sample-rate 30720000 \
+  --lfm-start-hz -5000000 \
+  --lfm-stop-hz 5000000 \
+  --amplitude 0.25 \
+  --tx-lo 2400000000 \
+  --tx-atten 89
+```
+
+上述射频扫频范围约为 `2395 MHz → 2405 MHz`。首次连接频谱仪验证时建议从较大的 TX 衰减开始，确认链路后再逐步降低衰减。
 
 回放前面录制的文件：
 
 ```bash
 ./e200_replay_iq_test \
   --addr 192.168.1.10 \
-  --input e200_record.cs16 \
-  --sample-rate 20000000 \
+  --input e200_tone_128m.cs16 \
+  --sample-rate 30720000 \
+  --tx-lo 2400000000 \
+  --tx-atten 10
+```
+
+上传完成后 FPGA 会持续循环播放 DDR 中的数据。程序保持运行，按 `Ctrl+C` 后会向 SDR 发送 replay stop，再退出。
+复数正频率单音的射频输出位于 `TX LO + tone Hz`；以上示例约为 `2401 MHz`。
+
+也可以省略 `--generate-only`，用一条命令完成生成、上传和循环回放：
+
+```bash
+./e200_replay_iq_test \
+  --addr 192.168.1.10 \
+  --generate-tone \
+  --input e200_tone_128m.cs16 \
+  --length-mb 128 \
+  --sample-rate 30720000 \
+  --tone-hz 1000000 \
+  --tone-amplitude 0.25 \
   --tx-lo 2400000000 \
   --tx-atten 10
 ```

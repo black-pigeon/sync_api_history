@@ -240,6 +240,8 @@
 
 	reg     [31:0]      cnt_bytes_out  ;
 	reg 	[31:0]		cnt_dma_burst	;
+	reg     [2:0]       cyclic_update_dma_sync;
+	wire                cyclic_update_dma_rise;
 
 	// I/O Connections assignments
 
@@ -637,8 +639,19 @@
 	assign dma_tvalid = ~fifo_post_empty;
     assign dma_tkeep = dma_tvalid ? 8'hFF : 8'h00;
     assign dma_axis_fire = dma_tvalid & dma_tready;
-    assign fifo_post_rd_en = dma_axis_fire;
-    assign dma_tlast = dma_axis_fire && (cnt_dma_burst == dma_block_size -'d8);
+	assign fifo_post_rd_en = dma_axis_fire;
+	assign dma_tlast = dma_axis_fire && (cnt_dma_burst == dma_block_size -'d8);
+	assign cyclic_update_dma_rise =
+		cyclic_update_dma_sync[1] & ~cyclic_update_dma_sync[2];
+
+	/* Synchronize the start of each capture into the DMA clock domain. */
+	always @(posedge dma_clk) begin
+		if (M_AXI_ARESETN == 1'b0)
+			cyclic_update_dma_sync <= 3'b000;
+		else
+			cyclic_update_dma_sync <=
+				{cyclic_update_dma_sync[1:0], cyclic_update};
+	end
 
     always @(posedge dma_clk ) begin
         if (M_AXI_ARESETN==1'b0) begin
@@ -677,6 +690,8 @@
 	always @(posedge dma_clk ) begin
         if (M_AXI_ARESETN==1'b0) begin
             transfered_len <= 'd0;
+        end else if (cyclic_update_dma_rise) begin
+			transfered_len <= 'd0;
         end else if (dma_axis_fire && (cnt_dma_burst == dma_block_size -'d8)) begin
             transfered_len <= cnt_bytes_out + 'd8;
         end

@@ -1,4 +1,0 @@
-drivers/misc/my_axi_dma/Kconfig
-drivers/misc/my_axi_dma/Makefile
-drivers/misc/my_axi_dma/my_axi_dma.c
-drivers/misc/my_axi_dma/my_axi_dma_driver.h

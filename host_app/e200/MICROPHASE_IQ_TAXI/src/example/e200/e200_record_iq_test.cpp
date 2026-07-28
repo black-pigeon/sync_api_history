@@ -33,6 +33,8 @@ struct Config {
     uint32_t poll_ms = 20u;
     uint32_t settle_ms = 200u;
     uint32_t warmup_bytes = kRecordLengthGranularityBytes;
+    uint32_t iterations = 1u;
+    bool overwrite_output = false;
 };
 
 uint32_t parse_u32(const char* value)
@@ -79,6 +81,8 @@ void print_usage()
         << "  --poll-ms <ms>           record status poll period, default 20\n"
         << "  --settle-ms <ms>         wait after RF tune before capture, default 200\n"
         << "  --warmup-mb <n>          discard warmup capture before record, 0 disables, default 4\n"
+        << "  --iterations <n>         repeated records on one connection, default 1\n"
+        << "  --overwrite              overwrite the same output on every iteration\n"
         << "  --help                   show this help\n";
 }
 
@@ -119,6 +123,10 @@ void parse_args(Config& cfg, int argc, char** argv)
             cfg.settle_ms = parse_u32(value("--settle-ms"));
         } else if (arg == "--warmup-mb") {
             cfg.warmup_bytes = parse_length_mb(value("--warmup-mb"));
+        } else if (arg == "--iterations") {
+            cfg.iterations = parse_u32(value("--iterations"));
+        } else if (arg == "--overwrite") {
+            cfg.overwrite_output = true;
         } else if (arg == "--help") {
             print_usage();
             std::exit(0);
@@ -129,6 +137,9 @@ void parse_args(Config& cfg, int argc, char** argv)
 
     if (cfg.record_bytes == 0u || cfg.dma_block_bytes == 0u) {
         throw std::runtime_error("record length and --block must be non-zero");
+    }
+    if (cfg.iterations == 0u) {
+        throw std::runtime_error("--iterations must be non-zero");
     }
     if (cfg.record_bytes < kRecordLengthMinBytes ||
         cfg.record_bytes > kRecordLengthMaxBytes ||
@@ -160,7 +171,10 @@ void print_config(const Config& cfg)
               << "  record timeout : " << cfg.record_timeout_sec << " s\n"
               << "  chunk timeout  : " << cfg.chunk_timeout_sec << " s\n"
               << "  settle         : " << cfg.settle_ms << " ms\n"
-              << "  warmup MiB     : " << (cfg.warmup_bytes / kMiB) << "\n\n";
+              << "  warmup MiB     : " << (cfg.warmup_bytes / kMiB) << '\n'
+              << "  iterations     : " << cfg.iterations << '\n'
+              << "  overwrite      : " << (cfg.overwrite_output ? "yes" : "no")
+              << "\n\n";
 }
 
 void require_u32(const char* name, uint32_t expected, uint32_t actual)
@@ -200,8 +214,9 @@ void configure_rf(E200Impl& device, const Config& cfg)
     }
 }
 
-void wait_record_done(E200Impl& device, const Config& cfg)
+double wait_record_done(E200Impl& device, const Config& cfg)
 {
+    const auto started = std::chrono::steady_clock::now();
     const auto deadline =
         std::chrono::steady_clock::now() +
         std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -213,7 +228,8 @@ void wait_record_done(E200Impl& device, const Config& cfg)
             throw std::runtime_error("FPGA IQ record reported ERROR");
         }
         if ((status & E200Impl::RECORD_STATUS_DONE) != 0u) {
-            return;
+            return std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - started).count();
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(cfg.poll_ms));
     }
@@ -223,11 +239,23 @@ void wait_record_done(E200Impl& device, const Config& cfg)
         hex_u32(device.get_iq_record_status()));
 }
 
-void read_record_to_file(E200Impl& device, const Config& cfg)
+std::string iteration_output_path(const Config& cfg, uint32_t iteration)
 {
-    std::ofstream out(cfg.output, std::ios::binary | std::ios::trunc);
+    if (cfg.iterations == 1u || cfg.overwrite_output) {
+        return cfg.output;
+    }
+
+    std::ostringstream oss;
+    oss << cfg.output << '.' << std::setw(4) << std::setfill('0') << iteration;
+    return oss.str();
+}
+
+void read_record_to_file(E200Impl& device, const Config& cfg,
+                         const std::string& output_path)
+{
+    std::ofstream out(output_path, std::ios::binary | std::ios::trunc);
     if (!out) {
-        throw std::runtime_error("failed to open output file: " + cfg.output);
+        throw std::runtime_error("failed to open output file: " + output_path);
     }
 
     std::vector<uint8_t> chunk(cfg.dma_block_bytes);
@@ -266,8 +294,8 @@ void run_warmup_record(E200Impl& device, const Config& cfg)
               << " MiB discard)...\n";
     device.configure_iq_record(cfg.warmup_bytes, cfg.dma_block_bytes);
     device.start_iq_record();
-    wait_record_done(device, cfg);
-    std::cout << "warmup done, transfered_len="
+    const double done_ms = wait_record_done(device, cfg);
+    std::cout << "warmup done in " << done_ms << " ms, transfered_len="
               << device.get_iq_record_transfered_len() << '\n';
 
     std::vector<uint8_t> chunk(cfg.dma_block_bytes);
@@ -303,14 +331,22 @@ int main(int argc, char** argv)
         run_warmup_record(device, cfg);
         device.configure_iq_record(cfg.record_bytes, cfg.dma_block_bytes);
 
-        std::cout << "starting FPGA IQ record...\n";
-        device.start_iq_record();
-        wait_record_done(device, cfg);
-        std::cout << "record done, transfered_len="
-                  << device.get_iq_record_transfered_len() << '\n';
+        for (uint32_t iteration = 1u; iteration <= cfg.iterations; ++iteration) {
+            const std::string output_path = iteration_output_path(cfg, iteration);
+            std::cout << "starting FPGA IQ record " << iteration << " / "
+                      << cfg.iterations << "...\n";
+            device.start_iq_record();
+            const double done_ms = wait_record_done(device, cfg);
+            const uint32_t before_read = device.get_iq_record_transfered_len();
+            std::cout << "record done in " << done_ms
+                      << " ms, readback_bytes=" << before_read << '\n';
 
-        read_record_to_file(device, cfg);
-        std::cout << "saved " << cfg.output << '\n';
+            read_record_to_file(device, cfg, output_path);
+            require_u32("readback progress before DMA read", 0u, before_read);
+            require_u32("readback progress after DMA read", cfg.record_bytes,
+                        device.get_iq_record_transfered_len());
+            std::cout << "saved " << output_path << '\n';
+        }
         return 0;
     } catch (const std::exception& ex) {
         std::cerr << "e200_record_iq_test failed: " << ex.what() << '\n';

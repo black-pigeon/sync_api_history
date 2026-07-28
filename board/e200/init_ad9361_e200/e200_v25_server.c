@@ -626,8 +626,13 @@ static uint32_t e200_record_refresh_status(server_state_t *state)
 {
 	uint32_t ready = axi_sdr_ctrl_get_dma_is_ready(state->sdr_ctrl);
 
-	state->record_transfered_len =
-		axi_sdr_ctrl_get_transfered_len_samp(state->sdr_ctrl);
+	/*
+	 * record_dma_offset is advanced only after a successful S2MM transfer,
+	 * so it is the authoritative per-record host readback progress.  The PL
+	 * counter may still contain the previous record's value until the new
+	 * capture start crosses into the DMA clock domain.
+	 */
+	state->record_transfered_len = state->record_dma_offset;
 
 	if (ready != 0u) {
 		state->record_status |= E200_RECORD_STATUS_DONE;
@@ -688,6 +693,7 @@ static int e200_record_dma_read_next(server_state_t *state, uint32_t *chunk_byte
 
 	state->record_dma_offset += chunk;
 	state->record_dma_last_bytes = chunk;
+	state->record_transfered_len = state->record_dma_offset;
 	*chunk_bytes = chunk;
 	return 0;
 }
@@ -1136,7 +1142,7 @@ static int handle_control(void *args)
 			break;
 		case CUSTOM_RB_GET_RECORD_TRANSFERED_LEN:
 			e100_cmd_send_response(state->e100_dev,
-					       axi_sdr_ctrl_get_transfered_len_samp(state->sdr_ctrl));
+					       state->record_transfered_len);
 			break;
 		case CUSTOM_RB_GET_RECORD_DMA_OFFSET:
 			e100_cmd_send_response(state->e100_dev, state->record_dma_offset);
