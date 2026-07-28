@@ -46,12 +46,11 @@ flowchart LR
 | 射频芯片 | 4 × AD9361 |
 | 接收通道 | 8 路同步 RX |
 | 校准发射 | 1 路内部校准 TX |
-| 射频频率 | 70 MHz～6 GHz（器件能力范围） |
+| 射频频率 | 70 MHz～6 GHz |
 | 最大采样率 | 61.44 MSPS/通道 |
 | RF 带宽 | 最大 56 MHz；默认配置 18 MHz |
 | 转换器 | 12 bit ADC / 12 bit DAC |
 | IQ 数据 | 8 通道 CS16 little-endian 交织 |
-| 每帧数据量 | 32 bytes（8 通道 I/Q） |
 | 同步方式 | AD9361 MCS、统一采样时钟、FPGA 相位补偿 |
 | SSD 记录 | 外接 PCIe/NVMe SSD；支持 1/2/4 路 IQ 选择和大容量连续记录 |
 
@@ -59,34 +58,21 @@ flowchart LR
 
 | 参数项 | 规格 |
 | --- | --- |
-| 主控 SoC | Xilinx Zynq UltraScale+ XCZU5EV-2SFVC784I |
-| CPU | Quad-core Arm Cortex-A53 |
-| FPGA | Zynq UltraScale+ Programmable Logic |
+| RFIC | 4 X AD9361<br />调谐范围70MHz~6GHz<br />射频带宽：200KHz~56MHz |
+| 主控 SoC | Xilinx Zynq UltraScale+ XCZU5EV-2SFVC784I<br />CPU: Quad-core Arm Cortex-A53<br />FPGA Zynq UltraScale+ Programmable Logic |
 | DDR | 2 GB DDR4 |
 | 网络接口 | 1 × Gigabit Ethernet，RGMII |
 | 存储接口 | eMMC、microSD、QSPI |
-| 外接高速存储 | PCIe ×4 / NVMe SSD，FPGA 直连记录 |
-| 射频控制 | 5 片选 SPI：4 × AD9361 + 1 × ADF4002 |
-| 其他接口 | USB、UART、I²C、GPS/PPS、外部参考时钟 |
-| 尺寸 | 待补充 |
+| 外接高速存储 | PCIe ×4 / NVMe SSD，FPGA 直连 |
+| 其他接口 | USB OTG、UART |
+| 同步 | PPS IN, GPS PPS，外部10MHz参数信号输入 |
+| 时钟 | 专用时钟电路，经过外部参考校准，时钟精度可达±1ppb |
+| 尺寸 | 100*155mm |
 | 供电/功耗 | 待补充 |
 | 工作温度 | 待补充 |
 
 ## 软件与固件支持 / Software Support
 
-- Buildroot Linux、U-Boot、ATF、PMUFW、FPGA bitstream。
-- `init_ad9361_dfone` 板端射频、同步、DMA 和校准服务。
-- DFONE C++ Public Host SDK。
-- CLI、GUI 和 IQ 录制工具。
-- MATLAB MEX 接口。
-- 原始 IQ/补偿后 IQ 采集。
-- 外接 NVMe SSD 检测、通道选择和长时间 IQ 录制。
-- eMMC/QSPI `.frm` 固件更新。
-- 板卡 ID、网络配置和硬件授权管理。
-
-## 工程依据
-
-- [DFONE FPGA 架构说明](../hdl/dfone/FPGA_ARCHITECTURE.md)
-- [DFONE HDL 工程说明](../hdl/dfone/README.md)
-- [DFONE 板端软件架构](../board/dfone/init_ad9361_dfone/BOARD_SOFTWARE_ARCHITECTURE.md)
-- [DFONE Public API 手册](../host_app/DFONE/PUBLIC_API_MANUAL.md)
+- DFONE C++ Public Host SDK
+- IQ 录制工具
+- MATLAB MEX 接口

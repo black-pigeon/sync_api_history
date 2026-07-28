@@ -15,6 +15,21 @@ module system_top (
     input  wire       clk_50m,
     input  wire       clk_40m_main,
 
+    output wire [14:0] ddr3_addr,
+    output wire [2:0]  ddr3_ba,
+    output wire        ddr3_cas_n,
+    output wire [0:0]  ddr3_ck_n,
+    output wire [0:0]  ddr3_ck_p,
+    output wire [0:0]  ddr3_cke,
+    output wire [1:0]  ddr3_dm,
+    inout  wire [15:0] ddr3_dq,
+    inout  wire [1:0]  ddr3_dqs_n,
+    inout  wire [1:0]  ddr3_dqs_p,
+    output wire [0:0]  ddr3_odt,
+    output wire        ddr3_ras_n,
+    output wire        ddr3_reset_n,
+    output wire        ddr3_we_n,
+
     input  wire       rx_clk_in_p,
     input  wire       rx_clk_in_n,
     input  wire       rx_frame_in_p,
@@ -68,6 +83,12 @@ module system_top (
     wire         bus_rst_n;
     wire         bus_rst;
     wire         user_lnk_up;
+    wire         ddr_ui_clk;
+    wire         ddr_init_calib_complete;
+    reg  [1:0]   ddr_calib_bus_sync;
+    reg  [3:0]   ddr_axi_reset_sync;
+    wire         tx_deepfifo_fifo_rst;
+    wire         tx_deepfifo_axi_aresetn;
 
     wire [127:0] ctrl_tdata;
     wire [15:0]  ctrl_tkeep;
@@ -126,8 +147,47 @@ module system_top (
     wire [127:0] tx_split_tdata;
     wire [15:0]  tx_split_tkeep;
     wire         tx_split_tlast;
-    wire         tx_split_tready;
+    wire         tx_split_s_tready;
     wire         tx_split_tvalid;
+    wire [127:0] tx_deepfifo_tdata;
+    wire         tx_deepfifo_tready;
+    wire         tx_deepfifo_tvalid;
+    wire [31:0]  tx_deepfifo_buffer_used;
+    wire [15:0]  tx_deepfifo_debug_status;
+
+    wire [31:0]  tx_ddr_axi_awaddr;
+    wire [7:0]   tx_ddr_axi_awlen;
+    wire [2:0]   tx_ddr_axi_awsize;
+    wire [1:0]   tx_ddr_axi_awburst;
+    wire         tx_ddr_axi_awlock;
+    wire [3:0]   tx_ddr_axi_awcache;
+    wire [2:0]   tx_ddr_axi_awprot;
+    wire [3:0]   tx_ddr_axi_awqos;
+    wire         tx_ddr_axi_awvalid;
+    wire         tx_ddr_axi_awready;
+    wire [127:0] tx_ddr_axi_wdata;
+    wire [15:0]  tx_ddr_axi_wstrb;
+    wire         tx_ddr_axi_wlast;
+    wire         tx_ddr_axi_wvalid;
+    wire         tx_ddr_axi_wready;
+    wire [1:0]   tx_ddr_axi_bresp;
+    wire         tx_ddr_axi_bvalid;
+    wire         tx_ddr_axi_bready;
+    wire [31:0]  tx_ddr_axi_araddr;
+    wire [7:0]   tx_ddr_axi_arlen;
+    wire [2:0]   tx_ddr_axi_arsize;
+    wire [1:0]   tx_ddr_axi_arburst;
+    wire         tx_ddr_axi_arlock;
+    wire [3:0]   tx_ddr_axi_arcache;
+    wire [2:0]   tx_ddr_axi_arprot;
+    wire [3:0]   tx_ddr_axi_arqos;
+    wire         tx_ddr_axi_arvalid;
+    wire         tx_ddr_axi_arready;
+    wire [127:0] tx_ddr_axi_rdata;
+    wire [1:0]   tx_ddr_axi_rresp;
+    wire         tx_ddr_axi_rlast;
+    wire         tx_ddr_axi_rvalid;
+    wire         tx_ddr_axi_rready;
 
     wire        rx_enable;
     wire        rx_restart;
@@ -267,6 +327,27 @@ module system_top (
     assign spi_clk = ad9361_spi_clk;
     assign spi_mosi = ad9361_spi_mosi;
 
+    // Hold both sides of the CDC FIFOs in reset until MIG calibration is
+    // complete. Reset release is synchronized independently in each domain.
+    always @(posedge bus_clk) begin
+        if (bus_rst)
+            ddr_calib_bus_sync <= 2'b00;
+        else
+            ddr_calib_bus_sync <= {ddr_calib_bus_sync[0],
+                                   ddr_init_calib_complete};
+    end
+
+    always @(posedge ddr_ui_clk or negedge bus_rst_n or
+             negedge ddr_init_calib_complete) begin
+        if (!bus_rst_n || !ddr_init_calib_complete)
+            ddr_axi_reset_sync <= 4'b0000;
+        else
+            ddr_axi_reset_sync <= {ddr_axi_reset_sync[2:0], 1'b1};
+    end
+
+    assign tx_deepfifo_fifo_rst = bus_rst || !ddr_calib_bus_sync[1];
+    assign tx_deepfifo_axi_aresetn = ddr_axi_reset_sync[3];
+
     i2c_cfg u_lp8758_i2c_cfg (
         .clk            (clk_40m_main),
         .rst_n          (lp8758_i2c_rst_n),
@@ -294,6 +375,39 @@ module system_top (
         .adc_data_q0            (adc_data_q0),
         .adc_data_q1            (adc_data_q1),
         .adc_valid              (adc_valid_i0),
+        .axi_tx_h2c_araddr      (tx_ddr_axi_araddr),
+        .axi_tx_h2c_arburst     (tx_ddr_axi_arburst),
+        .axi_tx_h2c_arcache     (tx_ddr_axi_arcache),
+        .axi_tx_h2c_arlen       (tx_ddr_axi_arlen),
+        .axi_tx_h2c_arlock      (tx_ddr_axi_arlock),
+        .axi_tx_h2c_arprot      (tx_ddr_axi_arprot),
+        .axi_tx_h2c_arqos       (tx_ddr_axi_arqos),
+        .axi_tx_h2c_arready     (tx_ddr_axi_arready),
+        .axi_tx_h2c_arsize      (tx_ddr_axi_arsize),
+        .axi_tx_h2c_arvalid     (tx_ddr_axi_arvalid),
+        .axi_tx_h2c_awaddr      (tx_ddr_axi_awaddr),
+        .axi_tx_h2c_awburst     (tx_ddr_axi_awburst),
+        .axi_tx_h2c_awcache     (tx_ddr_axi_awcache),
+        .axi_tx_h2c_awlen       (tx_ddr_axi_awlen),
+        .axi_tx_h2c_awlock      (tx_ddr_axi_awlock),
+        .axi_tx_h2c_awprot      (tx_ddr_axi_awprot),
+        .axi_tx_h2c_awqos       (tx_ddr_axi_awqos),
+        .axi_tx_h2c_awready     (tx_ddr_axi_awready),
+        .axi_tx_h2c_awsize      (tx_ddr_axi_awsize),
+        .axi_tx_h2c_awvalid     (tx_ddr_axi_awvalid),
+        .axi_tx_h2c_bready      (tx_ddr_axi_bready),
+        .axi_tx_h2c_bresp       (tx_ddr_axi_bresp),
+        .axi_tx_h2c_bvalid      (tx_ddr_axi_bvalid),
+        .axi_tx_h2c_rdata       (tx_ddr_axi_rdata),
+        .axi_tx_h2c_rlast       (tx_ddr_axi_rlast),
+        .axi_tx_h2c_rready      (tx_ddr_axi_rready),
+        .axi_tx_h2c_rresp       (tx_ddr_axi_rresp),
+        .axi_tx_h2c_rvalid      (tx_ddr_axi_rvalid),
+        .axi_tx_h2c_wdata       (tx_ddr_axi_wdata),
+        .axi_tx_h2c_wlast       (tx_ddr_axi_wlast),
+        .axi_tx_h2c_wready      (tx_ddr_axi_wready),
+        .axi_tx_h2c_wstrb       (tx_ddr_axi_wstrb),
+        .axi_tx_h2c_wvalid      (tx_ddr_axi_wvalid),
         .clk_50m                (clk_50m),
         .ctrl_tdata             (ctrl_tdata),
         .ctrl_tkeep             (ctrl_tkeep),
@@ -305,6 +419,21 @@ module system_top (
         .dac_data_q0            (dac_data_q0),
         .dac_data_q1            (dac_data_q1),
         .dac_valid              (dac_valid),
+        .ddr3_addr              (ddr3_addr),
+        .ddr3_ba                (ddr3_ba),
+        .ddr3_cas_n             (ddr3_cas_n),
+        .ddr3_ck_n              (ddr3_ck_n),
+        .ddr3_ck_p              (ddr3_ck_p),
+        .ddr3_cke               (ddr3_cke),
+        .ddr3_dm                (ddr3_dm),
+        .ddr3_dq                (ddr3_dq),
+        .ddr3_dqs_n             (ddr3_dqs_n),
+        .ddr3_dqs_p             (ddr3_dqs_p),
+        .ddr3_odt               (ddr3_odt),
+        .ddr3_ras_n             (ddr3_ras_n),
+        .ddr3_reset_n           (ddr3_reset_n),
+        .ddr3_we_n              (ddr3_we_n),
+        .init_calib_complete    (ddr_init_calib_complete),
         .m_axi_sdr_ctrl_araddr  (sdr_ctrl_axi_araddr),
         .m_axi_sdr_ctrl_arprot  (sdr_ctrl_axi_arprot),
         .m_axi_sdr_ctrl_arready (sdr_ctrl_axi_arready),
@@ -377,6 +506,7 @@ module system_top (
         .tx_tlast               (tx_tlast),
         .tx_tready              (tx_tready),
         .tx_tvalid              (tx_tvalid),
+        .ui_clk                 (ddr_ui_clk),
         .user_lnk_up            (user_lnk_up),
         .xdma_bus_clk           (bus_clk),
         .xdma_bus_rst_n         (bus_rst_n)
@@ -613,26 +743,82 @@ module system_top (
     assign iq_rx128_tready = (rx_source_sel == 2'd0) ? rx_tready : 1'b0;
     assign c2h_test_tready = (rx_source_sel == 2'd1) ? rx_tready : 1'b0;
 
+    m300_tx_deepfifo #(
+        .RAM_SIZE_BYTES(32'h0200_0000),
+        .FIFO_DEPTH(512),
+        .FIFO_COUNT_WIDTH(9),
+        .AXI_BURST_LEN(256)
+    ) u_m300_tx_deepfifo (
+        .fifo_clk        (bus_clk),
+        .fifo_rst        (tx_deepfifo_fifo_rst),
+        .s_axis_tdata    (tx_tdata),
+        .s_axis_tvalid   (tx_tvalid && user_lnk_up && !h2c_sink_mode &&
+                          !tx_deepfifo_fifo_rst),
+        .s_axis_tready   (tx_deepfifo_tready),
+        .m_axis_tdata    (tx_deepfifo_tdata),
+        .m_axis_tvalid   (tx_deepfifo_tvalid),
+        .m_axis_tready   (tx_split_s_tready && !h2c_sink_mode),
+        .buffer_used     (tx_deepfifo_buffer_used),
+        .debug_status    (tx_deepfifo_debug_status),
+        .m_axi_aclk      (ddr_ui_clk),
+        .m_axi_aresetn   (tx_deepfifo_axi_aresetn),
+        .m_axi_awaddr    (tx_ddr_axi_awaddr),
+        .m_axi_awlen     (tx_ddr_axi_awlen),
+        .m_axi_awsize    (tx_ddr_axi_awsize),
+        .m_axi_awburst   (tx_ddr_axi_awburst),
+        .m_axi_awlock    (tx_ddr_axi_awlock),
+        .m_axi_awcache   (tx_ddr_axi_awcache),
+        .m_axi_awprot    (tx_ddr_axi_awprot),
+        .m_axi_awqos     (tx_ddr_axi_awqos),
+        .m_axi_awvalid   (tx_ddr_axi_awvalid),
+        .m_axi_awready   (tx_ddr_axi_awready),
+        .m_axi_wdata     (tx_ddr_axi_wdata),
+        .m_axi_wstrb     (tx_ddr_axi_wstrb),
+        .m_axi_wlast     (tx_ddr_axi_wlast),
+        .m_axi_wvalid    (tx_ddr_axi_wvalid),
+        .m_axi_wready    (tx_ddr_axi_wready),
+        .m_axi_bresp     (tx_ddr_axi_bresp),
+        .m_axi_bvalid    (tx_ddr_axi_bvalid),
+        .m_axi_bready    (tx_ddr_axi_bready),
+        .m_axi_araddr    (tx_ddr_axi_araddr),
+        .m_axi_arlen     (tx_ddr_axi_arlen),
+        .m_axi_arsize    (tx_ddr_axi_arsize),
+        .m_axi_arburst   (tx_ddr_axi_arburst),
+        .m_axi_arlock    (tx_ddr_axi_arlock),
+        .m_axi_arcache   (tx_ddr_axi_arcache),
+        .m_axi_arprot    (tx_ddr_axi_arprot),
+        .m_axi_arqos     (tx_ddr_axi_arqos),
+        .m_axi_arvalid   (tx_ddr_axi_arvalid),
+        .m_axi_arready   (tx_ddr_axi_arready),
+        .m_axi_rdata     (tx_ddr_axi_rdata),
+        .m_axi_rresp     (tx_ddr_axi_rresp),
+        .m_axi_rlast     (tx_ddr_axi_rlast),
+        .m_axi_rvalid    (tx_ddr_axi_rvalid),
+        .m_axi_rready    (tx_ddr_axi_rready)
+    );
+
     m300_h2c_packet_splitter_128 u_m300_h2c_packet_splitter_128 (
         .clk                (bus_clk),
         .rst                (bus_rst),
-        .s_axis_tdata       (tx_tdata),
-        .s_axis_tkeep       (tx_tkeep),
-        .s_axis_tlast       (tx_tlast),
-        .s_axis_tvalid      (tx_tvalid && user_lnk_up),
-        .s_axis_tready      (tx_tready),
+        .s_axis_tdata       (tx_deepfifo_tdata),
+        .s_axis_tkeep       (16'hffff),
+        .s_axis_tlast       (1'b0),
+        .s_axis_tvalid      (tx_deepfifo_tvalid && !h2c_sink_mode),
+        .s_axis_tready      (tx_split_s_tready),
         .m_axis_tdata       (tx_split_tdata),
         .m_axis_tkeep       (tx_split_tkeep),
         .m_axis_tlast       (tx_split_tlast),
         .m_axis_tvalid      (tx_split_tvalid),
-        .m_axis_tready      (tx_split_tready)
+        .m_axis_tready      (iq_tx128_tready && !h2c_sink_mode)
     );
 
     assign iq_tx128_tdata = h2c_sink_mode ? 128'd0 : tx_split_tdata;
     assign iq_tx128_tkeep = h2c_sink_mode ? 16'd0 : tx_split_tkeep;
     assign iq_tx128_tlast = h2c_sink_mode ? 1'b0 : tx_split_tlast;
     assign iq_tx128_tvalid = h2c_sink_mode ? 1'b0 : tx_split_tvalid;
-    assign tx_split_tready = h2c_sink_mode ? 1'b1 : iq_tx128_tready;
+    assign tx_tready = h2c_sink_mode ? 1'b1 :
+                       (user_lnk_up && !tx_deepfifo_fifo_rst &&
+                        tx_deepfifo_tready);
 
 endmodule
 

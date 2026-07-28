@@ -47,10 +47,12 @@ flowchart LR
 
 | 参数项 | 规格 |
 | --- | --- |
-| 主控 SoC | Xilinx Zynq-7020（XC7Z020-2CLG400） |
-| CPU | Dual-core Arm Cortex-A9 |
-| FPGA | Zynq-7020 Programmable Logic |
+| RFIC | MP2021<br />频率范围：70MHz~6GHz<br />信号带宽：12 kHz ~100MHz |
+| ADC | 12bit 最大采样率122.88MSPS |
+| DAC | 12bit 最大采样率122.88MSPS |
+| 主控 SoC | Xilinx Zynq-7020（XC7Z020-2CLG400）<br />CPU: Dual-core Arm Cortex-A9<br />FPGA: Zynq-7020 Programmable Logic |
 | DDR | 512 MB DDR3 |
+| 电源输入 | USB Type-C |
 | 网络接口 | 1 × Gigabit Ethernet |
 | 存储接口 | 1 x microSD；1 x QSPI Flash |
 | 调试接口 | 6 pin JTAG |
@@ -62,9 +64,19 @@ flowchart LR
 ## 软件与固件支持 / Software Support
 
 - 支持自研IQTAXI固件
+
 - 支持自研IQTAXI C++ Host API
+
 - GNU Radio RX/TX 模块及示例
+
 - Matlab 
+
 - GQRX
+
 - SDR++
-- 板载频谱/瀑布图 Web 应用
+
+- 支持SoapySDR插件
+
+- 支持UHD插件
+
+  
