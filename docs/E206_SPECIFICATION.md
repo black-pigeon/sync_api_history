@@ -67,4 +67,4 @@ flowchart LR
 - Matlab 
 - GQRX
 - SDR++
-- 板载频谱/瀑布图 Web 应用。
+- 板载频谱/瀑布图 Web 应用

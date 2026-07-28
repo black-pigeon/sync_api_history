@@ -168,6 +168,7 @@ static int save_state_params(const server_state_t *state);
 static int load_state_params(server_state_t *state);
 static int apply_runtime_state(server_state_t *state);
 static int set_rx_freq(server_state_t *state, uint64_t flo_hz);
+static int set_rx_gain(server_state_t *state, uint32_t gain_index);
 static int set_tx_freq(server_state_t *state, uint64_t flo_hz);
 static int handle_rx_lo_high_write(server_state_t *state, uint32_t high_word);
 static int handle_tx_lo_high_write(server_state_t *state, uint32_t high_word);
@@ -435,6 +436,22 @@ static int set_rx_freq(server_state_t *state, uint64_t flo_hz)
         state_sync_rx_lo(state, flo_hz);
         /* The LO has now been changed successfully.  Discard samples
          * captured at the previous frequency from the FPGA RX deepfifo. */
+        axi_sdr_ctrl_clear_rx_deepfifo(state->sdr_ctrl);
+    }
+
+    return ret;
+}
+
+static int set_rx_gain(server_state_t *state, uint32_t gain_index)
+{
+    int ret;
+
+    ret = e100_rf_set_rx_gain(state->rf, TRX_CHN1, (uint8_t)gain_index);
+    if (ret == 0)
+    {
+        state->rx_gain = state->rf->rx_gain_index[TRX_CHN1];
+        /* Discard samples captured with the previous gain from the FPGA RX
+         * deepfifo before acknowledging the runtime gain change. */
         axi_sdr_ctrl_clear_rx_deepfifo(state->sdr_ctrl);
     }
 
@@ -1020,11 +1037,18 @@ static int handle_control(void *args)
         break;
 
     case CUSTOM_SET_RX_CH1_GAIN_ADDR:
-        state->rx_gain = command.data;
-        (void)e100_rf_set_rx_gain(state->rf, TRX_CHN1, (uint8_t)command.data);
-        (void)save_state_params(state);
-        e100_cmd_send_response(state->e100_dev, 0u);
+    {
+        int gain_ret;
+
+        gain_ret = set_rx_gain(state, command.data);
+        if (gain_ret == 0)
+        {
+            (void)save_state_params(state);
+        }
+        e100_cmd_send_response(state->e100_dev,
+                               command_status_to_response(gain_ret));
         break;
+    }
 
     case CUSTOM_SET_TX_CH1_ATTEN_ADDR:
         state->tx_atten = command.data;
