@@ -847,6 +847,20 @@ static int set_rx_freq(server_state_t *state, uint64_t flo_hz)
 	return ret;
 }
 
+static int set_rx_gain(server_state_t *state, uint32_t gain_db)
+{
+	int ret = e200_rf_set_rx_gain(state->rf, gain_db);
+
+	if (ret == 0) {
+		state->rx_gain = state->rf->rx_gain;
+		state->ch1_cfg_agc_mode = 0;
+		/* Discard samples captured with the previous gain from the FPGA RX
+		 * DDR deepfifo before acknowledging the runtime gain change. */
+		axi_sdr_ctrl_clear_rx_deepfifo(state->sdr_ctrl);
+	}
+	return ret;
+}
+
 static int set_tx_freq(server_state_t *state, uint64_t flo_hz)
 {
 	int ret = e200_rf_set_tx_lo(state->rf, flo_hz);
@@ -1167,11 +1181,7 @@ static int handle_control(void *args)
 		break;
 
 	case CUSTOM_SET_RX_CH1_GAIN_ADDR:
-		ret = e200_rf_set_rx_gain(state->rf, command.data);
-		if (ret == 0) {
-			state->rx_gain = state->rf->rx_gain;
-			state->ch1_cfg_agc_mode = 0;
-		}
+		ret = set_rx_gain(state, command.data);
 		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
 		break;
 

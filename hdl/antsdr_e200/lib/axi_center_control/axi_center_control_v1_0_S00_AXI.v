@@ -33,9 +33,9 @@
     output reg                          rx_mode_strobe             ,
     output reg                          mode_exit                  ,
     output reg                          stream_start               ,
-    // One-shot request used by software when changing RX LO frequency.
-    // This is intentionally separate from mode_exit so a retune does not
-    // terminate the IQ stream state machine.
+    // One-shot request used by software after runtime RX RF changes such as
+    // LO or gain updates.  This is intentionally separate from mode_exit so
+    // clearing retained samples does not terminate the IQ stream state machine.
     output reg                          rx_deepfifo_clear_req       ,
     output wire          [   7: 0]      channel_enable             ,
     output wire          [  15: 0]      dma_s2mm_pkt_per_burst     ,
