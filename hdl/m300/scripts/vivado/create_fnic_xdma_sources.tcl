@@ -27,6 +27,12 @@ set fnic_xdma_source_rel_files [list \
   "hdl/fnic_ctrl_regs.v" \
   "hdl/fnic_protocol_core_256.v" \
   "hdl/fnic_resp_builder_256.v" \
+  "hdl/flash_controller/spi_wr_rd.v" \
+  "hdl/flash_controller/flash_controller.v" \
+  "hdl/flash_update/icape2_ctrl.v" \
+  "hdl/flash_update/m300_flash_stream_fifo.v" \
+  "hdl/flash_update/update_handler.v" \
+  "hdl/flash_update/flash_download.v" \
   "hdl/i2c_cfg.v" \
   "hdl/i2c_driver.v" \
   "hdl/m300_c2h_test_source_128.v" \
@@ -324,38 +330,36 @@ set fnic_xdma_source_rel_files [list \
   "vivado/project/m300/m300.srcs/sources_1/bd/design_1/synth/design_1.v" \
 ]
 
+# The exported list above contains the original project's generated BD/IP
+# products.  A recreated project generates its own design_1 products below;
+# importing the old copies as well creates duplicate module/IP names and can
+# make system_top elaborate against a stale SmartConnect netlist.
+set fnic_xdma_filtered_source_rel_files [list]
+foreach rel $fnic_xdma_source_rel_files {
+  if {![string match "vivado/project/m300/m300.srcs/sources_1/bd/*" $rel]} {
+    lappend fnic_xdma_filtered_source_rel_files $rel
+  }
+}
+set fnic_xdma_source_rel_files $fnic_xdma_filtered_source_rel_files
+
 set fnic_xdma_ip_rel_files [list \
-  "lib/ip/design_1_axi_ad9361_0_0/design_1_axi_ad9361_0_0.xci" \
-  "lib/ip/design_1_clk_wiz_0_0/design_1_clk_wiz_0_0.xci" \
-  "lib/ip/design_1_util_ds_buf_0/design_1_util_ds_buf_0.xci" \
-  "lib/ip/design_1_xbar_0/design_1_xbar_0.xci" \
-  "lib/ip/design_1_xdma_0_0/design_1_xdma_0_0.xci" \
-  "lib/ip/design_1_xdma_0_0_pcie2_ip/design_1_xdma_0_0_pcie2_ip.xci" \
-  "lib/ip/ila_0.xcix" \
   "lib/ip/ila_0/ila_0.xci" \
-  "lib/ip/ila_1.xcix" \
   "lib/ip/ila_1/ila_1.xci" \
-  "lib/ip/pcie2_fifo_generator_dma_cpl/pcie2_fifo_generator_dma_cpl.xci" \
-  "lib/ip/pcie2_fifo_generator_tgt_brdg/pcie2_fifo_generator_tgt_brdg.xci" \
-  "lib/ip/xdma_v4_1_3_blk_mem_64_noreg_be/xdma_v4_1_3_blk_mem_64_noreg_be.xci" \
-  "lib/ip/xdma_v4_1_3_blk_mem_64_reg_be/xdma_v4_1_3_blk_mem_64_reg_be.xci" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_axi_ad9361_0_0/design_1_axi_ad9361_0_0.xci" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_clk_wiz_0_0/design_1_clk_wiz_0_0.xci" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0.xci" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_smartconnect_0_0/design_1_smartconnect_0_0.xci" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_util_ds_buf_0/design_1_util_ds_buf_0.xci" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xbar_0/design_1_xbar_0.xci" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/design_1_xdma_0_0.xci" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/design_1_xdma_0_0_pcie2_ip.xci" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_1/xdma_v4_1_3_blk_mem_64_reg_be.xci" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_2/xdma_v4_1_3_blk_mem_64_noreg_be.xci" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_3/pcie2_fifo_generator_dma_cpl.xci" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_4/pcie2_fifo_generator_tgt_brdg.xci" \
 ]
+
+set fnic_xdma_image_role "update"
+if {[info exists proj_tag] && [string tolower $proj_tag] eq "golden"} {
+  set fnic_xdma_image_role "golden"
+}
+if {[info exists proj_tag] && [string tolower $proj_tag] eq "update"} {
+  set fnic_xdma_image_role "update"
+}
+set fnic_xdma_multiboot_xdc "xdc/multiboot_${fnic_xdma_image_role}.xdc"
 
 set fnic_xdma_constraint_rel_files [list \
   "xdc/clock_groups.xdc" \
   "xdc/ddr4_pin.xdc" \
+  $fnic_xdma_multiboot_xdc \
   "xdc/pinmap.xdc" \
 ]
 

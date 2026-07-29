@@ -23,3 +23,14 @@ M300 当前原生 IQTAXI 主线是 RX-first：
 - RX 通过 `M300_XDMA` 和 `/dev/xdma0_c2h_1` 接入。
 - 控制面通过 `/dev/xdma0_h2c_0` 和 `/dev/xdma0_c2h_0` 接入。
 - TX probe 可用于 FPGA bring-up，但正式 `m300_tx_streamer` 还未接入统一 IQTAXI API。
+
+M300 在线更新 Update 镜像：
+
+```bash
+sudo ./build/src/example/m300_flash_update \
+  --bin /path/to/m300_update.bin --base /dev/xdma0 --yes
+```
+
+工具只接受 256-byte 对齐、WBSTAR 为 0 的 Update BIN，固定擦写 Flash
+`0x00A00000` 以上区域。默认更新完成后从地址 0 重启 Golden，再由 Golden
+跳转 Update；调试时可加 `--no-reboot`。

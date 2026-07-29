@@ -1,6 +1,8 @@
 `timescale 1ns / 1ps
 
-module fnic_ctrl_regs(
+module fnic_ctrl_regs #(
+    parameter integer BUS_CLK_HZ = 125000000
+) (
     input  wire         clk,
     input  wire         rst,
 
@@ -37,6 +39,23 @@ module fnic_ctrl_regs(
     output reg  [31:0]  gpio_out,
     output reg  [31:0]  gpio_oe,
     input  wire [31:0]  gpio_in,
+
+    output reg          multiboot_start,
+    output reg  [31:0]  multiboot_addr,
+    input  wire         multiboot_busy,
+
+    output reg          flash_update_mode,
+    output reg  [31:0]  flash_erase_addr,
+    output reg  [31:0]  flash_erase_count,
+    output reg          flash_erase_start,
+    output reg  [31:0]  flash_program_addr,
+    output reg          flash_program_start,
+    output reg          flash_program_stop,
+    output reg          flash_update_4k_ack,
+    input  wire         flash_busy,
+    input  wire         flash_erase_done,
+    input  wire         flash_update_4k_done,
+    input  wire [13:0]  flash_fifo_level,
 
     input  wire [31:0]  aurora_status,
     input  wire [31:0]  xdma_status,
@@ -82,6 +101,16 @@ module fnic_ctrl_regs(
     localparam REG_PRODUCT_ID      = 32'h0001_0070;
     localparam REG_DISCOVERY_PROTOCOL = 32'h0001_0078;
     localparam REG_CAPABILITIES    = 32'h0001_0080;
+    localparam REG_MULTIBOOT_ADDR  = 32'h0001_0088;
+    localparam REG_MULTIBOOT_CTRL  = 32'h0001_0090;
+    localparam REG_MULTIBOOT_STATUS = 32'h0001_0098;
+    localparam REG_FLASH_MODE      = 32'h0001_00a0;
+    localparam REG_FLASH_ERASE_ADDR = 32'h0001_00a8;
+    localparam REG_FLASH_ERASE_COUNT = 32'h0001_00b0;
+    localparam REG_FLASH_PROGRAM_ADDR = 32'h0001_00b8;
+    localparam REG_FLASH_COMMAND   = 32'h0001_00c0;
+    localparam REG_FLASH_STATUS    = 32'h0001_00c8;
+    localparam REG_FLASH_FIFO_LEVEL = 32'h0001_00d0;
     localparam REG_AURORA_STATUS   = 32'h0002_0000;
     localparam REG_AURORA_RX_FRAMES = 32'h0002_0010;
     localparam REG_AURORA_RX_DROPS  = 32'h0002_0018;
@@ -97,8 +126,19 @@ module fnic_ctrl_regs(
     localparam DEVICE_MAGIC_VALUE = 32'h4951_5458; // "IQTX"
     localparam PRODUCT_ID_VALUE = 32'h4d33_3030; // "M300"
     localparam DISCOVERY_PROTOCOL_VALUE = 32'h0000_0001;
-    localparam CAPABILITIES_VALUE = 32'h0000_001f;
-    localparam DISCOVERY_INFO_VALUE = 32'h0001_001f;
+    localparam CAPABILITIES_VALUE = 32'h0000_007f;
+    localparam DISCOVERY_INFO_VALUE = 32'h0001_007f;
+    localparam MULTIBOOT_UNLOCK = 32'h4d42_4f54; // "MBOT"
+    localparam FLASH_MODE_ENABLE = 32'h4655_5044; // "FUPD"
+    localparam FLASH_CMD_ERASE   = 32'h4552_4153; // "ERAS"
+    localparam FLASH_CMD_PROGRAM = 32'h5052_4f47; // "PROG"
+    localparam FLASH_CMD_STOP    = 32'h5354_4f50; // "STOP"
+    localparam FLASH_CMD_ACK4K   = 32'h4143_4b34; // "ACK4"
+    localparam [32:0] FLASH_BYTES = 33'h0200_0000;
+    localparam [31:0] FLASH_UPDATE_BASE = 32'h00a0_0000;
+    // Reboot through Golden first.  The Golden bitstream's XDC header then
+    // redirects configuration to the User slot at 0x00a0_0000.
+    localparam DEFAULT_MULTIBOOT_ADDR = 32'h0000_0000;
     localparam DISCOVERY_COOKIE = 32'h4453_4356; // "DSCV"
     localparam [63:0] DISCOVERY_NONCE_XOR = 64'h4951_5458_4d33_3030;
     localparam [7:0] DISCOVERY_FLAGS = 8'ha5;
@@ -111,8 +151,11 @@ module fnic_ctrl_regs(
     reg [63:0] error_count;
     reg [63:0] bad_target_count;
     reg [15:0] rx_restart_countdown;
+    reg        multiboot_pending;
+    reg [31:0] multiboot_delay_count;
 
     localparam [15:0] RX_RESTART_CYCLES = 16'd4096;
+    localparam [31:0] MULTIBOOT_DELAY_CYCLES = BUS_CLK_HZ;
 
     wire cmd_fire;
     wire target_ok;
@@ -144,6 +187,19 @@ module fnic_ctrl_regs(
             REG_PRODUCT_ID:       read_reg64 = {32'd0, PRODUCT_ID_VALUE};
             REG_DISCOVERY_PROTOCOL: read_reg64 = {32'd0, DISCOVERY_PROTOCOL_VALUE};
             REG_CAPABILITIES:     read_reg64 = {32'd0, CAPABILITIES_VALUE};
+            REG_MULTIBOOT_ADDR:   read_reg64 = {32'd0, multiboot_addr};
+            REG_MULTIBOOT_CTRL:   read_reg64 = 64'd0;
+            REG_MULTIBOOT_STATUS: read_reg64 = {62'd0, multiboot_pending,
+                                                 multiboot_busy};
+            REG_FLASH_MODE:      read_reg64 = {63'd0, flash_update_mode};
+            REG_FLASH_ERASE_ADDR: read_reg64 = {32'd0, flash_erase_addr};
+            REG_FLASH_ERASE_COUNT: read_reg64 = {32'd0, flash_erase_count};
+            REG_FLASH_PROGRAM_ADDR: read_reg64 = {32'd0, flash_program_addr};
+            REG_FLASH_COMMAND:   read_reg64 = 64'd0;
+            REG_FLASH_STATUS:    read_reg64 = {60'd0, flash_update_4k_done,
+                                                flash_erase_done, flash_busy,
+                                                flash_update_mode};
+            REG_FLASH_FIFO_LEVEL: read_reg64 = {50'd0, flash_fifo_level};
             REG_AURORA_STATUS:   read_reg64 = {32'd0, aurora_status};
             REG_AURORA_RX_FRAMES: read_reg64 = {32'd0, aurora_rx_frames};
             REG_AURORA_RX_DROPS: read_reg64 = {32'd0, aurora_rx_drops};
@@ -176,6 +232,19 @@ module fnic_ctrl_regs(
             REG_PRODUCT_ID:       read_reg_low32 = PRODUCT_ID_VALUE;
             REG_DISCOVERY_PROTOCOL: read_reg_low32 = DISCOVERY_PROTOCOL_VALUE;
             REG_CAPABILITIES:     read_reg_low32 = CAPABILITIES_VALUE;
+            REG_MULTIBOOT_ADDR:   read_reg_low32 = multiboot_addr;
+            REG_MULTIBOOT_CTRL:   read_reg_low32 = 32'd0;
+            REG_MULTIBOOT_STATUS: read_reg_low32 = {30'd0, multiboot_pending,
+                                                     multiboot_busy};
+            REG_FLASH_MODE:      read_reg_low32 = {31'd0, flash_update_mode};
+            REG_FLASH_ERASE_ADDR: read_reg_low32 = flash_erase_addr;
+            REG_FLASH_ERASE_COUNT: read_reg_low32 = flash_erase_count;
+            REG_FLASH_PROGRAM_ADDR: read_reg_low32 = flash_program_addr;
+            REG_FLASH_COMMAND:   read_reg_low32 = 32'd0;
+            REG_FLASH_STATUS:    read_reg_low32 = {28'd0, flash_update_4k_done,
+                                                    flash_erase_done, flash_busy,
+                                                    flash_update_mode};
+            REG_FLASH_FIFO_LEVEL: read_reg_low32 = {18'd0, flash_fifo_level};
             REG_AURORA_STATUS:   read_reg_low32 = aurora_status;
             REG_AURORA_RX_FRAMES: read_reg_low32 = aurora_rx_frames;
             REG_AURORA_RX_DROPS: read_reg_low32 = aurora_rx_drops;
@@ -232,6 +301,75 @@ module fnic_ctrl_regs(
                 rx_source_sel <= value[1:0];
                 rx_restart_countdown <= RX_RESTART_CYCLES;
             end
+            REG_MULTIBOOT_ADDR: begin
+                // M300 uses a 32 MiB configuration flash.  WBSTAR discards
+                // address[7:0], so reject non-aligned/out-of-range values.
+                if (!multiboot_busy && !multiboot_pending &&
+                    (value[7:0] == 8'h00) &&
+                    (value[63:25] == 39'd0))
+                    multiboot_addr <= value[31:0];
+            end
+            REG_MULTIBOOT_CTRL: begin
+                // A key prevents an accidental generic register write from
+                // taking PCIe down.  Address 0 selects the Golden image.
+                if (!multiboot_busy && !multiboot_pending &&
+                    (value[31:0] == MULTIBOOT_UNLOCK)) begin
+                    multiboot_pending <= 1'b1;
+                    multiboot_delay_count <= 32'd0;
+                end
+            end
+            REG_FLASH_MODE: begin
+                // Entering update mode diverts XDMA h2c_1 away from IQ TX.
+                // A key prevents an ordinary register clear/set from doing so.
+                if (!flash_busy) begin
+                    if (value[31:0] == FLASH_MODE_ENABLE)
+                        flash_update_mode <= 1'b1;
+                    else if (value[31:0] == 32'd0)
+                        flash_update_mode <= 1'b0;
+                end
+            end
+            REG_FLASH_ERASE_ADDR: begin
+                if (!flash_busy && value[15:0] == 16'd0 &&
+                    value[31:0] >= FLASH_UPDATE_BASE &&
+                    {32'd0, value[31:0]} < FLASH_BYTES)
+                    flash_erase_addr <= value[31:0];
+            end
+            REG_FLASH_ERASE_COUNT: begin
+                if (!flash_busy && value[31:0] != 0 &&
+                    value[63:32] == 0)
+                    flash_erase_count <= value[31:0];
+            end
+            REG_FLASH_PROGRAM_ADDR: begin
+                if (!flash_busy && value[7:0] == 8'd0 &&
+                    value[31:0] >= FLASH_UPDATE_BASE &&
+                    ({32'd0, value[31:0]} + 33'd256) <= FLASH_BYTES)
+                    flash_program_addr <= value[31:0];
+            end
+            REG_FLASH_COMMAND: begin
+                if (flash_update_mode) begin
+                    case (value[31:0])
+                    FLASH_CMD_ERASE: begin
+                        if (!flash_busy && flash_erase_count != 0 &&
+                            ({32'd0, flash_erase_addr} +
+                             ({32'd0, flash_erase_count} << 16)) <= FLASH_BYTES)
+                            flash_erase_start <= 1'b1;
+                    end
+                    FLASH_CMD_PROGRAM: begin
+                        if (!flash_busy)
+                            flash_program_start <= 1'b1;
+                    end
+                    FLASH_CMD_STOP: begin
+                        if (flash_busy)
+                            flash_program_stop <= 1'b1;
+                    end
+                    FLASH_CMD_ACK4K: begin
+                        flash_update_4k_ack <= 1'b1;
+                    end
+                    default: begin
+                    end
+                    endcase
+                end
+            end
             default: begin
             end
             endcase
@@ -258,11 +396,37 @@ module fnic_ctrl_regs(
             timestamp_counter <= 64'd0;
             gpio_out <= DEFAULT_GPIO_OUT;
             gpio_oe <= DEFAULT_GPIO_OE;
+            multiboot_start <= 1'b0;
+            multiboot_addr <= DEFAULT_MULTIBOOT_ADDR;
+            multiboot_pending <= 1'b0;
+            multiboot_delay_count <= 32'd0;
+            flash_update_mode <= 1'b0;
+            flash_erase_addr <= 32'h00a0_0000;
+            flash_erase_count <= 32'd1;
+            flash_erase_start <= 1'b0;
+            flash_program_addr <= 32'h00a0_0000;
+            flash_program_start <= 1'b0;
+            flash_program_stop <= 1'b0;
+            flash_update_4k_ack <= 1'b0;
             tx_packet_bytes <= DEFAULT_RX_PACKET_BYTES;
             command_count <= 64'd0;
             error_count <= 64'd0;
             bad_target_count <= 64'd0;
         end else begin
+            multiboot_start <= 1'b0;
+            flash_erase_start <= 1'b0;
+            flash_program_start <= 1'b0;
+            flash_program_stop <= 1'b0;
+            flash_update_4k_ack <= 1'b0;
+            if (multiboot_pending) begin
+                if (multiboot_delay_count == MULTIBOOT_DELAY_CYCLES - 1'b1) begin
+                    multiboot_pending <= 1'b0;
+                    multiboot_delay_count <= 32'd0;
+                    multiboot_start <= 1'b1;
+                end else begin
+                    multiboot_delay_count <= multiboot_delay_count + 1'b1;
+                end
+            end
             timestamp_counter <= timestamp_counter + 1'b1;
             if (rx_restart_countdown != 16'd0)
                 rx_restart_countdown <= rx_restart_countdown - 1'b1;
@@ -371,6 +535,49 @@ module fnic_ctrl_regs(
                         end
                         REG_CAPABILITIES: begin
                             resp_value0 <= CAPABILITIES_VALUE;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_MULTIBOOT_ADDR: begin
+                            resp_value0 <= multiboot_addr;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_MULTIBOOT_CTRL: begin
+                            resp_value0 <= 32'd0;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_MULTIBOOT_STATUS: begin
+                            resp_value0 <= {30'd0, multiboot_pending,
+                                            multiboot_busy};
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_FLASH_MODE: begin
+                            resp_value0 <= {31'd0, flash_update_mode};
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_FLASH_ERASE_ADDR: begin
+                            resp_value0 <= flash_erase_addr;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_FLASH_ERASE_COUNT: begin
+                            resp_value0 <= flash_erase_count;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_FLASH_PROGRAM_ADDR: begin
+                            resp_value0 <= flash_program_addr;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_FLASH_COMMAND: begin
+                            resp_value0 <= 32'd0;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_FLASH_STATUS: begin
+                            resp_value0 <= {28'd0, flash_update_4k_done,
+                                            flash_erase_done, flash_busy,
+                                            flash_update_mode};
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_FLASH_FIFO_LEVEL: begin
+                            resp_value0 <= {18'd0, flash_fifo_level};
                             resp_value1 <= 32'd0;
                         end
                         REG_AURORA_STATUS: begin

@@ -253,6 +253,79 @@ uint64_t m300_xdma_ctrl::get_timestamp(double timeout_sec)
     return read_reg64(M300_REG_TIMESTAMP, timeout_sec);
 }
 
+m300_ctrl_response m300_xdma_ctrl::multiboot(uint32_t address, double timeout_sec)
+{
+    if ((address & 0xffu) != 0u || address >= (32u * 1024u * 1024u)) {
+        throw std::runtime_error("M300 MultiBoot address must be 256-byte aligned and below 32 MiB");
+    }
+
+    (void)write_reg(M300_REG_MULTIBOOT_ADDR, address, timeout_sec);
+    return write_reg(M300_REG_MULTIBOOT_CTRL, M300_MULTIBOOT_UNLOCK, timeout_sec);
+}
+
+uint32_t m300_xdma_ctrl::multiboot_status(double timeout_sec)
+{
+    return read_reg(M300_REG_MULTIBOOT_STATUS, timeout_sec);
+}
+
+m300_ctrl_response m300_xdma_ctrl::set_flash_update_mode(bool enable, double timeout_sec)
+{
+    return write_reg(M300_REG_FLASH_MODE,
+                     enable ? M300_FLASH_MODE_ENABLE : 0u,
+                     timeout_sec);
+}
+
+m300_ctrl_response m300_xdma_ctrl::configure_flash_erase(uint32_t address,
+                                                          uint32_t block_count,
+                                                          double timeout_sec)
+{
+    const uint64_t erase_bytes = static_cast<uint64_t>(block_count) << 16;
+    if (block_count == 0u || (address & 0xffffu) != 0u ||
+        address < M300_FLASH_UPDATE_ADDR ||
+        static_cast<uint64_t>(address) + erase_bytes > M300_FLASH_BYTES) {
+        throw std::runtime_error("M300 Flash erase range must be 64 KiB aligned and remain in the Update slot");
+    }
+
+    (void)write_reg(M300_REG_FLASH_ERASE_ADDR, address, timeout_sec);
+    return write_reg(M300_REG_FLASH_ERASE_COUNT, block_count, timeout_sec);
+}
+
+m300_ctrl_response m300_xdma_ctrl::start_flash_erase(double timeout_sec)
+{
+    return write_reg(M300_REG_FLASH_COMMAND, M300_FLASH_CMD_ERASE, timeout_sec);
+}
+
+m300_ctrl_response m300_xdma_ctrl::start_flash_program(uint32_t address, double timeout_sec)
+{
+    if ((address & 0xffu) != 0u || address < M300_FLASH_UPDATE_ADDR ||
+        address > M300_FLASH_BYTES - 256u) {
+        throw std::runtime_error("M300 Flash program address must be 256-byte aligned and remain in the Update slot");
+    }
+
+    (void)write_reg(M300_REG_FLASH_PROGRAM_ADDR, address, timeout_sec);
+    return write_reg(M300_REG_FLASH_COMMAND, M300_FLASH_CMD_PROGRAM, timeout_sec);
+}
+
+m300_ctrl_response m300_xdma_ctrl::stop_flash_program(double timeout_sec)
+{
+    return write_reg(M300_REG_FLASH_COMMAND, M300_FLASH_CMD_STOP, timeout_sec);
+}
+
+m300_ctrl_response m300_xdma_ctrl::ack_flash_4k(double timeout_sec)
+{
+    return write_reg(M300_REG_FLASH_COMMAND, M300_FLASH_CMD_ACK4K, timeout_sec);
+}
+
+uint32_t m300_xdma_ctrl::flash_status(double timeout_sec)
+{
+    return read_reg(M300_REG_FLASH_STATUS, timeout_sec);
+}
+
+uint32_t m300_xdma_ctrl::flash_fifo_level(double timeout_sec)
+{
+    return read_reg(M300_REG_FLASH_FIFO_LEVEL, timeout_sec);
+}
+
 m300_ctrl_response m300_xdma_ctrl::clear_counters(uint32_t mask, double timeout_sec)
 {
     return send_command(M300_CMD_CLEAR_COUNTERS, 0x02, M300_TARGET_LOCAL, mask, 0, 0, 0, 0, timeout_sec);

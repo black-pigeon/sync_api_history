@@ -58,6 +58,21 @@ public:
     m300_ctrl_response set_rx_sid(uint32_t sid, double timeout_sec = 1.0);
     m300_ctrl_response set_timestamp(uint64_t ts, double timeout_sec = 1.0);
     uint64_t get_timestamp(double timeout_sec = 1.0);
+    // Arms a delayed ICAP reload. Address 0 reloads Golden, whose bitstream
+    // header then redirects to the User slot.
+    m300_ctrl_response multiboot(uint32_t address = 0u, double timeout_sec = 1.0);
+    uint32_t multiboot_status(double timeout_sec = 1.0);
+    m300_ctrl_response set_flash_update_mode(bool enable, double timeout_sec = 1.0);
+    m300_ctrl_response configure_flash_erase(uint32_t address,
+                                              uint32_t block_count,
+                                              double timeout_sec = 1.0);
+    m300_ctrl_response start_flash_erase(double timeout_sec = 1.0);
+    m300_ctrl_response start_flash_program(uint32_t address,
+                                           double timeout_sec = 1.0);
+    m300_ctrl_response stop_flash_program(double timeout_sec = 1.0);
+    m300_ctrl_response ack_flash_4k(double timeout_sec = 1.0);
+    uint32_t flash_status(double timeout_sec = 1.0);
+    uint32_t flash_fifo_level(double timeout_sec = 1.0);
     m300_ctrl_response clear_counters(uint32_t mask = 0xffffffffu, double timeout_sec = 1.0);
     uint64_t get_counter(uint32_t counter_id, double timeout_sec = 1.0);
 

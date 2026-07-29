@@ -1,0 +1,26 @@
+{
+    signal:[
+        {name:"clk",                    wave:"p........................"},
+        {name:"erase_base_addr",        wave:"2.2."},
+        {name:"erase_start",            wave:"0.10"},
+        {name:"erase_done",             wave:""},
+        {name:"update_base_addr",       wave:"2"},
+        {name:"update_start",           wave:"0"},
+        {name:"update_pp256_done",      wave:""},
+        {name:"flash_pp_data",          wave:"0"},
+        {name:"flash_pp_ready",         wave:""},
+        {name:"rd_base_addr",           wave:"2"},
+        {name:"rd_len",                 wave:"0"},
+        {name:"rd_start",               wave:""},
+        {name:"rd_done",                wave:"0"},
+        {name:"rd_data",                wave:""},
+        {name:"rd_data_valid",          wave:""},
+        {name:"state",                  wave:"22.2..2..2..2", data:["IDLE", "ARBIT", "RDSR", "WREN", "WREN_CHK"]},
+        {name:"cmd",                    wave:"2..2..2..2..2.", data:[, "RDSR", "WREN", "RDSR", "PP"]},
+        {name:"cmd_start",              wave:"0..10.10.10.10"},
+        {name:"cmd_addr",               wave:"2...........2."},
+        {name:"wr_done",                wave:"0.......10......10"},
+        {name:"rd_flash_valid",         wave:"0....10....10"},
+        {name:"rd_flash_data",          wave:"2....2.....2."},
+    ]
+}

@@ -2,10 +2,15 @@
 #
 # DDR and QSPI flash are intentionally not constrained in this design.
 
-# Board configuration bank and JTAG programming startup settings.
+# Board configuration bank settings.
 set_property CFGBVS VCCO [current_design]
 set_property CONFIG_VOLTAGE 3.3 [current_design]
-set_property BITSTREAM.STARTUP.STARTUPCLK JTAGCLK [current_design]
+
+# Configuration Flash user-access pins.  CCLK is driven through STARTUPE2;
+# these three package pins match the proven HXL100 XC7A200T design.
+set_property -dict {PACKAGE_PIN T19 IOSTANDARD LVCMOS33} [get_ports flash_cs_n]
+set_property -dict {PACKAGE_PIN R22 IOSTANDARD LVCMOS33} [get_ports flash_miso]
+set_property -dict {PACKAGE_PIN P22 IOSTANDARD LVCMOS33} [get_ports flash_mosi]
 
 # AD9361 LVDS interface
 set_property -dict {PACKAGE_PIN J21 IOSTANDARD LVDS_25 DIFF_TERM 1} [get_ports rx_clk_in_n]

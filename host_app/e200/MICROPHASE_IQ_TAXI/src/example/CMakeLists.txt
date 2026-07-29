@@ -32,6 +32,8 @@ add_iqtaxi_example(m300_tx_iq_probe m300/m300_tx_iq_probe.cpp)
 add_iqtaxi_example(m300_ad9361_spi_probe m300/m300_ad9361_spi_probe.cpp)
 add_iqtaxi_example(m300_ad9361_init_probe m300/m300_ad9361_init_probe.cpp)
 add_iqtaxi_example(m300_ad9361_status_probe m300/m300_ad9361_status_probe.cpp)
+add_iqtaxi_example(m300_flash_update m300/m300_flash_update.cpp)
+target_link_options(m300_flash_update PRIVATE -Wl,--disable-new-dtags)
 
 find_package(OpenGL REQUIRED)
 find_package(PkgConfig REQUIRED)

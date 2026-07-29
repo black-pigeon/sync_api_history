@@ -7,6 +7,7 @@ REPO_ROOT="$(cd "${HDL_DIR}/../.." && pwd)"
 PROJECT_NAME="${M300_PROJECT_NAME:-m300}"
 PROJECT_TAG="${M300_PROJECT_TAG:-}"
 PROJECT_DIR="${M300_PROJECT_DIR:-}"
+OUTPUT_BIT=""
 
 while [ "$#" -gt 0 ]; do
 	case "$1" in
@@ -22,6 +23,10 @@ while [ "$#" -gt 0 ]; do
 			PROJECT_TAG="$2"
 			shift 2
 			;;
+		--output-bit)
+			OUTPUT_BIT="$2"
+			shift 2
+			;;
 		-h|--help)
 			cat <<'EOF'
 Usage: build_m300_bit.sh [options]
@@ -30,6 +35,7 @@ Options:
   --project-name <name>  Vivado project name
   --project-dir <dir>    Vivado project directory
   --tag <tag>            Optional version tag; defaults project name/dir
+  --output-bit <path>    Copy the generated bitstream to this path
 EOF
 			exit 0
 			;;
@@ -64,4 +70,4 @@ fi
 
 vivado -mode batch \
 	-source "${HDL_DIR}/scripts/build_m300_bit.tcl" \
-	-tclargs "${PROJECT_NAME}" "${PROJECT_DIR}"
+	-tclargs "${PROJECT_NAME}" "${PROJECT_DIR}" "${OUTPUT_BIT}"

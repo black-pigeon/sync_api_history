@@ -28,24 +28,48 @@ if {$argc >= 1 && [lindex $argv 0] ne ""} {
 if {$argc >= 2 && [lindex $argv 1] ne ""} {
     set proj_dir [file normalize [lindex $argv 1]]
 }
+set output_bit ""
+if {$argc >= 3 && [lindex $argv 2] ne ""} {
+    set output_bit [file normalize [lindex $argv 2]]
+}
 set proj_path [file normalize [file join $proj_dir "${proj_name}.xpr"]]
 
 open_project $proj_path
 update_compile_order -fileset sources_1
 set impl_run [m300_select_impl_run]
 set impl_name [get_property NAME $impl_run]
+set synth_rebuilt 0
 
-if {[get_property PROGRESS [get_runs synth_1]] != "100%"} {
+set synth_status [get_property STATUS [get_runs synth_1]]
+if {[get_property PROGRESS [get_runs synth_1]] ne "100%" ||
+    ![string match "*Complete*" $synth_status]} {
+    reset_run synth_1
     launch_runs synth_1 -jobs 4
     wait_on_run synth_1
+    set synth_rebuilt 1
 }
 
-launch_runs $impl_run -to_step write_bitstream -jobs 4
-wait_on_run $impl_run
+set impl_status [get_property STATUS $impl_run]
+if {$synth_rebuilt || [get_property PROGRESS $impl_run] ne "100%" ||
+    ![string match "*Complete*" $impl_status]} {
+    reset_run $impl_run
+    launch_runs $impl_run -to_step write_bitstream -jobs 4
+    wait_on_run $impl_run
+}
 
 if {[get_property PROGRESS $impl_run] != "100%"} {
     error "$impl_name did not finish"
 }
 
+set generated_bit [file normalize [file join [get_property DIRECTORY $impl_run] system_top.bit]]
+if {$output_bit ne ""} {
+    file mkdir [file dirname $output_bit]
+    file copy -force $generated_bit $output_bit
+}
+
 puts "M300 Vivado 2019.1 bitstream generated:"
-puts [file normalize [file join [get_property DIRECTORY $impl_run] system_top.bit]]
+puts $generated_bit
+if {$output_bit ne ""} {
+    puts "M300 bitstream copied to:"
+    puts $output_bit
+}

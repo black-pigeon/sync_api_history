@@ -63,7 +63,11 @@ module system_top (
     output wire       spi_csn_0,
     output wire       spi_clk,
     output wire       spi_mosi,
-    input  wire       spi_miso
+    input  wire       spi_miso,
+
+    output wire       flash_cs_n,
+    input  wire       flash_miso,
+    output wire       flash_mosi
 );
 
     wire         ad9361_clk;
@@ -198,6 +202,23 @@ module system_top (
     wire [31:0] gpio_out;
     wire [31:0] gpio_oe;
     wire [31:0] gpio_in;
+    wire        multiboot_start;
+    wire [31:0] multiboot_addr;
+    wire        multiboot_busy;
+    wire        flash_update_mode;
+    wire [31:0] flash_erase_addr;
+    wire [31:0] flash_erase_count;
+    wire        flash_erase_start;
+    wire [31:0] flash_program_addr;
+    wire        flash_program_start;
+    wire        flash_program_stop;
+    wire        flash_update_4k_ack;
+    wire        flash_busy;
+    wire        flash_erase_done;
+    wire        flash_update_4k_done;
+    wire [13:0] flash_fifo_level;
+    wire        flash_axis_tready;
+    wire        flash_spi_clk;
     wire [31:0] center_axi_awaddr;
     wire [2:0]  center_axi_awprot;
     wire        center_axi_awvalid;
@@ -326,6 +347,47 @@ module system_top (
     assign spi_csn_0 = ad9361_spi_csn;
     assign spi_clk = ad9361_spi_clk;
     assign spi_mosi = ad9361_spi_mosi;
+
+    // ICAP is independent of the external flash-update SPI data path.  A
+    // normal reload targets Golden at address 0; Golden's bitstream header
+    // redirects to the User slot and supplies configuration fallback.
+    multiboot_ctrl #(
+        .DEVICE_ID(32'h0363_6093)
+    ) u_multiboot_ctrl (
+        .clk(bus_clk),
+        .rst_n(bus_rst_n),
+        .multiboot_start(multiboot_start),
+        .multiboot_addr(multiboot_addr),
+        .busy(multiboot_busy)
+    );
+
+    flash_download #(
+        .FLASH_ADDR_BYTES(4)
+    ) u_flash_download (
+        .clk                    (bus_clk),
+        .rst                    (bus_rst),
+        .flash_update_mode      (flash_update_mode),
+        .s_axis_tdata           (tx_tdata),
+        .s_axis_tkeep           (tx_tkeep),
+        .s_axis_tlast           (tx_tlast),
+        .s_axis_tvalid          (tx_tvalid && flash_update_mode),
+        .s_axis_tready          (flash_axis_tready),
+        .erase_block_base_addr  (flash_erase_addr),
+        .erase_block_num        (flash_erase_count),
+        .erase_start            (flash_erase_start),
+        .erase_done             (flash_erase_done),
+        .update_base_addr       (flash_program_addr),
+        .update_start           (flash_program_start),
+        .update_stop            (flash_program_stop),
+        .update_4k_ack          (flash_update_4k_ack),
+        .update_4k_done         (flash_update_4k_done),
+        .busy                   (flash_busy),
+        .fifo_level             (flash_fifo_level),
+        .o_spi_clk              (flash_spi_clk),
+        .o_spi_cs_n             (flash_cs_n),
+        .i_spi_miso             (flash_miso),
+        .o_spi_mosi             (flash_mosi)
+    );
 
     // Hold both sides of the CDC FIFOs in reset until MIG calibration is
     // complete. Reset release is synchronized independently in each domain.
@@ -534,6 +596,21 @@ module system_top (
         .gpio_out               (gpio_out),
         .gpio_oe                (gpio_oe),
         .gpio_in                (gpio_in),
+        .multiboot_start        (multiboot_start),
+        .multiboot_addr         (multiboot_addr),
+        .multiboot_busy         (multiboot_busy),
+        .flash_update_mode      (flash_update_mode),
+        .flash_erase_addr       (flash_erase_addr),
+        .flash_erase_count      (flash_erase_count),
+        .flash_erase_start      (flash_erase_start),
+        .flash_program_addr     (flash_program_addr),
+        .flash_program_start    (flash_program_start),
+        .flash_program_stop     (flash_program_stop),
+        .flash_update_4k_ack    (flash_update_4k_ack),
+        .flash_busy             (flash_busy),
+        .flash_erase_done       (flash_erase_done),
+        .flash_update_4k_done   (flash_update_4k_done),
+        .flash_fifo_level       (flash_fifo_level),
         .xdma_status            (xdma_status),
         .rx_fifo_wr_level       (16'd0),
         .rx_fifo_rd_level       (16'd0),
@@ -753,6 +830,7 @@ module system_top (
         .fifo_rst        (tx_deepfifo_fifo_rst),
         .s_axis_tdata    (tx_tdata),
         .s_axis_tvalid   (tx_tvalid && user_lnk_up && !h2c_sink_mode &&
+                          !flash_update_mode &&
                           !tx_deepfifo_fifo_rst),
         .s_axis_tready   (tx_deepfifo_tready),
         .m_axis_tdata    (tx_deepfifo_tdata),
@@ -816,9 +894,10 @@ module system_top (
     assign iq_tx128_tkeep = h2c_sink_mode ? 16'd0 : tx_split_tkeep;
     assign iq_tx128_tlast = h2c_sink_mode ? 1'b0 : tx_split_tlast;
     assign iq_tx128_tvalid = h2c_sink_mode ? 1'b0 : tx_split_tvalid;
-    assign tx_tready = h2c_sink_mode ? 1'b1 :
-                       (user_lnk_up && !tx_deepfifo_fifo_rst &&
-                        tx_deepfifo_tready);
+    assign tx_tready = flash_update_mode ? flash_axis_tready :
+                       (h2c_sink_mode ? 1'b1 :
+                        (user_lnk_up && !tx_deepfifo_fifo_rst &&
+                         tx_deepfifo_tready));
 
 endmodule
 
