@@ -136,6 +136,13 @@ ssize_t xdma_xfer_submit(void *dev_hndl, int channel, bool write, u64 ep_addr,
 ssize_t xdma_xfer_submit_nowait(void *cb_hndl, void *dev_hndl, int channel, bool write, u64 ep_addr,
 			struct sg_table *sgt, bool dma_mapped, int timeout_ms);
 
+/*
+ * Cancel all queued asynchronous transfers on one engine.  The engine is
+ * stopped before its queue is detached, and every cancelled callback is
+ * completed with -ECANCELED before this function returns.
+ */
+int xdma_xfer_cancel_nowait_all(void *dev_hndl, int channel, bool write);
+
 
 ssize_t xdma_xfer_completion(void *cb_hndl, void *dev_hndl, int channel, bool write, u64 ep_addr,
 			struct sg_table *sgt, bool dma_mapped, int timeout_ms);

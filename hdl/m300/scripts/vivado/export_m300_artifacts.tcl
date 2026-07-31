@@ -18,7 +18,7 @@ set artifact_dir [file join $root_dir "artifacts" "m300"]
 if {$argc >= 3 && [lindex $argv 2] ne ""} {
   set artifact_dir [file normalize [lindex $argv 2]]
 }
-set cfgmem_interface "SPIx1"
+set cfgmem_interface "SPIx4"
 if {$argc >= 4 && [lindex $argv 3] ne ""} {
   set cfgmem_interface [lindex $argv 3]
 }
@@ -156,8 +156,9 @@ if {$bit_file eq "" || ![file exists $bit_file]} {
 }
 
 file mkdir $artifact_dir
-set out_bit [file join $artifact_dir "m300.bit"]
-set out_bin [file join $artifact_dir "m300.bin"]
+set artifact_base "m300_golden"
+set out_bit [file join $artifact_dir "${artifact_base}.bit"]
+set out_bin [file join $artifact_dir "${artifact_base}.bin"]
 file copy -force $bit_file $out_bit
 
 write_cfgmem -force \

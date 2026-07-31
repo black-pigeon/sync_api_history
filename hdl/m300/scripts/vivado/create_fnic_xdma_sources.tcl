@@ -13,7 +13,11 @@ proc fnic_xdma_add_rel_files {fileset root_dir relpaths args} {
   }
   set files [list]
   foreach rel $relpaths {
-    lappend files [file join $root_dir $rel]
+    set path [file join $root_dir $rel]
+    if {![file exists $path]} {
+      error "missing tracked M300 project input: $path"
+    }
+    lappend files $path
   }
   add_files -fileset $fileset {*}$args $files
 }
@@ -21,18 +25,19 @@ proc fnic_xdma_add_rel_files {fileset root_dir relpaths args} {
 set fnic_xdma_source_rel_files [list \
   "hdl/deep_fifo_core.v" \
   "hdl/fifo_2clk_xpm_compat.v" \
+  "hdl/flash_controller/flash_controller.v" \
+  "hdl/flash_controller/spi_wr_rd.v" \
+  "hdl/flash_update/flash_download.v" \
+  "hdl/flash_update/icape2_ctrl.v" \
+  "hdl/flash_update/m300_flash_read_stream_128.v" \
+  "hdl/flash_update/m300_flash_stream_fifo.v" \
+  "hdl/flash_update/update_handler.v" \
   "hdl/fnic_ad9361_spi_bridge_256.v" \
   "hdl/fnic_center_ctrl_bridge_256.v" \
   "hdl/fnic_ctrl_parser_256.v" \
   "hdl/fnic_ctrl_regs.v" \
   "hdl/fnic_protocol_core_256.v" \
   "hdl/fnic_resp_builder_256.v" \
-  "hdl/flash_controller/spi_wr_rd.v" \
-  "hdl/flash_controller/flash_controller.v" \
-  "hdl/flash_update/icape2_ctrl.v" \
-  "hdl/flash_update/m300_flash_stream_fifo.v" \
-  "hdl/flash_update/update_handler.v" \
-  "hdl/flash_update/flash_download.v" \
   "hdl/i2c_cfg.v" \
   "hdl/i2c_driver.v" \
   "hdl/m300_c2h_test_source_128.v" \
@@ -85,281 +90,17 @@ set fnic_xdma_source_rel_files [list \
   "src/async_fifo/sync_r2w.v" \
   "src/async_fifo/sync_w2r.v" \
   "src/async_fifo/wptr_full.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/hdl/design_1_wrapper.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_axi_ad9361_0_0/design_1_axi_ad9361_0_0_sim_netlist.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_axi_ad9361_0_0/design_1_axi_ad9361_0_0_stub.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_axi_ad9361_0_0/sim/design_1_axi_ad9361_0_0.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_axi_ad9361_0_0/synth/design_1_axi_ad9361_0_0.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_clk_wiz_0_0/design_1_clk_wiz_0_0.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_clk_wiz_0_0/design_1_clk_wiz_0_0_clk_wiz.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_clk_wiz_0_0/design_1_clk_wiz_0_0_sim_netlist.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_clk_wiz_0_0/design_1_clk_wiz_0_0_stub.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_ctrl_addr_decode.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_ctrl_read.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_ctrl_reg.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_ctrl_reg_bank.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_ctrl_top.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_ctrl_write.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc_ar_channel.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc_aw_channel.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc_b_channel.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc_cmd_arbiter.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc_cmd_fsm.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc_cmd_translator.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc_fifo.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc_incr_cmd.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc_r_channel.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc_simple_fifo.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc_w_channel.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc_wr_cmd_fsm.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_axi_mc_wrap_cmd.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_a_upsizer.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_axi_register_slice.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_axi_upsizer.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_axic_register_slice.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_carry_and.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_carry_latch_and.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_carry_latch_or.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_carry_or.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_command_fifo.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_comparator.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_comparator_sel.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_comparator_sel_static.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_r_upsizer.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/axi/mig_7series_v4_2_ddr_w_upsizer.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/clocking/mig_7series_v4_2_clk_ibuf.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/clocking/mig_7series_v4_2_infrastructure.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/clocking/mig_7series_v4_2_iodelay_ctrl.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/clocking/mig_7series_v4_2_tempmon.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_arb_mux.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_arb_row_col.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_arb_select.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_bank_cntrl.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_bank_common.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_bank_compare.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_bank_mach.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_bank_queue.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_bank_state.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_col_mach.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_mc.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_rank_cntrl.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_rank_common.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_rank_mach.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/controller/mig_7series_v4_2_round_robin_arb.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/design_1_mig_7series_0_0.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/design_1_mig_7series_0_0_mig.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/design_1_mig_7series_0_0_mig_sim.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/ecc/mig_7series_v4_2_ecc_buf.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/ecc/mig_7series_v4_2_ecc_dec_fix.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/ecc/mig_7series_v4_2_ecc_gen.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/ecc/mig_7series_v4_2_ecc_merge_enc.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/ecc/mig_7series_v4_2_fi_xor.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/ip_top/mig_7series_v4_2_mem_intfc.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/ip_top/mig_7series_v4_2_memc_ui_top_axi.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_byte_group_io.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_byte_lane.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_calib_top.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_if_post_fifo.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_mc_phy.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_mc_phy_wrapper.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_of_pre_fifo.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_4lanes.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_ck_addr_cmd_delay.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_dqs_found_cal.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_dqs_found_cal_hr.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_init.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_ocd_cntlr.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_ocd_data.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_ocd_edge.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_ocd_lim.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_ocd_mux.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_ocd_po_cntlr.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_ocd_samp.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_oclkdelay_cal.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_prbs_rdlvl.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_rdlvl.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_tempmon.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_top.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_wrcal.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_wrlvl.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_phy_wrlvl_off_delay.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_prbs_gen.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_ddr_skip_calib_tap.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_poc_cc.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_poc_edge_store.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_poc_meta.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_poc_pd.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_poc_tap_base.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/phy/mig_7series_v4_2_poc_top.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/ui/mig_7series_v4_2_ui_cmd.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/ui/mig_7series_v4_2_ui_rd_data.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/ui/mig_7series_v4_2_ui_top.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_mig_7series_0_0/design_1_mig_7series_0_0/user_design/rtl/ui/mig_7series_v4_2_ui_wr_data.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_smartconnect_0_0/sim/design_1_smartconnect_0_0.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_smartconnect_0_0/synth/design_1_smartconnect_0_0.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_util_ds_buf_0/design_1_util_ds_buf_0_sim_netlist.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_util_ds_buf_0/design_1_util_ds_buf_0_stub.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xbar_0/design_1_xbar_0_sim_netlist.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xbar_0/design_1_xbar_0_stub.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xbar_0/sim/design_1_xbar_0.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xbar_0/synth/design_1_xbar_0.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/design_1_xdma_0_0_sim_netlist.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/design_1_xdma_0_0_stub.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/sim/design_1_xdma_0_0_pcie2_ip.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_axi_basic_rx.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_axi_basic_rx_null_gen.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_axi_basic_rx_pipeline.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_axi_basic_top.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_axi_basic_tx.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_axi_basic_tx_pipeline.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_axi_basic_tx_thrtl_ctl.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_core_top.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_gt_common.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_gt_rx_valid_filter_7x.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_gt_top.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_gt_wrapper.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_gtp_cpllpd_ovrd.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_gtp_pipe_drp.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_gtp_pipe_rate.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_gtp_pipe_reset.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_gtx_cpllpd_ovrd.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pcie2_top.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pcie_7x.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pcie_bram_7x.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pcie_bram_top_7x.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pcie_brams_7x.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pcie_pipe_lane.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pcie_pipe_misc.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pcie_pipe_pipeline.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pcie_top.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pipe_clock.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pipe_drp.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pipe_eq.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pipe_rate.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pipe_reset.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pipe_sync.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pipe_user.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_pipe_wrapper.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_qpll_drp.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_qpll_reset.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_qpll_wrapper.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/source/design_1_xdma_0_0_pcie2_ip_rxeq_scan.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_0/synth/design_1_xdma_0_0_pcie2_ip.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_1/sim/xdma_v4_1_3_blk_mem_64_reg_be.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_2/sim/xdma_v4_1_3_blk_mem_64_noreg_be.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_3/sim/pcie2_fifo_generator_dma_cpl.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/ip_4/sim/pcie2_fifo_generator_tgt_brdg.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/sim/design_1_xdma_0_0.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/synth/design_1_xdma_0_0.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/xdma_v4_1/hdl/verilog/design_1_xdma_0_0_axi_stream_intf.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/xdma_v4_1/hdl/verilog/design_1_xdma_0_0_cfg_sideband.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/xdma_v4_1/hdl/verilog/design_1_xdma_0_0_core_top.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/xdma_v4_1/hdl/verilog/design_1_xdma_0_0_dma_bram_wrap.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/xdma_v4_1/hdl/verilog/design_1_xdma_0_0_dma_bram_wrap_1024.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/xdma_v4_1/hdl/verilog/design_1_xdma_0_0_dma_cpl.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/xdma_v4_1/hdl/verilog/design_1_xdma_0_0_dma_req.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/xdma_v4_1/hdl/verilog/design_1_xdma_0_0_pcie2_to_pcie3_wrapper.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/xdma_v4_1/hdl/verilog/design_1_xdma_0_0_rx_demux.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/xdma_v4_1/hdl/verilog/design_1_xdma_0_0_rx_destraddler.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/xdma_v4_1/hdl/verilog/design_1_xdma_0_0_tgt_cpl.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/xdma_v4_1/hdl/verilog/design_1_xdma_0_0_tgt_req.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ip/design_1_xdma_0_0/xdma_v4_1/hdl/verilog/design_1_xdma_0_0_tx_mux.sv" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/084d/axi_ad9361.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/084d/axi_ad9361_rx.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/084d/axi_ad9361_rx_channel.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/084d/axi_ad9361_rx_pnmon.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/084d/axi_ad9361_tdd.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/084d/axi_ad9361_tdd_if.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/084d/axi_ad9361_tx.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/084d/axi_ad9361_tx_channel.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/084d/xilinx/axi_ad9361_cmos_if.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/084d/xilinx/axi_ad9361_lvds_if.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/1f5a/hdl/fifo_generator_v13_2_rfs.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/1f5a/simulation/fifo_generator_vlog_beh.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/4d88/hdl/axi_register_slice_v2_1_vl_rfs.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/5b9c/hdl/axi_data_fifo_v2_1_vl_rfs.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/90ef/hdl/verilog/axi_infrastructure_header.vh" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/90ef/hdl/verilog/axidma_fifo.vh" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/90ef/hdl/verilog/dma_defines.vh" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/90ef/hdl/verilog/dma_soft_defines.vh" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/90ef/hdl/verilog/pciedmacoredefines.vh" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/90ef/hdl/verilog/xdma_axi4mm_axi_bridge.vh" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/ace7/hdl/axi_crossbar_v2_1_vl_rfs.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/b752/hdl/generic_baseblocks_v2_1_vl_rfs.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/c001/simulation/blk_mem_gen_v8_4.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/c923/mmcm_pll_drp_func_7s_mmcm.vh" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/c923/mmcm_pll_drp_func_7s_pll.vh" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/c923/mmcm_pll_drp_func_us_mmcm.vh" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/c923/mmcm_pll_drp_func_us_pll.vh" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/c923/mmcm_pll_drp_func_us_plus_mmcm.vh" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/c923/mmcm_pll_drp_func_us_plus_pll.vh" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/ad_addsub.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/ad_datafmt.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/ad_dds.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/ad_dds_1.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/ad_dds_2.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/ad_dds_cordic_pipe.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/ad_dds_sine.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/ad_dds_sine_cordic.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/ad_iqcor.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/ad_pnmon.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/ad_pps_receiver.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/ad_rst.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/ad_tdd_control.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/up_adc_channel.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/up_adc_common.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/up_axi.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/up_clock_mon.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/up_dac_channel.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/up_dac_common.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/up_delay_cntrl.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/up_tdd_cntrl.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/up_xfer_cntrl.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/common/up_xfer_status.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/e6d5/hdl/fifo_generator_v13_1_rfs.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/e6d5/simulation/fifo_generator_vlog_beh.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/ec67/hdl/axi_infrastructure_v1_1_0.vh" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/ec67/hdl/axi_infrastructure_v1_1_vl_rfs.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/xilinx/common/ad_data_clk.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/xilinx/common/ad_data_in.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/xilinx/common/ad_data_out.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/xilinx/common/ad_dcfilter.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/ipshared/xilinx/common/ad_mul.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/sim/design_1.v" \
-  "vivado/project/m300/m300.srcs/sources_1/bd/design_1/synth/design_1.v" \
 ]
-
-# The exported list above contains the original project's generated BD/IP
-# products.  A recreated project generates its own design_1 products below;
-# importing the old copies as well creates duplicate module/IP names and can
-# make system_top elaborate against a stale SmartConnect netlist.
-set fnic_xdma_filtered_source_rel_files [list]
-foreach rel $fnic_xdma_source_rel_files {
-  if {![string match "vivado/project/m300/m300.srcs/sources_1/bd/*" $rel]} {
-    lappend fnic_xdma_filtered_source_rel_files $rel
-  }
-}
-set fnic_xdma_source_rel_files $fnic_xdma_filtered_source_rel_files
 
 set fnic_xdma_ip_rel_files [list \
-  "lib/ip/ila_0/ila_0.xci" \
-  "lib/ip/ila_1/ila_1.xci" \
+  "lib/ip/ila_0.xcix" \
+  "lib/ip/ila_1.xcix" \
 ]
-
-set fnic_xdma_image_role "update"
-if {[info exists proj_tag] && [string tolower $proj_tag] eq "golden"} {
-  set fnic_xdma_image_role "golden"
-}
-if {[info exists proj_tag] && [string tolower $proj_tag] eq "update"} {
-  set fnic_xdma_image_role "update"
-}
-set fnic_xdma_multiboot_xdc "xdc/multiboot_${fnic_xdma_image_role}.xdc"
 
 set fnic_xdma_constraint_rel_files [list \
   "xdc/clock_groups.xdc" \
   "xdc/ddr4_pin.xdc" \
-  $fnic_xdma_multiboot_xdc \
+  "xdc/multiboot_golden.xdc" \
   "xdc/pinmap.xdc" \
 ]
 

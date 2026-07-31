@@ -59,7 +59,7 @@ public:
     m300_ctrl_response set_rx_sid(uint32_t sid, double timeout_sec = 1.0);
     m300_ctrl_response set_timestamp(uint64_t ts, double timeout_sec = 1.0);
     uint64_t get_timestamp(double timeout_sec = 1.0);
-    // Address 0 reloads Golden first, preserving fallback if Update is bad.
+    // The current single-image layout reloads the only boot image at address 0.
     m300_ctrl_response multiboot(uint32_t address = 0u, double timeout_sec = 1.0);
     uint32_t multiboot_status(double timeout_sec = 1.0);
     m300_ctrl_response set_flash_update_mode(bool enable, double timeout_sec = 1.0);
@@ -71,6 +71,9 @@ public:
                                            double timeout_sec = 1.0);
     m300_ctrl_response stop_flash_program(double timeout_sec = 1.0);
     m300_ctrl_response ack_flash_4k(double timeout_sec = 1.0);
+    m300_ctrl_response start_flash_read(uint32_t address,
+                                        uint32_t bytes,
+                                        double timeout_sec = 1.0);
     uint32_t flash_status(double timeout_sec = 1.0);
     uint32_t flash_fifo_level(double timeout_sec = 1.0);
     m300_ctrl_response clear_counters(uint32_t mask = 0xffffffffu, double timeout_sec = 1.0);

@@ -52,10 +52,16 @@ module fnic_ctrl_regs #(
     output reg          flash_program_start,
     output reg          flash_program_stop,
     output reg          flash_update_4k_ack,
+    output reg  [31:0]  flash_read_addr,
+    output reg  [31:0]  flash_read_bytes,
+    output reg          flash_read_start,
     input  wire         flash_busy,
     input  wire         flash_erase_done,
     input  wire         flash_update_4k_done,
+    input  wire         flash_read_done,
+    input  wire         flash_read_overflow,
     input  wire [13:0]  flash_fifo_level,
+    input  wire [15:0]  flash_debug_status,
 
     input  wire [31:0]  aurora_status,
     input  wire [31:0]  xdma_status,
@@ -111,6 +117,8 @@ module fnic_ctrl_regs #(
     localparam REG_FLASH_COMMAND   = 32'h0001_00c0;
     localparam REG_FLASH_STATUS    = 32'h0001_00c8;
     localparam REG_FLASH_FIFO_LEVEL = 32'h0001_00d0;
+    localparam REG_FLASH_READ_ADDR = 32'h0001_00d8;
+    localparam REG_FLASH_READ_BYTES = 32'h0001_00e0;
     localparam REG_AURORA_STATUS   = 32'h0002_0000;
     localparam REG_AURORA_RX_FRAMES = 32'h0002_0010;
     localparam REG_AURORA_RX_DROPS  = 32'h0002_0018;
@@ -134,10 +142,13 @@ module fnic_ctrl_regs #(
     localparam FLASH_CMD_PROGRAM = 32'h5052_4f47; // "PROG"
     localparam FLASH_CMD_STOP    = 32'h5354_4f50; // "STOP"
     localparam FLASH_CMD_ACK4K   = 32'h4143_4b34; // "ACK4"
-    localparam [32:0] FLASH_BYTES = 33'h0200_0000;
-    localparam [31:0] FLASH_UPDATE_BASE = 32'h00a0_0000;
-    // Reboot through Golden first.  The Golden bitstream's XDC header then
-    // redirects configuration to the User slot at 0x00a0_0000.
+    localparam FLASH_CMD_READ    = 32'h5245_4144; // "READ"
+    // The MX25L25645G is 32 MiB, but the verified HXL command path uses
+    // three-byte addresses.  Restrict online access to the lower 16 MiB so
+    // an out-of-range request can never wrap around into the boot image.
+    localparam [32:0] FLASH_ONLINE_BYTES = 33'h0100_0000;
+    localparam [31:0] FLASH_IMAGE_BASE = 32'h0000_0000;
+    // The single image is loaded directly from address zero.
     localparam DEFAULT_MULTIBOOT_ADDR = 32'h0000_0000;
     localparam DISCOVERY_COOKIE = 32'h4453_4356; // "DSCV"
     localparam [63:0] DISCOVERY_NONCE_XOR = 64'h4951_5458_4d33_3030;
@@ -196,10 +207,14 @@ module fnic_ctrl_regs #(
             REG_FLASH_ERASE_COUNT: read_reg64 = {32'd0, flash_erase_count};
             REG_FLASH_PROGRAM_ADDR: read_reg64 = {32'd0, flash_program_addr};
             REG_FLASH_COMMAND:   read_reg64 = 64'd0;
-            REG_FLASH_STATUS:    read_reg64 = {60'd0, flash_update_4k_done,
+            REG_FLASH_STATUS:    read_reg64 = {32'd0, flash_debug_status,
+                                                10'd0, flash_read_overflow,
+                                                flash_read_done, flash_update_4k_done,
                                                 flash_erase_done, flash_busy,
                                                 flash_update_mode};
             REG_FLASH_FIFO_LEVEL: read_reg64 = {50'd0, flash_fifo_level};
+            REG_FLASH_READ_ADDR: read_reg64 = {32'd0, flash_read_addr};
+            REG_FLASH_READ_BYTES: read_reg64 = {32'd0, flash_read_bytes};
             REG_AURORA_STATUS:   read_reg64 = {32'd0, aurora_status};
             REG_AURORA_RX_FRAMES: read_reg64 = {32'd0, aurora_rx_frames};
             REG_AURORA_RX_DROPS: read_reg64 = {32'd0, aurora_rx_drops};
@@ -241,10 +256,15 @@ module fnic_ctrl_regs #(
             REG_FLASH_ERASE_COUNT: read_reg_low32 = flash_erase_count;
             REG_FLASH_PROGRAM_ADDR: read_reg_low32 = flash_program_addr;
             REG_FLASH_COMMAND:   read_reg_low32 = 32'd0;
-            REG_FLASH_STATUS:    read_reg_low32 = {28'd0, flash_update_4k_done,
+            REG_FLASH_STATUS:    read_reg_low32 = {flash_debug_status, 10'd0,
+                                                    flash_read_overflow,
+                                                    flash_read_done,
+                                                    flash_update_4k_done,
                                                     flash_erase_done, flash_busy,
                                                     flash_update_mode};
             REG_FLASH_FIFO_LEVEL: read_reg_low32 = {18'd0, flash_fifo_level};
+            REG_FLASH_READ_ADDR: read_reg_low32 = flash_read_addr;
+            REG_FLASH_READ_BYTES: read_reg_low32 = flash_read_bytes;
             REG_AURORA_STATUS:   read_reg_low32 = aurora_status;
             REG_AURORA_RX_FRAMES: read_reg_low32 = aurora_rx_frames;
             REG_AURORA_RX_DROPS: read_reg_low32 = aurora_rx_drops;
@@ -330,8 +350,8 @@ module fnic_ctrl_regs #(
             end
             REG_FLASH_ERASE_ADDR: begin
                 if (!flash_busy && value[15:0] == 16'd0 &&
-                    value[31:0] >= FLASH_UPDATE_BASE &&
-                    {32'd0, value[31:0]} < FLASH_BYTES)
+                    value[31:0] >= FLASH_IMAGE_BASE &&
+                    {32'd0, value[31:0]} < FLASH_ONLINE_BYTES)
                     flash_erase_addr <= value[31:0];
             end
             REG_FLASH_ERASE_COUNT: begin
@@ -341,9 +361,18 @@ module fnic_ctrl_regs #(
             end
             REG_FLASH_PROGRAM_ADDR: begin
                 if (!flash_busy && value[7:0] == 8'd0 &&
-                    value[31:0] >= FLASH_UPDATE_BASE &&
-                    ({32'd0, value[31:0]} + 33'd256) <= FLASH_BYTES)
+                    value[31:0] >= FLASH_IMAGE_BASE &&
+                    ({32'd0, value[31:0]} + 33'd256) <= FLASH_ONLINE_BYTES)
                     flash_program_addr <= value[31:0];
+            end
+            REG_FLASH_READ_ADDR: begin
+                if (!flash_busy &&
+                    {32'd0, value[31:0]} < FLASH_ONLINE_BYTES)
+                    flash_read_addr <= value[31:0];
+            end
+            REG_FLASH_READ_BYTES: begin
+                if (!flash_busy && value[31:0] != 0 && value[63:32] == 0)
+                    flash_read_bytes <= value[31:0];
             end
             REG_FLASH_COMMAND: begin
                 if (flash_update_mode) begin
@@ -351,7 +380,7 @@ module fnic_ctrl_regs #(
                     FLASH_CMD_ERASE: begin
                         if (!flash_busy && flash_erase_count != 0 &&
                             ({32'd0, flash_erase_addr} +
-                             ({32'd0, flash_erase_count} << 16)) <= FLASH_BYTES)
+                             ({32'd0, flash_erase_count} << 16)) <= FLASH_ONLINE_BYTES)
                             flash_erase_start <= 1'b1;
                     end
                     FLASH_CMD_PROGRAM: begin
@@ -364,6 +393,12 @@ module fnic_ctrl_regs #(
                     end
                     FLASH_CMD_ACK4K: begin
                         flash_update_4k_ack <= 1'b1;
+                    end
+                    FLASH_CMD_READ: begin
+                        if (!flash_busy && flash_read_bytes != 0 &&
+                            ({32'd0, flash_read_addr} +
+                             {32'd0, flash_read_bytes}) <= FLASH_ONLINE_BYTES)
+                            flash_read_start <= 1'b1;
                     end
                     default: begin
                     end
@@ -401,13 +436,16 @@ module fnic_ctrl_regs #(
             multiboot_pending <= 1'b0;
             multiboot_delay_count <= 32'd0;
             flash_update_mode <= 1'b0;
-            flash_erase_addr <= 32'h00a0_0000;
+            flash_erase_addr <= 32'h0000_0000;
             flash_erase_count <= 32'd1;
             flash_erase_start <= 1'b0;
-            flash_program_addr <= 32'h00a0_0000;
+            flash_program_addr <= 32'h0000_0000;
             flash_program_start <= 1'b0;
             flash_program_stop <= 1'b0;
             flash_update_4k_ack <= 1'b0;
+            flash_read_addr <= 32'h0000_0000;
+            flash_read_bytes <= 32'd0;
+            flash_read_start <= 1'b0;
             tx_packet_bytes <= DEFAULT_RX_PACKET_BYTES;
             command_count <= 64'd0;
             error_count <= 64'd0;
@@ -418,6 +456,7 @@ module fnic_ctrl_regs #(
             flash_program_start <= 1'b0;
             flash_program_stop <= 1'b0;
             flash_update_4k_ack <= 1'b0;
+            flash_read_start <= 1'b0;
             if (multiboot_pending) begin
                 if (multiboot_delay_count == MULTIBOOT_DELAY_CYCLES - 1'b1) begin
                     multiboot_pending <= 1'b0;
@@ -571,13 +610,23 @@ module fnic_ctrl_regs #(
                             resp_value1 <= 32'd0;
                         end
                         REG_FLASH_STATUS: begin
-                            resp_value0 <= {28'd0, flash_update_4k_done,
+                            resp_value0 <= {26'd0, flash_read_overflow,
+                                            flash_read_done,
+                                            flash_update_4k_done,
                                             flash_erase_done, flash_busy,
                                             flash_update_mode};
                             resp_value1 <= 32'd0;
                         end
                         REG_FLASH_FIFO_LEVEL: begin
                             resp_value0 <= {18'd0, flash_fifo_level};
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_FLASH_READ_ADDR: begin
+                            resp_value0 <= flash_read_addr;
+                            resp_value1 <= 32'd0;
+                        end
+                        REG_FLASH_READ_BYTES: begin
+                            resp_value0 <= flash_read_bytes;
                             resp_value1 <= 32'd0;
                         end
                         REG_AURORA_STATUS: begin

@@ -213,6 +213,7 @@ static int m300_c2h_ring_stop(struct xdma_engine *engine)
 {
 	struct m300_c2h_ring *ring;
 	unsigned long flags;
+	u32 in_flight;
 	int rv;
 
 	if (!engine || engine->channel >= XDMA_CHANNEL_NUM_MAX)
@@ -227,9 +228,23 @@ static int m300_c2h_ring_stop(struct xdma_engine *engine)
 	wake_up_all(&ring->waitq);
 	spin_unlock_irqrestore(&ring->lock, flags);
 
+	/*
+	 * Streaming C2H requests do not time out by themselves.  If RX has
+	 * already stopped, waiting for FPGA data can therefore never drain the
+	 * ring.  Stop the engine and cancel its queued asynchronous requests;
+	 * each cancellation callback decrements ring->in_flight.
+	 */
+	rv = xdma_xfer_cancel_nowait_all(ring->xdev,
+					 ring->engine->channel, false);
+	if (rv < 0)
+		return rv;
+
 	rv = wait_event_timeout(ring->waitq, ring->in_flight == 0,
 				msecs_to_jiffies(2000));
-	if (!rv && ring->in_flight)
+	spin_lock_irqsave(&ring->lock, flags);
+	in_flight = ring->in_flight;
+	spin_unlock_irqrestore(&ring->lock, flags);
+	if (!rv && in_flight)
 		return -EBUSY;
 
 	engine->m300_c2h_ring = NULL;

@@ -172,6 +172,13 @@ bool tx_sink_impl::start()
             packet_stream->begin_tx_flow_control_monitoring();
         }
         d_tx_stream->set_stream_tx_start();
+
+        // The first attenuation write happens while the FPGA TX path is still
+        // stopped. Reapply it after arming M300 so cold-start behavior matches
+        // a runtime attenuation change from GNU Radio.
+        if (d_context->is_m300()) {
+            d_context->reapply_tx_attenuation_locked(d_attenuation);
+        }
     }
     d_streaming = true;
     return true;

@@ -91,6 +91,7 @@ module system_top (
     wire         ddr_init_calib_complete;
     reg  [1:0]   ddr_calib_bus_sync;
     reg  [3:0]   ddr_axi_reset_sync;
+    wire         power_cfg_reset;
     wire         tx_deepfifo_fifo_rst;
     wire         tx_deepfifo_axi_aresetn;
 
@@ -213,12 +214,24 @@ module system_top (
     wire        flash_program_start;
     wire        flash_program_stop;
     wire        flash_update_4k_ack;
+    wire [31:0] flash_read_addr;
+    wire [31:0] flash_read_bytes;
+    wire        flash_read_start;
+    wire        flash_read_active;
     wire        flash_busy;
     wire        flash_erase_done;
     wire        flash_update_4k_done;
+    wire        flash_read_done;
+    wire        flash_read_overflow;
     wire [13:0] flash_fifo_level;
+    wire [15:0] flash_debug_status;
     wire        flash_axis_tready;
     wire        flash_spi_clk;
+    wire [127:0] flash_read_tdata;
+    wire [15:0]  flash_read_tkeep;
+    wire         flash_read_tlast;
+    wire         flash_read_tready;
+    wire         flash_read_tvalid;
     wire [31:0] center_axi_awaddr;
     wire [2:0]  center_axi_awprot;
     wire        center_axi_awvalid;
@@ -319,7 +332,11 @@ module system_top (
     assign pcie_wake = 1'b1;
     assign pcie_clk_req = 1'b0;
     assign bus_rst = ~bus_rst_n;
-    assign ad9361_rst = bus_rst;
+    // Keep the AXI AD9361 core reset together with the external AD9361 power
+    // sequence.  The RFIC RESETB output remains low for another 10 ms below,
+    // so its source-synchronous interface cannot start before clk_wiz_0 has
+    // locked after the LP8758 rails are configured.
+    assign ad9361_rst = bus_rst | power_cfg_reset;
     assign xdma_status = {24'd0, tx_tvalid, tx_tready, rx_tvalid, rx_tready,
                           iq_rx128_tvalid, iq_rx128_tready, user_lnk_up, bus_rst};
 
@@ -333,6 +350,11 @@ module system_top (
     assign gpio_in = {7'd0, lp8758_power_cfg_done, gpio_status, 7'd0, txnrx, enable,
                       gpio_ctl, gpio_en_agc, gpio_sync, gpio_resetb};
     assign lp8758_i2c_rst_n = (lp8758_i2c_reset_count >= LP8758_I2C_RESET_CYCLES);
+    // Match the original M300 cold-start sequence: keep the Clock Wizard in
+    // reset until the LP8758 programming transaction has completed.  The BD
+    // then uses clk_wiz_0/locked to release MIG, so neither the DDR clock nor
+    // the AD9361 IDELAY reference clock starts from an unsettled supply.
+    assign power_cfg_reset = ~lp8758_power_cfg_done;
     assign host_gpio_resetb = gpio_oe[0] ? gpio_out[0] : 1'b0;
     assign ad9361_power_reset_done = (ad9361_power_reset_count >= AD9361_RESET_HOLD_CYCLES);
     assign gpio_resetb = ad9361_power_reset_done ? host_gpio_resetb : 1'b0;
@@ -351,19 +373,18 @@ module system_top (
     // ICAP is independent of the external flash-update SPI data path.  A
     // normal reload targets Golden at address 0; Golden's bitstream header
     // redirects to the User slot and supplies configuration fallback.
-    multiboot_ctrl #(
+    multiboot_cdc_ctrl #(
         .DEVICE_ID(32'h0363_6093)
     ) u_multiboot_ctrl (
-        .clk(bus_clk),
-        .rst_n(bus_rst_n),
+        .src_clk(bus_clk),
+        .src_rst_n(bus_rst_n),
+        .icap_clk(clk_40m_main),
         .multiboot_start(multiboot_start),
         .multiboot_addr(multiboot_addr),
         .busy(multiboot_busy)
     );
 
-    flash_download #(
-        .FLASH_ADDR_BYTES(4)
-    ) u_flash_download (
+    flash_download u_flash_download (
         .clk                    (bus_clk),
         .rst                    (bus_rst),
         .flash_update_mode      (flash_update_mode),
@@ -381,8 +402,20 @@ module system_top (
         .update_stop            (flash_program_stop),
         .update_4k_ack          (flash_update_4k_ack),
         .update_4k_done         (flash_update_4k_done),
+        .read_base_addr         (flash_read_addr),
+        .read_bytes             (flash_read_bytes),
+        .read_start             (flash_read_start),
+        .read_active            (flash_read_active),
+        .read_done              (flash_read_done),
+        .read_overflow          (flash_read_overflow),
+        .m_axis_tdata           (flash_read_tdata),
+        .m_axis_tkeep           (flash_read_tkeep),
+        .m_axis_tlast           (flash_read_tlast),
+        .m_axis_tready          (flash_read_tready),
+        .m_axis_tvalid          (flash_read_tvalid),
         .busy                   (flash_busy),
         .fifo_level             (flash_fifo_level),
+        .debug_status           (flash_debug_status),
         .o_spi_clk              (flash_spi_clk),
         .o_spi_cs_n             (flash_cs_n),
         .i_spi_miso             (flash_miso),
@@ -496,6 +529,7 @@ module system_top (
         .ddr3_reset_n           (ddr3_reset_n),
         .ddr3_we_n              (ddr3_we_n),
         .init_calib_complete    (ddr_init_calib_complete),
+        .power_cfg_reset        (power_cfg_reset),
         .m_axi_sdr_ctrl_araddr  (sdr_ctrl_axi_araddr),
         .m_axi_sdr_ctrl_arprot  (sdr_ctrl_axi_arprot),
         .m_axi_sdr_ctrl_arready (sdr_ctrl_axi_arready),
@@ -607,10 +641,16 @@ module system_top (
         .flash_program_start    (flash_program_start),
         .flash_program_stop     (flash_program_stop),
         .flash_update_4k_ack    (flash_update_4k_ack),
+        .flash_read_addr        (flash_read_addr),
+        .flash_read_bytes       (flash_read_bytes),
+        .flash_read_start       (flash_read_start),
         .flash_busy             (flash_busy),
         .flash_erase_done       (flash_erase_done),
         .flash_update_4k_done   (flash_update_4k_done),
+        .flash_read_done        (flash_read_done),
+        .flash_read_overflow    (flash_read_overflow),
         .flash_fifo_level       (flash_fifo_level),
+        .flash_debug_status     (flash_debug_status),
         .xdma_status            (xdma_status),
         .rx_fifo_wr_level       (16'd0),
         .rx_fifo_rd_level       (16'd0),
@@ -813,12 +853,19 @@ module system_top (
         .m_axis_tvalid          (c2h_test_tvalid)
     );
 
-    assign rx_tdata = (rx_source_sel == 2'd1) ? c2h_test_tdata : iq_rx128_tdata;
-    assign rx_tkeep = (rx_source_sel == 2'd1) ? c2h_test_tkeep : iq_rx128_tkeep;
-    assign rx_tlast = (rx_source_sel == 2'd1) ? c2h_test_tlast : iq_rx128_tlast;
-    assign rx_tvalid = (rx_source_sel == 2'd1) ? c2h_test_tvalid : iq_rx128_tvalid;
-    assign iq_rx128_tready = (rx_source_sel == 2'd0) ? rx_tready : 1'b0;
-    assign c2h_test_tready = (rx_source_sel == 2'd1) ? rx_tready : 1'b0;
+    assign rx_tdata = flash_read_active ? flash_read_tdata :
+                      ((rx_source_sel == 2'd1) ? c2h_test_tdata : iq_rx128_tdata);
+    assign rx_tkeep = flash_read_active ? flash_read_tkeep :
+                      ((rx_source_sel == 2'd1) ? c2h_test_tkeep : iq_rx128_tkeep);
+    assign rx_tlast = flash_read_active ? flash_read_tlast :
+                      ((rx_source_sel == 2'd1) ? c2h_test_tlast : iq_rx128_tlast);
+    assign rx_tvalid = flash_read_active ? flash_read_tvalid :
+                       ((rx_source_sel == 2'd1) ? c2h_test_tvalid : iq_rx128_tvalid);
+    assign flash_read_tready = flash_read_active ? rx_tready : 1'b0;
+    assign iq_rx128_tready = (!flash_read_active && rx_source_sel == 2'd0) ?
+                             rx_tready : 1'b0;
+    assign c2h_test_tready = (!flash_read_active && rx_source_sel == 2'd1) ?
+                             rx_tready : 1'b0;
 
     m300_tx_deepfifo #(
         .RAM_SIZE_BYTES(32'h0200_0000),

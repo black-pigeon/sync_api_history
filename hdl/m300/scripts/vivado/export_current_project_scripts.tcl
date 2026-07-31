@@ -30,6 +30,12 @@ proc fnic_xdma_relative_to {path root} {
 
 proc fnic_xdma_should_export_relpath {rel allowed_exts} {
   set rel [string map {\\ /} $rel]
+  # A Vivado project is generated state.  get_files also returns BD wrappers,
+  # generated IP HDL and IP shared sources below this tree; none of those may
+  # be imported into a newly recreated project.
+  if {[string match "vivado/project/*" $rel]} {
+    return 0
+  }
   if {[regexp {^fnic_xdma_[^/]+/} $rel]} {
     return 0
   }
@@ -66,6 +72,9 @@ proc fnic_xdma_collect_fileset_relpaths {fileset hdl_dir allowed_exts} {
   set out [list]
   foreach f [get_files -quiet -of_objects [get_filesets $fileset]] {
     set nf [file normalize $f]
+    if {![file exists $nf]} {
+      continue
+    }
     if {![fnic_xdma_path_is_under $nf $hdl_dir]} {
       continue
     }
@@ -82,8 +91,8 @@ proc fnic_xdma_is_bd_generated_ip {path hdl_dir} {
   set rel [fnic_xdma_relative_to $path $hdl_dir]
   set rel [string map {\\ /} $rel]
   return [expr {
-    [string match "*/.srcs/sources_1/bd/*/ip/*" $rel] ||
-    [regexp {^fnic_xdma_[^/]+/[^/]+\.srcs/sources_1/bd/.+/ip/.+} $rel]
+    [regexp {^vivado/project/[^/]+/[^/]+\.srcs/sources_1/bd/[^/]+/ip/} $rel] ||
+    [regexp {^[^/]+/[^/]+\.srcs/sources_1/bd/[^/]+/ip/} $rel]
   }]
 }
 
@@ -91,6 +100,9 @@ proc fnic_xdma_stage_project_ip_files {hdl_dir ip_dir} {
   set out [list]
   foreach f [get_files -quiet -filter {FILE_TYPE == "IP"}] {
     set nf [file normalize $f]
+    if {![file exists $nf]} {
+      continue
+    }
     set ext [string tolower [file extension $nf]]
     if {$ext ne ".xci" && $ext ne ".xcix"} {
       continue
@@ -156,7 +168,11 @@ proc fnic_xdma_write_sources_tcl {path source_relpaths ip_relpaths constraint_re
   puts $fp "  }"
   puts $fp "  set files \[list\]"
   puts $fp "  foreach rel \$relpaths {"
-  puts $fp "    lappend files \[file join \$root_dir \$rel\]"
+  puts $fp "    set path \[file join \$root_dir \$rel\]"
+  puts $fp "    if {!\[file exists \$path\]} {"
+  puts $fp "      error \"missing tracked M300 project input: \$path\""
+  puts $fp "    }"
+  puts $fp "    lappend files \$path"
   puts $fp "  }"
   puts $fp "  add_files -fileset \$fileset {*}\$args \$files"
   puts $fp "}"

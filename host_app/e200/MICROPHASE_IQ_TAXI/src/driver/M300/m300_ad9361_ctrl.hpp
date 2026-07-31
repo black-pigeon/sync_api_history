@@ -49,13 +49,19 @@ public:
     void set_tx_freq(uint64_t freq_hz, size_t channel);
     void set_rx_gain(uint32_t gain_db, size_t channel);
     void set_tx_atten(uint32_t atten_db, size_t channel);
+    void reapply_tx_attenuation();
 
 private:
+    void wait_for_power_ready();
     void require_initialized();
+    void run_digital_interface_tune(bool scan_supported_rates);
+    void apply_tx_attenuation();
+    void check_ready();
     uint8_t rx_channel(size_t channel) const;
     uint8_t tx_channel(size_t channel) const;
 
 private:
+    m300_xdma_ctrl::sptr _ctrl;
     m300_noos_context _context;
     ad9361_rf_phy* _phy = nullptr;
     axi_dac* _tx_dac = nullptr;
@@ -63,6 +69,10 @@ private:
     bool _bandwidth_explicit = false;
     uint32_t _sample_rate_hz = 61440000u;
     uint32_t _bandwidth_hz = 56000000u;
+    uint64_t _rx_lo_hz = 2400000000ull;
+    uint64_t _tx_lo_hz = 2400000000ull;
+    uint32_t _tx1_attenuation_mdB = 10000u;
+    uint32_t _tx2_attenuation_mdB = 10000u;
 };
 
 }} // namespace sdr::driver

@@ -71,7 +71,7 @@ module tb_update_handler;
         repeat (3) @(posedge clk);
         @(negedge clk); rst = 1'b0; mode = 1'b1;
 
-        // An erase request must wait for the SPI controller's EN4B setup.
+        // An erase request must wait until the SPI controller can accept it.
         @(negedge clk); erase_start = 1'b1;
         @(negedge clk); erase_start = 1'b0;
         repeat (3) begin

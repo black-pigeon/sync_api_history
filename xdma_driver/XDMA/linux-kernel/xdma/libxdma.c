@@ -3819,6 +3819,111 @@ unmap_sgl:
 
 }
 
+/*
+ * Stop an engine and cancel all requests submitted through
+ * xdma_xfer_submit_nowait().  Merely stopping the hardware is not enough for
+ * streaming C2H: when the endpoint stops producing data, queued descriptors
+ * never complete and their callbacks retain the request and DMA buffer.
+ *
+ * Removing the transfers while holding engine->lock serializes this path
+ * against engine_service().  Request memory is released only after the
+ * transfer has been detached, so an interrupt completion can neither free it
+ * twice nor call into an owner which has already released its buffers.
+ *
+ * This function is intended for process context (for example an ioctl STOP
+ * path), because cancel_work_sync() may sleep.
+ */
+int xdma_xfer_cancel_nowait_all(void *dev_hndl, int channel, bool write)
+{
+	struct xdma_dev *xdev = (struct xdma_dev *)dev_hndl;
+	struct xdma_engine *engine;
+	struct xdma_transfer *xfer, *tmp;
+	LIST_HEAD(cancelled);
+	unsigned long flags;
+	int cancelled_count = 0;
+	int rv;
+
+	if (!xdev)
+		return -EINVAL;
+	if (debug_check_dev_hndl(__func__, xdev->pdev, dev_hndl) < 0)
+		return -EINVAL;
+
+	if (write) {
+		if (channel < 0 || channel >= xdev->h2c_channel_max)
+			return -EINVAL;
+		engine = &xdev->engine_h2c[channel];
+	} else {
+		if (channel < 0 || channel >= xdev->c2h_channel_max)
+			return -EINVAL;
+		engine = &xdev->engine_c2h[channel];
+	}
+
+	if (engine->magic != MAGIC_ENGINE)
+		return -EINVAL;
+
+	spin_lock_irqsave(&engine->lock, flags);
+	rv = xdma_engine_stop(engine);
+	if (rv < 0) {
+		spin_unlock_irqrestore(&engine->lock, flags);
+		return rv;
+	}
+
+	/*
+	 * Ring transfers are asynchronous and therefore always have a callback.
+	 * Leave any synchronous/cyclic request alone; mixing one with the M300
+	 * ring on the same exclusive C2H device would be a caller error.
+	 */
+	list_for_each_entry_safe(xfer, tmp, &engine->transfer_list, entry) {
+		if (!xfer->cb)
+			continue;
+		list_move_tail(&xfer->entry, &cancelled);
+		xfer->state = TRANSFER_STATE_ABORTED;
+		if (engine->desc_used >= xfer->desc_num)
+			engine->desc_used -= xfer->desc_num;
+		else
+			engine->desc_used = 0;
+		cancelled_count++;
+	}
+	engine->desc_dequeued = 0;
+	spin_unlock_irqrestore(&engine->lock, flags);
+
+	/* Drain work which may have been queued before the engine was stopped. */
+	cancel_work_sync(&engine->work);
+
+	/*
+	 * A request can contain two transfers.  Group all transfers belonging to
+	 * the same callback before freeing the enclosing request structure.
+	 */
+	while (!list_empty(&cancelled)) {
+		struct xdma_io_cb *cb;
+		struct xdma_request_cb *req;
+		LIST_HEAD(request_xfers);
+
+		xfer = list_first_entry(&cancelled, struct xdma_transfer, entry);
+		cb = xfer->cb;
+		req = cb ? cb->req : NULL;
+
+		list_for_each_entry_safe(xfer, tmp, &cancelled, entry) {
+			if (xfer->cb == cb)
+				list_move_tail(&xfer->entry, &request_xfers);
+		}
+
+		list_for_each_entry_safe(xfer, tmp, &request_xfers, entry) {
+			list_del_init(&xfer->entry);
+			transfer_destroy(xdev, xfer);
+		}
+
+		if (cb && cb->req == req)
+			cb->req = NULL;
+		if (req)
+			xdma_request_free(req);
+		if (cb && cb->io_done)
+			cb->io_done((unsigned long)cb, -ECANCELED);
+	}
+
+	return cancelled_count;
+}
+
 ssize_t xdma_xfer_submit_nowait(void *cb_hndl, void *dev_hndl, int channel,
 				bool write, u64 ep_addr, struct sg_table *sgt,
 				bool dma_mapped, int timeout_ms)

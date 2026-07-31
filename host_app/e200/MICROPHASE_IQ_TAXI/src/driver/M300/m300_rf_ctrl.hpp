@@ -42,6 +42,7 @@ public:
 
     void set_rx_gain(uint32_t gain_db, size_t channel);
     void set_tx_atten(uint32_t atten_db, size_t channel);
+    void reapply_tx_attenuation();
     uint32_t get_rx_gain(size_t channel) const;
     uint32_t get_tx_atten(size_t channel) const;
 

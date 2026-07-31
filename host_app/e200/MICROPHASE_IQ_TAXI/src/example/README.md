@@ -24,13 +24,20 @@ M300 当前原生 IQTAXI 主线是 RX-first：
 - 控制面通过 `/dev/xdma0_h2c_0` 和 `/dev/xdma0_c2h_0` 接入。
 - TX probe 可用于 FPGA bring-up，但正式 `m300_tx_streamer` 还未接入统一 IQTAXI API。
 
-M300 在线更新 Update 镜像：
+M300 在线烧录地址 0 的单一启动镜像，并回读校验：
 
 ```bash
-sudo ./build/src/example/m300_flash_update \
-  --bin /path/to/m300_update.bin --base /dev/xdma0 --yes
+# 在 xilinx_image_builder 仓库根目录执行；默认会要求输入 PROGRAM 确认。
+host_app/e200/MICROPHASE_IQ_TAXI/build/src/example/m300_flash_update \
+  --bin hdl/m300/vivado/project/m300_golden/m300_golden.runs/impl_1/system_top.bin \
+  --base /dev/xdma0
 ```
 
-工具只接受 256-byte 对齐、WBSTAR 为 0 的 Update BIN，固定擦写 Flash
-`0x00A00000` 以上区域。默认更新完成后从地址 0 重启 Golden，再由 Golden
-跳转 Update；调试时可加 `--no-reboot`。
+文件长度无需预先对齐，程序会在内存中以 `0xFF` 补齐到 4 KiB 后进行
+XDMA 传输，固定从 Flash `0x00000000` 开始擦写。写完后通过
+`/dev/xdma0_c2h_1` 回读输入文件的原始长度，默认保存为
+`system_top.bin.readback.bin`，并逐字节校验；只有校验成功才从地址 0
+重载。可用 `--readback PATH` 指定回读文件，自动化调用可加 `--yes`，调试
+时可加 `--no-reboot`。如果镜像已经写入，只需回读现有 Flash，可加
+`--verify-only`；该模式不会擦除、写入或重启。单镜像没有掉电回退，擦写
+期间不要断电。

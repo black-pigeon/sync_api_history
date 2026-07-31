@@ -13,7 +13,7 @@
 `default_nettype none
 `timescale 1ns / 1ps
 module flash_controller #(
-	parameter integer FLASH_ADDR_BYTES = 4
+	parameter integer SPI_CLK_DIV = 2
 ) (
 	input   wire            clk,
 	input   wire            rst,
@@ -30,6 +30,7 @@ module flash_controller #(
 	output 	wire 			flash_pp_ready 				,
 
 	input   wire    [31:0]  rd_base_addr            	,
+	input   wire    [31:0]  rd_bytes                	,
     input   wire            rd_start                	,
     output  wire            rd_done                 	,
 	output 	wire 	[7:0]	rd_data 					,
@@ -38,7 +39,10 @@ module flash_controller #(
 	output 	wire 			spi_clk 					,
 	output 	wire 			spi_cs_n 					,
 	output 	wire 			spi_mosi 					,
-	input 	wire 			spi_miso		
+	input 	wire 			spi_miso					,
+	output  wire    [3:0]   debug_state                ,
+	output  wire    [3:0]   debug_spi_state            ,
+	output  wire    [7:0]   debug_last_status
 	);
 
 	//====================================================
@@ -55,8 +59,6 @@ module flash_controller #(
 	localparam 	WR_POST_CHECK 	= 4'd8;
 	localparam	NORD 			= 4'd9;
 	localparam	WR_DONE			= 4'd10;
-	localparam	ENTER_4BYTE		= 4'd11;
-	localparam	EXIT_4BYTE		= 4'd12;
 
 
 	localparam	CMD_WREN 			= 8'h06;
@@ -65,8 +67,6 @@ module flash_controller #(
 	localparam 	CMD_RDSR 			= 8'h05;
 	localparam 	CMD_NORD 			= 8'h03;
 	localparam 	CMD_WRSR 			= 8'h01;
-	localparam 	CMD_EN4B 			= 8'hB7;
-	localparam 	CMD_EX4B 			= 8'hE9;
 
 	localparam 	PP_PAGE_SIZE = 256;
 	localparam 	GAP_TIME = 100000;
@@ -81,7 +81,6 @@ module flash_controller #(
 	reg [7:0]	cmd;
 	reg 		cmd_start;
 	reg [31:0]	cmd_addr;
-	wire [31:0]	rd_len;
 	reg [31:0]	cnt_gap;
 
 	wire 		wr_flash_done;
@@ -89,6 +88,7 @@ module flash_controller #(
 	wire [7:0]	rd_flash_data		;
 	wire 		rd_flash_data_valid	;
 	wire 		rd_flash_done 		;
+	wire [31:0] spi_rd_len = (state == NORD) ? rd_bytes : 32'd1;
 
 	always @(posedge clk ) begin
 		if (rst==1'b1) begin
@@ -97,11 +97,6 @@ module flash_controller #(
 			case (state)
 				IDLE : begin
 					state <= ARBIT;
-				end
-
-				ENTER_4BYTE : begin
-					if (wr_flash_done)
-						state <= RD_STATUS_REG;
 				end
 
 				// INIT : begin
@@ -116,10 +111,7 @@ module flash_controller #(
 
 				ARBIT : begin
 					if (erase_start | update_start | rd_start) begin
-						if (FLASH_ADDR_BYTES == 4)
-							state <= ENTER_4BYTE;
-						else
-							state <= RD_STATUS_REG;
+						state <= RD_STATUS_REG;
 					end
 				end
 
@@ -170,16 +162,8 @@ module flash_controller #(
 
 				WR_POST_CHECK: begin
 					if (rd_flash_data_valid & rd_flash_data[0]==1'b0 ) begin
-						if (FLASH_ADDR_BYTES == 4)
-							state <= EXIT_4BYTE;
-						else
-							state <= WR_DONE;
-					end
-				end
-
-				EXIT_4BYTE : begin
-					if (wr_flash_done)
 						state <= WR_DONE;
+					end
 				end
 
 				WR_DONE : begin
@@ -188,10 +172,7 @@ module flash_controller #(
 			
 				NORD : begin
 					if (rd_flash_done) begin
-						if (FLASH_ADDR_BYTES == 4)
-							state <= EXIT_4BYTE;
-						else
-							state <= ARBIT;
+						state <= ARBIT;
 					end
 				end
 
@@ -217,18 +198,8 @@ module flash_controller #(
 			cmd_start <= 1'b0;
 		end else if (state == ARBIT) begin
 			if (erase_start | update_start | rd_start) begin
-				if (FLASH_ADDR_BYTES == 4)
-					cmd <= CMD_EN4B;
-				else
-					cmd <= CMD_RDSR;
-				cmd_start<= 1'b1;
-			end else begin
-				cmd_start <= 1'b0;
-			end
-		end else if (state == ENTER_4BYTE) begin
-			if (wr_flash_done) begin
 				cmd <= CMD_RDSR;
-				cmd_start <= 1'b1;
+				cmd_start<= 1'b1;
 			end else begin
 				cmd_start <= 1'b0;
 			end
@@ -284,16 +255,6 @@ module flash_controller #(
 			if (rd_flash_data_valid & (rd_flash_data[0]!=1'b0) ) begin
 				cmd <= CMD_RDSR;
 				cmd_start<= 1'b1;
-			end else if (rd_flash_data_valid && FLASH_ADDR_BYTES == 4) begin
-				cmd <= CMD_EX4B;
-				cmd_start <= 1'b1;
-			end else begin
-				cmd_start <= 1'b0;
-			end
-		end else if (state == NORD) begin
-			if (rd_flash_done && FLASH_ADDR_BYTES == 4) begin
-				cmd <= CMD_EX4B;
-				cmd_start <= 1'b1;
 			end else begin
 				cmd_start <= 1'b0;
 			end
@@ -346,7 +307,7 @@ module flash_controller #(
 
 
 	spi_wr_rd #(
-		.FLASH_ADDR_BYTES (FLASH_ADDR_BYTES)
+		.SPI_CLK_DIV (SPI_CLK_DIV)
 	) u_spi_wr_rd(
 		.clk            ( clk            ),
 		.rst            ( rst            ),
@@ -358,13 +319,14 @@ module flash_controller #(
 		.wr_data_pop    ( flash_pp_ready ),
 		.wr_done        ( wr_flash_done  ),
 		.rd_data        ( rd_flash_data        ),
-		.rd_len         ( rd_len   ),
+		.rd_len         ( spi_rd_len ),
 		.rd_data_valid  ( rd_flash_data_valid  ),
 		.rd_done        ( rd_flash_done  ),
 		.spi_clk        ( spi_clk        ),
 		.spi_cs_n       ( spi_cs_n       ),
 		.spi_mosi       ( spi_mosi       ),
-		.spi_miso       ( spi_miso       )
+		.spi_miso       ( spi_miso       ),
+		.debug_state    ( debug_spi_state )
 	);
 
 	// assign update_pp256_done = (state == PAGE_PROGRAOM) & wr_flash_done;
@@ -372,14 +334,13 @@ module flash_controller #(
 	assign rd_data = rd_flash_data;
 	assign rd_done = (state== NORD) & rd_flash_done;
 
-	assign rd_len = (state == NORD) ? 4233216 : 1;
-
 	assign erase_done = (state==WR_DONE) & erase_flag;
 	assign update_pp256_done = (state==WR_DONE) & update_flag;
 	// Requests are accepted only in ARBIT.  Exposing this state prevents the
-	// sequencing layer from losing a pulse while another operation is leaving
-	// four-byte address mode.
+	// sequencing layer from losing a pulse while the previous operation ends.
 	assign controller_ready = (state == ARBIT);
+	assign debug_state = state;
+	assign debug_last_status = rd_flash_data;
 
 
 endmodule

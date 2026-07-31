@@ -9,10 +9,14 @@
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
+#include <mutex>
 #include <poll.h>
+#include <sstream>
 #include <stdexcept>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <system_error>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 
@@ -492,16 +496,78 @@ public:
         (void)timeout;
         if (!_can_recv || !_driver_ring_recv)
             return true;
+
+        std::lock_guard<std::mutex> lock(_driver_ring_mutex);
         if (_driver_ring_started)
             return true;
+
+        // The kernel C2H ring is a singleton for each XDMA channel. Keep an
+        // advisory lock for the complete START..STOP interval so two clients
+        // using this transport cannot accidentally reset each other's ring.
+        if (::flock(_recv_fd, LOCK_EX | LOCK_NB) != 0) {
+            throw std::runtime_error("XDMA C2H ring on " + _recv_device +
+                                     " is in use by another process: " +
+                                     std::strerror(errno));
+        }
+        _driver_ring_lock_held = true;
 
         xdma_m300_c2h_ring_start cfg {};
         cfg.version = kM300C2hRingVersion;
         cfg.packet_bytes = static_cast<uint32_t>(_packet_stride);
         cfg.depth = _driver_ring_depth;
+
         if (::ioctl(_recv_fd, IOCTL_XDMA_M300_C2H_RING_START, &cfg) != 0) {
-            throw std::runtime_error("failed to start XDMA C2H ring on " + _recv_device + ": " +
-                                     std::strerror(errno));
+            int start_errno = errno;
+            std::string recovery_detail;
+
+            if (start_errno == EBUSY) {
+                // No cooperating process owns the advisory lock, so EBUSY is
+                // a ring left active after an abnormal exit or a failed STOP.
+                // Ask the driver to tear it down, then allow its worker to
+                // quiesce before retrying START a bounded number of times.
+                const int stop_rc =
+                    ::ioctl(_recv_fd, IOCTL_XDMA_M300_C2H_RING_STOP);
+                const int stop_errno = stop_rc != 0 ? errno : 0;
+                if (stop_rc == 0) {
+                    const auto recovery_deadline =
+                        std::chrono::steady_clock::now() +
+                        std::chrono::seconds(11);
+                    unsigned retry = 0u;
+                    while (std::chrono::steady_clock::now() < recovery_deadline) {
+                        const auto delay = retry < 5u ?
+                            std::chrono::milliseconds(10u << retry) :
+                            std::chrono::milliseconds(250u);
+                        std::this_thread::sleep_for(delay);
+                        if (::ioctl(_recv_fd,
+                                    IOCTL_XDMA_M300_C2H_RING_START,
+                                    &cfg) == 0) {
+                            _driver_ring_started = true;
+                            std::fprintf(stderr,
+                                         "recovered stale XDMA C2H ring on %s\n",
+                                         _recv_device.c_str());
+                            return true;
+                        }
+                        start_errno = errno;
+                        if (start_errno != EBUSY)
+                            break;
+                        ++retry;
+                    }
+                    recovery_detail =
+                        " (stale-ring STOP succeeded, but START remained busy "
+                        "during the 11-second recovery window)";
+                } else {
+                    recovery_detail = " (stale-ring STOP failed: " +
+                                      std::string(std::strerror(stop_errno)) +
+                                      ")";
+                }
+            }
+
+            (void)::flock(_recv_fd, LOCK_UN);
+            _driver_ring_lock_held = false;
+            throw std::runtime_error("failed to start XDMA C2H ring on " +
+                                     _recv_device + ": " +
+                                     std::strerror(start_errno) +
+                                     recovery_detail);
         }
         _driver_ring_started = true;
         return true;
@@ -509,11 +575,26 @@ public:
 
     void stop_recv(void) override
     {
-        if (!_can_recv || !_driver_ring_recv || !_driver_ring_started)
+        if (!_can_recv || !_driver_ring_recv)
             return;
+
+        std::lock_guard<std::mutex> lock(_driver_ring_mutex);
         _ready_recv_buffs.clear();
-        (void)::ioctl(_recv_fd, IOCTL_XDMA_M300_C2H_RING_STOP);
-        _driver_ring_started = false;
+        if (_driver_ring_started) {
+            const int stop_rc =
+                ::ioctl(_recv_fd, IOCTL_XDMA_M300_C2H_RING_STOP);
+            if (stop_rc != 0 && trace_xdma_enabled()) {
+                std::fprintf(stderr,
+                             "xdma ring STOP failed on %s: %s\n",
+                             _recv_device.c_str(),
+                             std::strerror(errno));
+            }
+            _driver_ring_started = false;
+        }
+        if (_driver_ring_lock_held) {
+            (void)::flock(_recv_fd, LOCK_UN);
+            _driver_ring_lock_held = false;
+        }
     }
 
     size_t recv_payload_burst(void* buffer,
@@ -695,6 +776,8 @@ private:
     int _recv_fd = -1;
     int _send_fd = -1;
     bool _driver_ring_started = false;
+    bool _driver_ring_lock_held = false;
+    std::mutex _driver_ring_mutex;
     buffer_pool::sptr _recv_buffer_pool;
     buffer_pool::sptr _send_buffer_pool;
     std::vector<std::shared_ptr<xdma_zero_copy_msb>> _msb_pool;

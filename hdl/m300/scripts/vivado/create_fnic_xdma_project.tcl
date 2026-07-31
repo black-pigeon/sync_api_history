@@ -1,8 +1,8 @@
 set script_dir [file normalize [file dirname [info script]]]
 set root_dir   [file normalize [file join $script_dir ".." ".."]]
-set proj_name  "m300"
+set proj_name  "m300_golden"
 set proj_dir   [file normalize [file join $root_dir "vivado" "project" $proj_name]]
-set proj_tag   ""
+set proj_tag   "golden"
 set build_stamp ""
 set git_sha    ""
 set git_status ""
@@ -45,6 +45,7 @@ set_property top system_top [get_filesets sources_1]
 update_compile_order -fileset sources_1
 update_compile_order -fileset sim_1
 catch {set_property AUTO_INCREMENTAL_CHECKPOINT 0 [get_runs synth_1]}
+set_property STEPS.WRITE_BITSTREAM.ARGS.BIN_FILE true [get_runs impl_1]
 
 set manifest_file [file join $proj_dir "project_manifest.txt"]
 set manifest_fp [open $manifest_file w]

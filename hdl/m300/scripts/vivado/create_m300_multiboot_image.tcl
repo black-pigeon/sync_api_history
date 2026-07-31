@@ -6,7 +6,7 @@ if {$argc < 3} {
 set golden_bit [file normalize [lindex $argv 0]]
 set update_bit [file normalize [lindex $argv 1]]
 set output_base [file normalize [lindex $argv 2]]
-set cfgmem_interface "SPIx1"
+set cfgmem_interface "SPIx4"
 set cfgmem_size_mb 32
 set update_offset 0x00a00000
 set update_bin [file join [file dirname $output_base] "m300_update.bin"]
@@ -60,10 +60,10 @@ write_cfgmem -force -format mcs -interface $cfgmem_interface \
 write_cfgmem -force -format bin -interface $cfgmem_interface \
     -size $cfgmem_size_mb -loadbit "up 0x00000000 $update_bit" $update_bin
 
-# The RTL programs complete 256-byte pages.  Pad the online-update payload so
-# the final host transfer cannot leave an incomplete page in the FIFO.
+# The RTL programs 256-byte pages and pauses every 4 KiB for a host ACK.  Pad
+# to the handshake boundary so every XDMA transfer is a complete 4 KiB block.
 set update_bin_size [file size $update_bin]
-set update_bin_padding [expr {(256 - ($update_bin_size % 256)) % 256}]
+set update_bin_padding [expr {(4096 - ($update_bin_size % 4096)) % 4096}]
 if {$update_bin_padding != 0} {
     set update_fd [open $update_bin "ab"]
     fconfigure $update_fd -translation binary

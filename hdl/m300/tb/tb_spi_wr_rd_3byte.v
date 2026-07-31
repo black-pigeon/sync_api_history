@@ -1,7 +1,7 @@
 `timescale 1ns / 1ps
 `default_nettype none
 
-module tb_spi_wr_rd_4byte;
+module tb_spi_wr_rd_3byte;
     reg         clk = 1'b0;
     reg         rst = 1'b1;
     reg         cmd_start = 1'b0;
@@ -25,7 +25,7 @@ module tb_spi_wr_rd_4byte;
     integer     byte_count = 0;
     integer     errors = 0;
 
-    spi_wr_rd #(.FLASH_ADDR_BYTES(4)) dut (
+    spi_wr_rd #(.SPI_CLK_DIV(4)) dut (
         .clk(clk), .rst(rst), .cmd_start(cmd_start), .cmd(cmd),
         .cmd_addr(cmd_addr), .wr_data(wr_data), .wr_len(wr_len),
         .wr_data_pop(wr_data_pop), .wr_done(wr_done),
@@ -85,34 +85,32 @@ module tb_spi_wr_rd_4byte;
         repeat (3) @(posedge clk);
         @(negedge clk); rst = 1'b0;
 
-        issue(8'hb7, 32'd0);
-        if (byte_count != 1) errors = errors + 1;
-        expect_byte(0, 8'hb7);
-
-        issue(8'he9, 32'd0);
-        if (byte_count != 1) errors = errors + 1;
-        expect_byte(0, 8'he9);
-
         issue(8'hd8, 32'h12ab_cdef);
-        if (byte_count != 5) errors = errors + 1;
+        if (byte_count != 4) errors = errors + 1;
         expect_byte(0, 8'hd8);
-        expect_byte(1, 8'h12);
-        expect_byte(2, 8'hab);
-        expect_byte(3, 8'hcd);
-        expect_byte(4, 8'hef);
+        expect_byte(1, 8'hab);
+        expect_byte(2, 8'hcd);
+        expect_byte(3, 8'hef);
+
+        issue(8'h02, 32'h00ab_cdef);
+        if (byte_count != 5) errors = errors + 1;
+        expect_byte(0, 8'h02);
+        expect_byte(1, 8'hab);
+        expect_byte(2, 8'hcd);
+        expect_byte(3, 8'hef);
+        expect_byte(4, 8'h5a);
 
         issue(8'h03, 32'h89ab_cdef);
-        if (byte_count != 6) errors = errors + 1;
+        if (byte_count != 5) errors = errors + 1;
         expect_byte(0, 8'h03);
-        expect_byte(1, 8'h89);
-        expect_byte(2, 8'hab);
-        expect_byte(3, 8'hcd);
-        expect_byte(4, 8'hef);
+        expect_byte(1, 8'hab);
+        expect_byte(2, 8'hcd);
+        expect_byte(3, 8'hef);
 
         if (errors == 0)
-            $display("PASS tb_spi_wr_rd_4byte");
+            $display("PASS tb_spi_wr_rd_3byte");
         else
-            $fatal(1, "tb_spi_wr_rd_4byte: %0d errors", errors);
+            $fatal(1, "tb_spi_wr_rd_3byte: %0d errors", errors);
         $finish;
     end
 endmodule

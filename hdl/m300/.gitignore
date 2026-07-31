@@ -21,7 +21,10 @@ scripts/.Xil/
 *.sim/
 *.srcs/
 
-!artifacts/m300/*.bit
-!artifacts/m300/*.bin
-!artifacts/m300/*.prm
-!artifacts/m300/MANIFEST.txt
+# BIT/BIN/PRM/MCS and generated manifests are release artifacts, not source.
+artifacts/m300/*
+!artifacts/m300/.gitkeep
+
+# The repository-wide *sim* rule also matches the word "simple".  This RTL is
+# a real synthesis input and must remain visible to Git.
+!lib/iq_framework/refactor/rx_simple_fifo.v

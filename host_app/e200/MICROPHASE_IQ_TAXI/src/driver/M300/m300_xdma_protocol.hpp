@@ -78,7 +78,6 @@ static constexpr uint32_t M300_REG_MULTIBOOT_ADDR   = 0x00010088u;
 static constexpr uint32_t M300_REG_MULTIBOOT_CTRL   = 0x00010090u;
 static constexpr uint32_t M300_REG_MULTIBOOT_STATUS = 0x00010098u;
 static constexpr uint32_t M300_MULTIBOOT_UNLOCK     = 0x4d424f54u; // "MBOT"
-static constexpr uint32_t M300_MULTIBOOT_USER_ADDR  = 0x00a00000u;
 static constexpr uint32_t M300_REG_FLASH_MODE         = 0x000100a0u;
 static constexpr uint32_t M300_REG_FLASH_ERASE_ADDR   = 0x000100a8u;
 static constexpr uint32_t M300_REG_FLASH_ERASE_COUNT  = 0x000100b0u;
@@ -86,17 +85,23 @@ static constexpr uint32_t M300_REG_FLASH_PROGRAM_ADDR = 0x000100b8u;
 static constexpr uint32_t M300_REG_FLASH_COMMAND      = 0x000100c0u;
 static constexpr uint32_t M300_REG_FLASH_STATUS       = 0x000100c8u;
 static constexpr uint32_t M300_REG_FLASH_FIFO_LEVEL   = 0x000100d0u;
+static constexpr uint32_t M300_REG_FLASH_READ_ADDR    = 0x000100d8u;
+static constexpr uint32_t M300_REG_FLASH_READ_BYTES   = 0x000100e0u;
 static constexpr uint32_t M300_FLASH_MODE_ENABLE = 0x46555044u; // "FUPD"
 static constexpr uint32_t M300_FLASH_CMD_ERASE   = 0x45524153u; // "ERAS"
 static constexpr uint32_t M300_FLASH_CMD_PROGRAM = 0x50524f47u; // "PROG"
 static constexpr uint32_t M300_FLASH_CMD_STOP    = 0x53544f50u; // "STOP"
 static constexpr uint32_t M300_FLASH_CMD_ACK4K   = 0x41434b34u; // "ACK4"
+static constexpr uint32_t M300_FLASH_CMD_READ    = 0x52454144u; // "READ"
 static constexpr uint32_t M300_FLASH_BYTES       = 0x02000000u;
-static constexpr uint32_t M300_FLASH_UPDATE_ADDR = 0x00a00000u;
+static constexpr uint32_t M300_FLASH_ONLINE_BYTES = 0x01000000u;
+static constexpr uint32_t M300_FLASH_IMAGE_ADDR = 0x00000000u;
 static constexpr uint32_t M300_FLASH_STATUS_MODE       = 1u << 0;
 static constexpr uint32_t M300_FLASH_STATUS_BUSY       = 1u << 1;
 static constexpr uint32_t M300_FLASH_STATUS_ERASE_DONE = 1u << 2;
 static constexpr uint32_t M300_FLASH_STATUS_4K_DONE    = 1u << 3;
+static constexpr uint32_t M300_FLASH_STATUS_READ_DONE  = 1u << 4;
+static constexpr uint32_t M300_FLASH_STATUS_READ_OVERFLOW = 1u << 5;
 
 static constexpr uint32_t M300_GPIO_AD9361_RESETB = 0u;
 static constexpr uint32_t M300_GPIO_AD9361_SYNC   = 1u;
@@ -107,6 +112,8 @@ static constexpr uint32_t M300_GPIO_AD9361_CTL2   = 5u;
 static constexpr uint32_t M300_GPIO_AD9361_CTL3   = 6u;
 static constexpr uint32_t M300_GPIO_AD9361_ENABLE = 7u;
 static constexpr uint32_t M300_GPIO_AD9361_TXNRX  = 8u;
+static constexpr uint32_t M300_GPIO_IN_AD9361_RESETB_MASK = 1u << 0;
+static constexpr uint32_t M300_GPIO_IN_LP8758_DONE_MASK   = 1u << 24;
 
 struct m300_header
 {

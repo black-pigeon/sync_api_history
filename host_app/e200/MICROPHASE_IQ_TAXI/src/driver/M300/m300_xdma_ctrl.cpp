@@ -282,9 +282,8 @@ m300_ctrl_response m300_xdma_ctrl::configure_flash_erase(uint32_t address,
 {
     const uint64_t erase_bytes = static_cast<uint64_t>(block_count) << 16;
     if (block_count == 0u || (address & 0xffffu) != 0u ||
-        address < M300_FLASH_UPDATE_ADDR ||
-        static_cast<uint64_t>(address) + erase_bytes > M300_FLASH_BYTES) {
-        throw std::runtime_error("M300 Flash erase range must be 64 KiB aligned and remain in the Update slot");
+        static_cast<uint64_t>(address) + erase_bytes > M300_FLASH_ONLINE_BYTES) {
+        throw std::runtime_error("M300 Flash erase range must be 64 KiB aligned and remain below 16 MiB");
     }
 
     (void)write_reg(M300_REG_FLASH_ERASE_ADDR, address, timeout_sec);
@@ -298,9 +297,9 @@ m300_ctrl_response m300_xdma_ctrl::start_flash_erase(double timeout_sec)
 
 m300_ctrl_response m300_xdma_ctrl::start_flash_program(uint32_t address, double timeout_sec)
 {
-    if ((address & 0xffu) != 0u || address < M300_FLASH_UPDATE_ADDR ||
-        address > M300_FLASH_BYTES - 256u) {
-        throw std::runtime_error("M300 Flash program address must be 256-byte aligned and remain in the Update slot");
+    if ((address & 0xffu) != 0u ||
+        address > M300_FLASH_ONLINE_BYTES - 256u) {
+        throw std::runtime_error("M300 Flash program address must be 256-byte aligned and remain below 16 MiB");
     }
 
     (void)write_reg(M300_REG_FLASH_PROGRAM_ADDR, address, timeout_sec);
@@ -315,6 +314,20 @@ m300_ctrl_response m300_xdma_ctrl::stop_flash_program(double timeout_sec)
 m300_ctrl_response m300_xdma_ctrl::ack_flash_4k(double timeout_sec)
 {
     return write_reg(M300_REG_FLASH_COMMAND, M300_FLASH_CMD_ACK4K, timeout_sec);
+}
+
+m300_ctrl_response m300_xdma_ctrl::start_flash_read(uint32_t address,
+                                                     uint32_t bytes,
+                                                     double timeout_sec)
+{
+    if (bytes == 0u || static_cast<uint64_t>(address) + bytes >
+                           M300_FLASH_ONLINE_BYTES) {
+        throw std::runtime_error("M300 Flash read range must remain below 16 MiB");
+    }
+
+    (void)write_reg(M300_REG_FLASH_READ_ADDR, address, timeout_sec);
+    (void)write_reg(M300_REG_FLASH_READ_BYTES, bytes, timeout_sec);
+    return write_reg(M300_REG_FLASH_COMMAND, M300_FLASH_CMD_READ, timeout_sec);
 }
 
 uint32_t m300_xdma_ctrl::flash_status(double timeout_sec)

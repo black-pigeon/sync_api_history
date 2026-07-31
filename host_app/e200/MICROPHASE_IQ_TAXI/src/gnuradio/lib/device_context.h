@@ -24,6 +24,7 @@ struct device_context {
                              double attenuation,
                              std::size_t samples_per_packet,
                              bool timed);
+    void reapply_tx_attenuation_locked(double attenuation);
 
     const std::string device_name;
     const std::string addr;

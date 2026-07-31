@@ -6,6 +6,7 @@
 #include "m300_xdma_ctrl.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <mutex>
 
 class m300_tx_streamer : public sdr::api::tx_streamer
@@ -13,7 +14,8 @@ class m300_tx_streamer : public sdr::api::tx_streamer
 public:
     m300_tx_streamer(const sdr::driver::m300_xdma_ctrl::sptr& ctrl,
                      const sdr::core::xdma_zero_copy::sptr& tx_xport,
-                     size_t max_packet_bytes);
+                     size_t max_packet_bytes,
+                     std::function<void()> tx_active_callback = {});
     ~m300_tx_streamer() override;
 
     size_t get_num_channels() const override;
@@ -68,7 +70,9 @@ private:
     uint32_t _tx_source = kTxSourceIq;
     bool _ignore_timestamps = true;
     bool _active = false;
+    bool _tx_active_callback_pending = false;
     uint16_t _sequence = 0;
+    std::function<void()> _tx_active_callback;
     std::mutex _mutex;
 };
 

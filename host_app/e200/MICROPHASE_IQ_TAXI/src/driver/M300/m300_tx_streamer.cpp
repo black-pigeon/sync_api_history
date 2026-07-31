@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iostream>
 #include <stdexcept>
+#include <utility>
 
 using sdr::core::managed_send_buffer;
 using sdr::driver::M300_HDR_BYTES;
@@ -49,10 +51,12 @@ int16_t float_to_i16(float value)
 
 m300_tx_streamer::m300_tx_streamer(const sdr::driver::m300_xdma_ctrl::sptr& ctrl,
                                    const sdr::core::xdma_zero_copy::sptr& tx_xport,
-                                   size_t max_packet_bytes)
+                                   size_t max_packet_bytes,
+                                   std::function<void()> tx_active_callback)
     : _ctrl(ctrl)
     , _tx_xport(tx_xport)
     , _max_packet_bytes(max_packet_bytes)
+    , _tx_active_callback(std::move(tx_active_callback))
 {
     if (!_ctrl || !_tx_xport) {
         throw std::runtime_error("m300_tx_streamer requires valid ctrl and TX transport");
@@ -125,6 +129,7 @@ void m300_tx_streamer::set_stream_tx_start()
     std::lock_guard<std::mutex> lock(_mutex);
     _sequence = 0u;
     _active = true;
+    _tx_active_callback_pending = static_cast<bool>(_tx_active_callback);
     configure_hardware_locked();
 }
 
@@ -132,6 +137,7 @@ void m300_tx_streamer::set_stream_tx_stop()
 {
     std::lock_guard<std::mutex> lock(_mutex);
     _active = false;
+    _tx_active_callback_pending = false;
     _ctrl->write_axi(kCenterCtrlBase + kRegTxSourceSel, kTxSourceOff, kCtrlTimeoutSec);
 }
 
@@ -171,7 +177,7 @@ size_t m300_tx_streamer::send_impl(const buffs_type& buffs,
         throw std::runtime_error("M300 TX supports CF32 and CS16 samples");
     }
 
-    std::lock_guard<std::mutex> lock(_mutex);
+    std::unique_lock<std::mutex> lock(_mutex);
     if (!_active) {
         return 0u;
     }
@@ -229,6 +235,38 @@ size_t m300_tx_streamer::send_impl(const buffs_type& buffs,
     }
 
     time_stamp += total_sent;
+
+    // Configuration writes happen before real TX clock/data activity.  A GUI
+    // attenuation change works because it updates the AD9361 only after H2C
+    // has populated the FPGA TX path.  Reproduce that ordering once for every
+    // stream start, immediately after the first successful data submission.
+    const bool notify_tx_active = total_sent > 0u &&
+                                  _tx_active_callback_pending &&
+                                  static_cast<bool>(_tx_active_callback);
+    auto tx_active_callback = _tx_active_callback;
+    if (notify_tx_active) {
+        // Match the complete path taken by GNU Radio's runtime attenuation
+        // setter.  Besides touching the RFIC it rewrites all FPGA TX controls
+        // after data is already flowing.
+        configure_hardware_locked();
+        _tx_active_callback_pending = false;
+    }
+    lock.unlock();
+
+    if (notify_tx_active) {
+        try {
+            tx_active_callback();
+            std::cout << "M300 TX path and attenuation relatched after first IQ data"
+                      << std::endl;
+        } catch (const std::exception& ex) {
+            std::cerr << "M300 TX post-data attenuation apply failed: "
+                      << ex.what() << std::endl;
+            std::lock_guard<std::mutex> retry_lock(_mutex);
+            if (_active) {
+                _tx_active_callback_pending = true;
+            }
+        }
+    }
     return total_sent;
 }
 

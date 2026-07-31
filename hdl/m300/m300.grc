@@ -43,7 +43,7 @@ blocks:
     rangeType: float
     start: 1e3
     step: 1e3
-    stop: 1000e3
+    stop: 10000e3
     value: 100e3
     widget: counter_slider
   states:
@@ -85,7 +85,7 @@ blocks:
     rangeType: float
     start: '0'
     step: '1'
-    stop: '40'
+    stop: '69'
     value: '0'
     widget: counter_slider
   states:

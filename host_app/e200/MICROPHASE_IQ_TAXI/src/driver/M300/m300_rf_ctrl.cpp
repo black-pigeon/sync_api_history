@@ -203,6 +203,15 @@ void m300_rf_ctrl::set_tx_atten(uint32_t atten_db, size_t channel)
     _tx_atten = atten_db;
 }
 
+void m300_rf_ctrl::reapply_tx_attenuation()
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (_ad9361) {
+        _ad9361->reapply_tx_attenuation();
+        _no_os_driver_attached = _ad9361->initialized();
+    }
+}
+
 uint32_t m300_rf_ctrl::get_rx_gain(size_t channel) const
 {
     (void)channel;

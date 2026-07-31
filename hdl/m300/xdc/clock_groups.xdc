@@ -51,3 +51,28 @@ set_false_path -quiet \
 
 set_false_path -quiet \
     -to [get_pins -quiet -hierarchical -filter {REF_PIN_NAME =~ PRE || REF_PIN_NAME =~ CLR}]
+
+# MIG calibration enters the XDMA userclk2 domain through the explicit
+# ddr_calib_bus_sync two-flop synchronizer in system_top.  clk_pll_i and
+# userclk2 have no physical phase relationship, so time only the second stage
+# of the synchronizer and keep the first-stage placement optimized for MTBF.
+set m300_ddr_calib_sync_regs [get_cells -quiet -hierarchical -regexp \
+    {.*ddr_calib_bus_sync_reg\[[01]\]$}]
+set m300_ddr_calib_sync_first [get_cells -quiet -hierarchical -regexp \
+    {.*ddr_calib_bus_sync_reg\[0\]$}]
+set_property -quiet ASYNC_REG TRUE $m300_ddr_calib_sync_regs
+set_false_path -quiet \
+    -from [get_clocks -quiet clk_pll_i] \
+    -to [get_pins -quiet -of_objects $m300_ddr_calib_sync_first \
+        -filter {REF_PIN_NAME == D}]
+
+# tx_deepfifo_fifo_rst is asserted from userclk2 and is released separately
+# by the XPM FIFO reset synchronizer in each FIFO clock domain.  Cut only the
+# asynchronous entry into those reset synchronizers.  Do not group the whole
+# DDR and PCIe clock domains: the XPM Gray-pointer CDCs must retain their own
+# datapath-only max-delay constraints.
+set m300_tx_deepfifo_reset_sync_d [get_pins -quiet -hierarchical \
+    -filter {NAME =~ *u_m300_tx_deepfifo/*/xpm_fifo_rst_inst/*/D}]
+set_false_path -quiet \
+    -from [get_clocks -quiet userclk2] \
+    -to $m300_tx_deepfifo_reset_sync_d

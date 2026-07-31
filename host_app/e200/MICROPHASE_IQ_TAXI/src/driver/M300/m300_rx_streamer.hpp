@@ -83,7 +83,10 @@ private:
     static constexpr uint32_t kRegMaxSampleBytesPerPacket = 27u * 4u;
     static constexpr uint32_t kRegXdmaStatus = 0x00030000u;
 
-    void configure_framer_locked();
+    void prepare_framer_locked();
+    void start_stream_locked();
+    void stop_stream_locked();
+    void clear_pending_locked();
     void trace_status_locked(const char* where);
     void note_packet_sequence(uint16_t first_seq, size_t packets);
     bool load_next_packet(double timeout_sec);

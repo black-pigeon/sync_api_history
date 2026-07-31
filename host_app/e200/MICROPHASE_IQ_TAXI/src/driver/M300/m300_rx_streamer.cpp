@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <exception>
 #include <thread>
 
 using sdr::core::managed_recv_buffer;
@@ -79,28 +80,13 @@ void m300_rx_streamer::set_rx_mode_exit()
 void m300_rx_streamer::set_stream_rx_start()
 {
     std::lock_guard<std::mutex> lock(_mutex);
-    _ctrl->stop_rx(kCtrlTimeoutSec);
-    _ctrl->write_reg(M300_REG_RX_SOURCE_SEL, 0u, kCtrlTimeoutSec);
-    _ctrl->set_rx_packet_bytes(_packet_bytes, kCtrlTimeoutSec);
-    _ctrl->clear_counters();
-    _ctrl->start_rx(kCtrlTimeoutSec);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-    configure_framer_locked();
-    trace_status_locked("rx_stream_start_before_ring");
-    reset_continuity_stats();
-    _rx_xport->start_recv(kCtrlTimeoutSec);
+    start_stream_locked();
 }
 
 void m300_rx_streamer::set_stream_rx_stop()
 {
     std::lock_guard<std::mutex> lock(_mutex);
-    _rx_xport->stop_recv();
-    _ctrl->write_axi(kCenterCtrlBase + kRegModeExit, 1u, kCtrlTimeoutSec);
-    _ctrl->stop_rx(kCtrlTimeoutSec);
-    _pending_buff.reset();
-    _pending_payload = nullptr;
-    _pending_words = 0;
-    _pending_word_offset = 0;
+    stop_stream_locked();
 }
 
 void m300_rx_streamer::set_max_sample_nums_per_packet(uint32_t sample_nums)
@@ -132,20 +118,9 @@ size_t m300_rx_streamer::set_recv_param(uint8_t rx_mode,
     _rx_mode = rx_mode;
 
     if (rx_mode == STREAM_MODE && stream_start && !stream_stop) {
-        _ctrl->stop_rx(kCtrlTimeoutSec);
-        _ctrl->write_reg(M300_REG_RX_SOURCE_SEL, 0u, kCtrlTimeoutSec);
-        _ctrl->set_rx_packet_bytes(_packet_bytes, kCtrlTimeoutSec);
-        _ctrl->clear_counters();
-        _ctrl->start_rx(kCtrlTimeoutSec);
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        configure_framer_locked();
-        trace_status_locked("rx_stream_start_before_ring");
-        reset_continuity_stats();
-        _rx_xport->start_recv(kCtrlTimeoutSec);
+        start_stream_locked();
     } else if (rx_mode == STREAM_MODE && !stream_start && stream_stop) {
-        _rx_xport->stop_recv();
-        _ctrl->write_axi(kCenterCtrlBase + kRegModeExit, 1u, kCtrlTimeoutSec);
-        _ctrl->stop_rx(kCtrlTimeoutSec);
+        stop_stream_locked();
     } else if (rx_mode == PACKET_MODE || rx_mode == SYNC_MODE) {
         _ctrl->write_axi(kCenterCtrlBase + kRegRxMode, rx_mode, kCtrlTimeoutSec);
         _ctrl->write_axi(kCenterCtrlBase + kRegRxModeStrobe, 1u, kCtrlTimeoutSec);
@@ -280,7 +255,7 @@ void m300_rx_streamer::set_sampleRate(size_t sampleRate)
     _sample_rate = sampleRate;
 }
 
-void m300_rx_streamer::configure_framer_locked()
+void m300_rx_streamer::prepare_framer_locked()
 {
     _payload_bytes = _packet_bytes - M300_HDR_BYTES;
     _ctrl->write_axi(kCenterCtrlBase + kRegModeExit, 1u, kCtrlTimeoutSec);
@@ -290,7 +265,78 @@ void m300_rx_streamer::configure_framer_locked()
     _ctrl->write_axi(kCenterCtrlBase + kRegDmaPktPerBurst, _dma_pkt_per_burst, kCtrlTimeoutSec);
     _ctrl->write_axi(kCenterCtrlBase + kRegRxMode, _rx_mode, kCtrlTimeoutSec);
     _ctrl->write_axi(kCenterCtrlBase + kRegRxModeStrobe, 1u, kCtrlTimeoutSec);
-    _ctrl->write_axi(kCenterCtrlBase + kRegStreamStart, 1u, kCtrlTimeoutSec);
+}
+
+void m300_rx_streamer::start_stream_locked()
+{
+    // Keep both FPGA producers stopped while the host-side C2H ring is being
+    // prepared. Starting the producer first can race the XDMA engine setup and
+    // makes a subsequent ring STOP much harder to quiesce.
+    _ctrl->stop_rx(kCtrlTimeoutSec);
+    _ctrl->write_reg(M300_REG_RX_SOURCE_SEL, 0u, kCtrlTimeoutSec);
+    _ctrl->set_rx_packet_bytes(_packet_bytes, kCtrlTimeoutSec);
+    _ctrl->clear_counters();
+    // STREAM_ENABLE, RX_SOURCE_SEL and RX_PACKET_BYTES each assert the FPGA
+    // rx_restart signal, which clears the IQ framework. Complete all of those
+    // writes first and wait for the restart pulse to end before programming
+    // the framer mode. Otherwise the later clear returns the mode FSM to IDLE
+    // and the stream-start pulse produces no C2H packets.
+    _ctrl->start_rx(kCtrlTimeoutSec);
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    prepare_framer_locked();
+    clear_pending_locked();
+    reset_continuity_stats();
+
+    try {
+        _rx_xport->start_recv(kCtrlTimeoutSec);
+        _ctrl->write_axi(kCenterCtrlBase + kRegStreamStart, 1u, kCtrlTimeoutSec);
+        trace_status_locked("rx_stream_started");
+    } catch (...) {
+        try {
+            _ctrl->write_axi(kCenterCtrlBase + kRegModeExit, 1u, kCtrlTimeoutSec);
+        } catch (...) {
+        }
+        try {
+            _ctrl->stop_rx(kCtrlTimeoutSec);
+        } catch (...) {
+        }
+        _rx_xport->stop_recv();
+        throw;
+    }
+}
+
+void m300_rx_streamer::stop_stream_locked()
+{
+    // Stop FPGA packet production first, let the final AXI beat drain, then
+    // tear down the kernel ring. The previous reverse order was the main path
+    // that could leave C2H_1 busy across GNU Radio runs.
+    std::exception_ptr control_error;
+    try {
+        _ctrl->write_axi(kCenterCtrlBase + kRegModeExit, 1u, kCtrlTimeoutSec);
+    } catch (...) {
+        control_error = std::current_exception();
+    }
+    try {
+        _ctrl->stop_rx(kCtrlTimeoutSec);
+    } catch (...) {
+        if (!control_error)
+            control_error = std::current_exception();
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    _rx_xport->stop_recv();
+    clear_pending_locked();
+
+    if (control_error)
+        std::rethrow_exception(control_error);
+}
+
+void m300_rx_streamer::clear_pending_locked()
+{
+    _pending_buff.reset();
+    _pending_payload = nullptr;
+    _pending_words = 0;
+    _pending_word_offset = 0;
+    _have_pending_timestamp = false;
 }
 
 void m300_rx_streamer::trace_status_locked(const char* where)

@@ -5,7 +5,7 @@ HDL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "${HDL_DIR}/../.." && pwd)"
 
 APPLY=0
-PROJECT_FILE="${HDL_DIR}/vivado/project/m300/m300.xpr"
+PROJECT_FILE="${HDL_DIR}/vivado/project/m300_golden/m300_golden.xpr"
 OUT_DIR="${HDL_DIR}/scripts/vivado/generated"
 IP_DIR="${HDL_DIR}/lib/ip"
 
@@ -32,7 +32,7 @@ while [ "$#" -gt 0 ]; do
 Usage: scripts/export_current_project_scripts.sh [options]
 
 Options:
-  --project <xpr>   Vivado project to export from
+  --project <xpr>   Vivado project to export from (default: m300_golden)
   --out-dir <dir>   Directory for generated Tcl output
   --ip-dir <dir>    Directory to copy non-BD project IP .xci/.xcix files into
   --apply           Replace create_fnic_xdma_bd.tcl and

@@ -1,154 +1,173 @@
-# M300 Vivado Project Scripts
+# M300 Golden Vivado Project Scripts
 
-These scripts keep the M300 Vivado 2019.1 project reproducible from tracked
-sources, matching the E200/E206 management flow.
-
-The checked-in source of truth is:
+The current M300 source-of-truth is the working Vivado 2019.1 single-image
+project:
 
 ```text
-hdl/m300/hdl/
-hdl/m300/xdc/
-hdl/m300/lib/
+hdl/m300/vivado/project/m300_golden/m300_golden.xpr
+```
+
+The project directory itself is generated and is not versioned.  Git tracks
+the inputs needed to recreate it:
+
+```text
+hdl/m300/hdl/                 top-level RTL and Flash update RTL
+hdl/m300/lib/                 IQ framework, packaged IP and standalone IP
+hdl/m300/src/async_fifo/      AD9361 IQ clock-domain crossing RTL
+hdl/m300/xdc/                 pin, timing and bitstream constraints
+hdl/m300/scripts/             recreate, check, build and export scripts
+```
+
+The authoritative project descriptions are:
+
+```text
 hdl/m300/scripts/vivado/create_fnic_xdma_project.tcl
 hdl/m300/scripts/vivado/create_fnic_xdma_bd.tcl
 hdl/m300/scripts/vivado/create_fnic_xdma_sources.tcl
 ```
 
-Vivado-generated project directories under `vivado/project/`, plus `.runs/`,
-`.srcs/`, `.cache/`, and `.ip_user_files/` are generated state and are ignored.
+Do not commit `vivado/project/`, `.runs/`, `.srcs/`, `.cache/`, `.gen/`,
+`.ip_user_files/`, BIT/BIN/PRM files, readback files, or generated export
+reports.  Put release bitstreams in a release package rather than using them
+as project inputs.
 
-## 1. Export the Current Vivado State
+## Export the Current Golden State
 
-After changing the block design or project filesets in Vivado, export the
-current project state back into Tcl:
+After changing the block design or project filesets in the Vivado GUI, export
+the current state into a review directory first:
+
+```bash
+hdl/m300/scripts/export_current_project_scripts.sh \
+  --out-dir /tmp/m300_golden_export
+```
+
+The default input is `m300_golden/m300_golden.xpr`.  Review
+`create_fnic_xdma_bd.tcl`, `create_fnic_xdma_sources.tcl`, and
+`PROJECT_STATE.txt`, then apply the export:
 
 ```bash
 hdl/m300/scripts/export_current_project_scripts.sh --apply
 ```
 
-By default this reads:
+The exporter intentionally excludes Vivado-generated BD wrappers, MIG/XDMA
+HDL, IP shared sources and output products.  Only repository RTL/XDC and the
+standalone `ila_0.xcix`/`ila_1.xcix` are listed in the recreated project.
+Missing tracked inputs cause project creation to fail immediately.
 
-```text
-hdl/m300/vivado/project/m300/m300.xpr
+Before committing a hardware baseline, verify that none of those inputs is
+still untracked:
+
+```bash
+hdl/m300/scripts/check_m300_version_inputs.sh
 ```
 
-and updates:
+The check is expected to fail until newly created RTL/Tcl files have been
+added with `git add`; this prevents a local-only source from being omitted
+from the recorded version.
 
-```text
-hdl/m300/scripts/vivado/create_fnic_xdma_bd.tcl
-hdl/m300/scripts/vivado/create_fnic_xdma_sources.tcl
-```
-
-Generated review copies and a project report are left under:
-
-```text
-hdl/m300/scripts/vivado/generated/
-```
-
-To export from another Vivado project:
+To export an explicitly selected project:
 
 ```bash
 hdl/m300/scripts/export_current_project_scripts.sh \
-  --project /path/to/m300.xpr \
-  --apply
+  --project /path/to/project.xpr \
+  --out-dir /tmp/m300_export
 ```
 
-## 2. Recreate the Vivado Project
+## Recreate the Single-image Project
 
-Recreate the canonical project from tracked Tcl:
+Recreate `m300_golden` from tracked files:
 
 ```bash
-hdl/m300/scripts/recreate_vivado_project.sh
+hdl/m300/scripts/recreate_m300_single_image_project.sh
 ```
 
-This creates:
-
-```text
-hdl/m300/vivado/project/m300/m300.xpr
-```
-
-The default flow removes the target project directory first. To test
-regeneration without touching the checked-out project directory:
+This entry removes and recreates
+`hdl/m300/vivado/project/m300_golden`; close that project in the Vivado GUI
+first.  For a non-destructive reproducibility test, use an explicit temporary
+directory:
 
 ```bash
 hdl/m300/scripts/recreate_vivado_project.sh \
-  --project-name m300_recreate_test \
-  --project-dir /tmp/m300_recreate_test \
+  --project-name m300_golden_rebuild \
+  --project-dir /tmp/m300_golden_rebuild \
+  --tag golden \
   --clean
 ```
 
-To create a tagged project directory:
+Each recreated project writes `project_manifest.txt` with the part, Vivado
+version, build time, Git commit and dirty state.  The implementation run is
+configured to generate both `system_top.bit` and `system_top.bin`.
+
+The current Flash layout is one image at address `0x00000000`.  The historical
+filename `xdc/multiboot_golden.xdc` is retained because the working project
+uses it, but it contains no `NEXT_CONFIG_ADDR` or `NEXT_CONFIG_REBOOT` setting.
+It sets SPIx4, 50 MHz configuration rate, compression and configuration
+fallback for the address-zero image.  The Update-slot/multiboot build scripts
+are legacy only and are not part of the supported M300 build flow.
+
+## Check and Build
+
+Build the recreated Golden project:
 
 ```bash
-hdl/m300/scripts/recreate_vivado_project.sh --tag 2026_07_11
+hdl/m300/scripts/build_m300_single_image.sh
 ```
 
-This creates:
+Before synthesis, the build checks the known-working hardware baseline,
+including:
 
-```text
-hdl/m300/vivado/project/m300_2026_07_11/
+- AD9361 `ADC_INIT_DELAY=29` and the two asynchronous IQ FIFOs.
+- XDMA `Shared_Logic_Both_7xG2=false` with two H2C and two C2H channels.
+- LP8758 completion releasing Clock Wizard reset, then Clock Wizard lock
+  releasing MIG.
+- AD9361 delay clock and MIG reference-clock connections.
+
+If an older GUI project needs only those baseline repairs, use the existing
+Vivado-console helpers and inspect their reported changes before rebuilding:
+
+```tcl
+source /home/wcc/vm_box/xilinx_image_builder/hdl/m300/scripts/vivado/restore_m300_working_baseline.tcl
+source /home/wcc/vm_box/xilinx_image_builder/hdl/m300/scripts/vivado/apply_m300_power_sequence.tcl
 ```
 
-Each recreated project writes `project_manifest.txt` with the tag, timestamp,
-git SHA, and git dirty state.
+## Export Release Artifacts
 
-## 3. Build and Export bit/BIN
-
-Build the bitstream only:
-
-```bash
-hdl/m300/scripts/build_m300_bit.sh
-```
-
-Export the current bitstream and raw configuration BIN:
+Export the current implementation result and a raw SPIx4 configuration BIN:
 
 ```bash
 hdl/m300/scripts/export_m300_artifacts.sh
 ```
 
-The export script writes:
+Outputs are generated under `hdl/m300/artifacts/m300/`:
 
 ```text
-hdl/m300/artifacts/m300/m300.bit
-hdl/m300/artifacts/m300/m300.bin
-hdl/m300/artifacts/m300/MANIFEST.txt
+m300_golden.bit
+m300_golden.bin
+MANIFEST.txt
 ```
 
-If no bitstream exists, it launches the selected implementation run. To force a
-fresh implementation:
-
-```bash
-hdl/m300/scripts/export_m300_artifacts.sh --rebuild
-```
-
-The current GUI project uses `impl_2`; recreated projects may use `impl_1`.
-Both build/export scripts select the available top-level implementation run
-automatically.
-
-The BIN is generated with Vivado `write_cfgmem`. Defaults are:
+Use `--rebuild` to reset and rerun implementation.  Defaults match the board:
 
 ```text
-M300_CFGMEM_INTERFACE=SPIx1
+M300_CFGMEM_INTERFACE=SPIx4
 M300_CFGMEM_SIZE_MB=32
 M300_CFGMEM_LOAD_OFFSET=0x0
 ```
 
-Override them from the environment if the target flash geometry changes:
+The implementation-produced `system_top.bin` is also suitable for the M300
+host Flash programmer.  See `hdl/m300/M300_MULTIBOOT.md` (historical filename)
+for the single-image Flash programming and readback-verification command.
 
-```bash
-M300_CFGMEM_SIZE_MB=64 hdl/m300/scripts/export_m300_artifacts.sh
-```
+## Tool Version
 
-## Vivado Version
-
-M300 uses Vivado 2019.1 and the Artix-7 200T target part by default:
+The reproducible baseline uses:
 
 ```text
-/opt/Xilinx/Vivado/2019.1/settings64.sh
+Vivado 2019.1
 xc7a200tfbg484-2
+/opt/Xilinx/Vivado/2019.1/settings64.sh
 ```
 
-Set `XILINX_VERSION` or `VIVADO_SETTINGS_FILE` to override this. The
-repository-level `scripts/xilinx-settings.sh` is used only when
-`M300_USE_REPO_XILINX_SETTINGS=1`, because the global default may point at a
-newer Vivado release.
+Set `VIVADO_SETTINGS_FILE` only when the installation location differs.
+`M300_USE_REPO_XILINX_SETTINGS=1` opts into the repository-wide Xilinx setup;
+the default deliberately pins Vivado 2019.1.

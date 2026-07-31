@@ -121,3 +121,7 @@ set_property PACKAGE_PIN C9 [get_ports {pcie_7x_mgt_rxn[3]}]
 set_property PACKAGE_PIN D9 [get_ports {pcie_7x_mgt_rxp[3]}]
 set_property PACKAGE_PIN C7 [get_ports {pcie_7x_mgt_txn[3]}]
 set_property PACKAGE_PIN D7 [get_ports {pcie_7x_mgt_txp[3]}]
+
+set_property BITSTREAM.CONFIG.CONFIGRATE 50 [current_design]
+set_property BITSTREAM.CONFIG.SPI_BUSWIDTH 4 [current_design]
+set_property BITSTREAM.GENERAL.COMPRESS TRUE [current_design]

@@ -5,7 +5,7 @@ HDL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "${HDL_DIR}/../.." && pwd)"
 
 DEFAULT_GOLDEN_BIT="${HDL_DIR}/vivado/project/m300_golden/m300_golden.runs/impl_1/system_top.bit"
-DEFAULT_UPDATE_BIT="${HDL_DIR}/vivado/project/m300_update/m300_update.runs/impl_1/system_top.bit"
+DEFAULT_UPDATE_BIT="${HDL_DIR}/vivado/project/m300_update/m300_golden.runs/impl_1/system_top.bit"
 DEFAULT_OUTPUT_BASE="${HDL_DIR}/artifacts/m300/m300_multiboot"
 
 usage()
@@ -32,7 +32,7 @@ esac
 
 OUTPUT_DIR="$(dirname "${OUTPUT_BASE}")"
 UPDATE_BIN="${M300_UPDATE_BIN:-${OUTPUT_DIR}/m300_update.bin}"
-CFGMEM_INTERFACE="${M300_CFGMEM_INTERFACE:-SPIx1}"
+CFGMEM_INTERFACE="${M300_CFGMEM_INTERFACE:-SPIx4}"
 # Vivado 2019.1 write_cfgmem uses MiB for this argument.
 CFGMEM_SIZE_MB="${M300_CFGMEM_SIZE_MB:-32}"
 UPDATE_OFFSET="${M300_MULTIBOOT_UPDATE_OFFSET:-0x00a00000}"

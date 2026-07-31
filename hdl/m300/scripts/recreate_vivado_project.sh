@@ -4,8 +4,8 @@ set -euo pipefail
 HDL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "${HDL_DIR}/../.." && pwd)"
 
-PROJECT_NAME="${M300_PROJECT_NAME:-m300}"
-PROJECT_TAG="${M300_PROJECT_TAG:-}"
+PROJECT_NAME="${M300_PROJECT_NAME:-m300_golden}"
+PROJECT_TAG="${M300_PROJECT_TAG:-golden}"
 PROJECT_DIR="${M300_PROJECT_DIR:-}"
 PROJECT_CLEAN="${M300_PROJECT_CLEAN:-1}"
 
@@ -56,7 +56,7 @@ if [ -z "${PROJECT_DIR}" ]; then
 		PROJECT_NAME="m300_${PROJECT_TAG}"
 		PROJECT_DIR="${HDL_DIR}/vivado/project/${PROJECT_NAME}"
 	else
-		PROJECT_DIR="${HDL_DIR}/vivado/project/m300"
+		PROJECT_DIR="${HDL_DIR}/vivado/project/m300_golden"
 	fi
 fi
 

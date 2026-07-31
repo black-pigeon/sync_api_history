@@ -1,6 +1,6 @@
 set script_dir [file dirname [file normalize [info script]]]
 set root_dir [file normalize [file join $script_dir ..]]
-set proj_name "m300"
+set proj_name "m300_golden"
 set proj_dir  [file normalize [file join $root_dir "vivado" "project" $proj_name]]
 set proj_path [file normalize [file join $proj_dir "${proj_name}.xpr"]]
 
@@ -41,7 +41,9 @@ set impl_name [get_property NAME $impl_run]
 set synth_rebuilt 0
 
 set synth_status [get_property STATUS [get_runs synth_1]]
+set synth_needs_refresh [get_property NEEDS_REFRESH [get_runs synth_1]]
 if {[get_property PROGRESS [get_runs synth_1]] ne "100%" ||
+    $synth_needs_refresh ||
     ![string match "*Complete*" $synth_status]} {
     reset_run synth_1
     launch_runs synth_1 -jobs 4
@@ -50,7 +52,9 @@ if {[get_property PROGRESS [get_runs synth_1]] ne "100%" ||
 }
 
 set impl_status [get_property STATUS $impl_run]
+set impl_needs_refresh [get_property NEEDS_REFRESH $impl_run]
 if {$synth_rebuilt || [get_property PROGRESS $impl_run] ne "100%" ||
+    $impl_needs_refresh ||
     ![string match "*Complete*" $impl_status]} {
     reset_run $impl_run
     launch_runs $impl_run -to_step write_bitstream -jobs 4

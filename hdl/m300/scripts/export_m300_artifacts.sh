@@ -3,7 +3,7 @@ set -euo pipefail
 
 HDL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "${HDL_DIR}/../.." && pwd)"
-DEFAULT_PROJECT_FILE="${HDL_DIR}/vivado/project/m300/m300.xpr"
+DEFAULT_PROJECT_FILE="${HDL_DIR}/vivado/project/m300_golden/m300_golden.xpr"
 PROJECT_FILE="${PROJECT_FILE:-${DEFAULT_PROJECT_FILE}}"
 PROJECT_FILE_SET=0
 if [ "${PROJECT_FILE}" != "${DEFAULT_PROJECT_FILE}" ]; then
@@ -11,7 +11,7 @@ if [ "${PROJECT_FILE}" != "${DEFAULT_PROJECT_FILE}" ]; then
 fi
 REBUILD="${REBUILD:-0}"
 ARTIFACT_DIR="${ARTIFACT_DIR:-${HDL_DIR}/artifacts/m300}"
-CFGMEM_INTERFACE="${M300_CFGMEM_INTERFACE:-SPIx1}"
+CFGMEM_INTERFACE="${M300_CFGMEM_INTERFACE:-SPIx4}"
 CFGMEM_SIZE_MB="${M300_CFGMEM_SIZE_MB:-32}"
 CFGMEM_LOAD_OFFSET="${M300_CFGMEM_LOAD_OFFSET:-0x0}"
 
@@ -30,7 +30,7 @@ Environment:
   PROJECT_FILE             Vivado project to export.
   REBUILD=1                Same as --rebuild.
   ARTIFACT_DIR             Output directory. Default: hdl/m300/artifacts/m300
-  M300_CFGMEM_INTERFACE    Vivado write_cfgmem interface. Default: SPIx1
+  M300_CFGMEM_INTERFACE    Vivado write_cfgmem interface. Default: SPIx4
   M300_CFGMEM_SIZE_MB      Flash image size passed to write_cfgmem. Default: 32
   M300_CFGMEM_LOAD_OFFSET  Bitstream load offset. Default: 0x0
 EOF
@@ -65,7 +65,7 @@ done
 
 if [ ! -f "${PROJECT_FILE}" ]; then
 	if [ "${PROJECT_FILE_SET}" -eq 0 ]; then
-		mapfile -t PROJECT_CANDIDATES < <(find "${HDL_DIR}/vivado/project/m300" -maxdepth 1 -type f -name '*.xpr' | sort)
+		mapfile -t PROJECT_CANDIDATES < <(find "${HDL_DIR}/vivado/project/m300_golden" -maxdepth 1 -type f -name '*.xpr' | sort)
 		if [ "${#PROJECT_CANDIDATES[@]}" -eq 1 ]; then
 			PROJECT_FILE="${PROJECT_CANDIDATES[0]}"
 			echo "Using detected Vivado project: ${PROJECT_FILE}"
@@ -73,7 +73,7 @@ if [ ! -f "${PROJECT_FILE}" ]; then
 	fi
 	if [ ! -f "${PROJECT_FILE}" ]; then
 		echo "missing recreated project: ${PROJECT_FILE}" >&2
-		echo "run: ${HDL_DIR}/scripts/recreate_vivado_project.sh" >&2
+		echo "run: ${HDL_DIR}/scripts/recreate_m300_single_image_project.sh" >&2
 		exit 1
 	fi
 fi

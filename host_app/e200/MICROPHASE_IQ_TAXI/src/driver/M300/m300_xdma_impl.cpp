@@ -144,8 +144,14 @@ tx_streamer::sptr M300XdmaImpl::get_tx_stream()
 {
     std::lock_guard<std::mutex> lock(_mutex);
     if (!_tx_stream) {
+        std::weak_ptr<sdr::driver::m300_rf_ctrl> weak_rf_ctrl(_rf_ctrl);
         _tx_stream = std::make_shared<m300_tx_streamer>(
-            _ctrl, _tx_xport, kDefaultPacketBytes);
+            _ctrl, _tx_xport, kDefaultPacketBytes,
+            [weak_rf_ctrl]() {
+                if (auto rf_ctrl = weak_rf_ctrl.lock()) {
+                    rf_ctrl->reapply_tx_attenuation();
+                }
+            });
     }
     return _tx_stream;
 }

@@ -504,6 +504,14 @@ proc create_root_design { parentCell } {
  ] $xdma_bus_clk
   set xdma_bus_rst_n [ create_bd_port -dir O -type rst xdma_bus_rst_n ]
 
+  # LP8758 power-sequence interlock.  system_top holds this active until the
+  # PMIC register programming has completed.  clk_wiz_0/locked, rather than
+  # the raw PMIC-done signal, releases MIG below.
+  set power_cfg_reset [ create_bd_port -dir I -type rst power_cfg_reset ]
+  set_property -dict [ list \
+   CONFIG.POLARITY {ACTIVE_HIGH} \
+ ] $power_cfg_reset
+
   # Create instance: axi_ad9361_0, and set properties
   set axi_ad9361_0 [ create_bd_cell -type ip -vlnv analog.com:user:axi_ad9361:1.0 axi_ad9361_0 ]
   set_property -dict [ list \
@@ -515,8 +523,13 @@ proc create_root_design { parentCell } {
   set_property -dict [ list \
    CONFIG.CLKOUT1_JITTER {142.107} \
    CONFIG.CLKOUT1_REQUESTED_OUT_FREQ {200.000} \
+   CONFIG.CLKOUT2_REQUESTED_OUT_FREQ {200.000} \
+   CONFIG.CLKOUT2_USED {true} \
    CONFIG.MMCM_CLKOUT0_DIVIDE_F {5.000} \
-   CONFIG.USE_RESET {false} \
+   CONFIG.MMCM_CLKOUT1_DIVIDE {5} \
+   CONFIG.NUM_OUT_CLKS {2} \
+   CONFIG.RESET_TYPE {ACTIVE_HIGH} \
+   CONFIG.USE_RESET {true} \
  ] $clk_wiz_0
 
   # Create instance: mig_7series_0, and set properties
@@ -524,7 +537,7 @@ proc create_root_design { parentCell } {
 
   # Generate the PRJ File for MIG
   set str_mig_folder [get_property IP_DIR [ get_ips [ get_property CONFIG.Component_Name $mig_7series_0 ] ] ]
-  set str_mig_file_name mig_a.prj
+  set str_mig_file_name mig_b.prj
   set str_mig_file_path ${str_mig_folder}/${str_mig_file_name}
 
   write_mig_file_design_1_mig_7series_0_0 $str_mig_file_path
@@ -533,7 +546,7 @@ proc create_root_design { parentCell } {
    CONFIG.BOARD_MIG_PARAM {Custom} \
    CONFIG.MIG_DONT_TOUCH_PARAM {Custom} \
    CONFIG.RESET_BOARD_INTERFACE {Custom} \
-   CONFIG.XML_INPUT_FILE {mig_a.prj} \
+   CONFIG.XML_INPUT_FILE {mig_b.prj} \
  ] $mig_7series_0
 
   # Create instance: smartconnect_0, and set properties
@@ -622,7 +635,9 @@ proc create_root_design { parentCell } {
   connect_bd_net -net axi_ad9361_0_tx_frame_out_n [get_bd_ports tx_frame_out_n] [get_bd_pins axi_ad9361_0/tx_frame_out_n]
   connect_bd_net -net axi_ad9361_0_tx_frame_out_p [get_bd_ports tx_frame_out_p] [get_bd_pins axi_ad9361_0/tx_frame_out_p]
   connect_bd_net -net clk_in1_0_1 [get_bd_ports clk_50m] [get_bd_pins clk_wiz_0/clk_in1]
-  connect_bd_net -net clk_wiz_0_clk_out1 [get_bd_pins axi_ad9361_0/delay_clk] [get_bd_pins clk_wiz_0/clk_out1] [get_bd_pins mig_7series_0/sys_clk_i]
+  connect_bd_net -net power_cfg_reset_0_1 [get_bd_ports power_cfg_reset] [get_bd_pins clk_wiz_0/reset]
+  connect_bd_net -net clk_wiz_0_clk_out1 [get_bd_pins axi_ad9361_0/delay_clk] [get_bd_pins clk_wiz_0/clk_out1]
+  connect_bd_net -net clk_wiz_0_clk_out2 [get_bd_pins clk_wiz_0/clk_out2] [get_bd_pins mig_7series_0/sys_clk_i]
   connect_bd_net -net clk_wiz_0_locked [get_bd_pins clk_wiz_0/locked] [get_bd_pins mig_7series_0/aresetn] [get_bd_pins mig_7series_0/sys_rst]
   connect_bd_net -net dac_data_i0_0_1 [get_bd_ports dac_data_i0] [get_bd_pins axi_ad9361_0/dac_data_i0]
   connect_bd_net -net dac_data_i1_0_1 [get_bd_ports dac_data_i1] [get_bd_pins axi_ad9361_0/dac_data_i1]
@@ -662,5 +677,3 @@ proc create_root_design { parentCell } {
 ##################################################################
 
 create_root_design ""
-
-

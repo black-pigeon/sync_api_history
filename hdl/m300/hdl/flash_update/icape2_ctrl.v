@@ -6,6 +6,94 @@
 // For SPI 32-bit address mode, WBSTAR[23:0] carries flash address [31:8].
 // Consequently a MultiBoot image must start on a 256-byte boundary and must
 // contain the normal write_cfgmem padding/header at that address.
+module multiboot_cdc_ctrl #(
+    parameter [31:0] DEVICE_ID = 32'h0363_6093
+) (
+    input  wire        src_clk,
+    input  wire        src_rst_n,
+    input  wire        icap_clk,
+    input  wire        multiboot_start,
+    input  wire [31:0] multiboot_addr,
+    output wire        busy
+);
+
+    reg         request_pending;
+    reg  [31:0] request_addr;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] busy_sync;
+
+    (* ASYNC_REG = "TRUE" *) reg [1:0] icap_reset_sync;
+    (* ASYNC_REG = "TRUE" *) reg [1:0] request_sync;
+    (* ASYNC_REG = "TRUE" *) reg [31:0] request_addr_sync1;
+    (* ASYNC_REG = "TRUE" *) reg [31:0] request_addr_sync2;
+    reg request_seen;
+
+    wire icap_rst_n = icap_reset_sync[1];
+    wire controller_busy;
+    wire controller_start = request_sync[1] && !request_seen &&
+                            !controller_busy;
+
+    // Hold the address and request level until the destination controller has
+    // acknowledged it by asserting busy.  This converts the one-cycle XDMA
+    // register pulse into a request that cannot be missed by the 40 MHz clock.
+    always @(posedge src_clk) begin
+        if (!src_rst_n) begin
+            request_pending <= 1'b0;
+            request_addr <= 32'd0;
+            busy_sync <= 2'b00;
+        end else begin
+            busy_sync <= {busy_sync[0], controller_busy};
+
+            if (multiboot_start && !request_pending && !busy_sync[1]) begin
+                request_pending <= 1'b1;
+                request_addr <= multiboot_addr;
+            end else if (busy_sync[1]) begin
+                request_pending <= 1'b0;
+            end
+        end
+    end
+
+    assign busy = request_pending || busy_sync[1];
+
+    // Asynchronously assert and synchronously release reset in the ICAP
+    // domain.  The request and its held address then pass through matching
+    // two-stage synchronizers before the destination accepts them.
+    always @(posedge icap_clk or negedge src_rst_n) begin
+        if (!src_rst_n)
+            icap_reset_sync <= 2'b00;
+        else
+            icap_reset_sync <= {icap_reset_sync[0], 1'b1};
+    end
+
+    always @(posedge icap_clk) begin
+        if (!icap_rst_n) begin
+            request_sync <= 2'b00;
+            request_addr_sync1 <= 32'd0;
+            request_addr_sync2 <= 32'd0;
+            request_seen <= 1'b0;
+        end else begin
+            request_sync <= {request_sync[0], request_pending};
+            request_addr_sync1 <= request_addr;
+            request_addr_sync2 <= request_addr_sync1;
+
+            if (!request_sync[1])
+                request_seen <= 1'b0;
+            else if (controller_start)
+                request_seen <= 1'b1;
+        end
+    end
+
+    multiboot_ctrl #(
+        .DEVICE_ID(DEVICE_ID)
+    ) u_multiboot_ctrl (
+        .clk(icap_clk),
+        .rst_n(icap_rst_n),
+        .multiboot_start(controller_start),
+        .multiboot_addr(request_addr_sync2),
+        .busy(controller_busy)
+    );
+
+endmodule
+
 module multiboot_ctrl #(
     // XC7A200T.  DEVICE_ID is used only by the UNISIM simulation model.
     parameter [31:0] DEVICE_ID = 32'h0363_6093

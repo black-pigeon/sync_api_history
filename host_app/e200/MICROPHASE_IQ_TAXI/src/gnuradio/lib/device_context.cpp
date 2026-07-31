@@ -110,7 +110,7 @@ void device_context::configure_tx_locked(double requested_sample_rate,
 {
     configure_common_locked(requested_sample_rate);
     device->set_tx_freq(static_cast<uint64_t>(std::llround(center_freq)), 1);
-    device->set_tx_atten(to_u32(attenuation), 1);
+    reapply_tx_attenuation_locked(attenuation);
 
     if (auto e100_dev = std::dynamic_pointer_cast<E100Impl>(device)) {
         auto local_bus = e100_dev->get_local_bus();
@@ -121,6 +121,12 @@ void device_context::configure_tx_locked(double requested_sample_rate,
     if (auto m300_tx = std::dynamic_pointer_cast<m300_tx_streamer>(tx_stream)) {
         m300_tx->configure(samples_per_packet, timed);
     }
+}
+
+void device_context::reapply_tx_attenuation_locked(double attenuation)
+{
+    ensure_open();
+    device->set_tx_atten(to_u32(attenuation), 1);
 }
 
 device_context::sptr acquire_device_context(const std::string& device_name,
