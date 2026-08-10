@@ -4,7 +4,7 @@
 // DDR-backed data FIFO for the M300 128-bit H2C path. Packet framing is
 // intentionally handled downstream by m300_h2c_packet_splitter_128.
 module m300_tx_deepfifo #(
-    parameter [31:0] RAM_SIZE_BYTES = 32'h0200_0000,
+    parameter [31:0] RAM_SIZE_BYTES = 32'h0400_0000,
     parameter integer FIFO_DEPTH = 512,
     parameter integer FIFO_COUNT_WIDTH = 9,
     parameter integer AXI_BURST_LEN = 256
@@ -135,7 +135,7 @@ module m300_tx_deepfifo #(
     );
 
     deep_fifo_core #(
-        .log2_ram_size_addr(25),
+        .log2_ram_size_addr(26),
         .RAM_SIZE_BYTES(RAM_SIZE_BYTES),
         .FIFO_POST_WR_DATA_COUNT_WIDTH(FIFO_COUNT_WIDTH),
         .fifo_pre_threshold(AXI_BURST_LEN),

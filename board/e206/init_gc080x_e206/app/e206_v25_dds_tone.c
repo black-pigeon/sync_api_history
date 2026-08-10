@@ -1,4 +1,4 @@
-#include "./e100_rf_adapter.h"
+#include "./e206_rf_legacy.h"
 #include "../include/axi_sdr_ctrl.h"
 
 #include <math.h>
@@ -50,23 +50,6 @@ static uint32_t sample_rate_hb_enable_from_hz(uint32_t sample_rate_hz)
     case 30720000u:
     case 15360000u:
     case 7680000u:
-    case 3840000u:
-    case 1920000u:
-    case 46080000u:
-    case 23040000u:
-    case 11520000u:
-    case 5760000u:
-    case 80000000u:
-    case 40000000u:
-    case 20000000u:
-    case 10000000u:
-    case 5000000u:
-    case 64000000u:
-    case 32000000u:
-    case 16000000u:
-    case 8000000u:
-    case 4000000u:
-    case 2000000u:
         return 0u;
     default:
         return UINT32_MAX;
@@ -146,12 +129,7 @@ static int configure_logging(const char *log_path)
 
 static void enable_gc080x_debug_logs(void)
 {
-    debug_module_e module;
-
-    for (module = GC080X_DBG_R_CAL; module <= GC080X_DBG_RX_IQ_CAL;
-         module = (debug_module_e)((int)module + 1)) {
-        gc080x_api_debug_set(module, ENA_ON);
-    }
+    printf("legacy GC080X V23R1 diagnostics are enabled by the adapter\n");
 }
 
 static int parse_args(tone_config_t *cfg, int argc, char **argv)
@@ -249,7 +227,7 @@ int main(int argc, char **argv)
 {
     tone_config_t cfg;
     axi_sdr_ctrl sdr_ctrl;
-    e100_rf_adapter_t rf;
+    e206_rf_adapter_t rf;
     uint32_t sample_rate_hb_enable;
     uint32_t dds_ctrl_word;
     int ret;
@@ -282,40 +260,40 @@ int main(int argc, char **argv)
     enable_gc080x_debug_logs();
     printf("GC080X debug modules enabled before chip init\n");
 
-    ret = e100_rf_init(&rf);
+    ret = e206_rf_init(&rf);
     if (ret != 0) {
-        fprintf(stderr, "e100_rf_init failed: %d\n", ret);
+        fprintf(stderr, "e206_rf_init failed: %d\n", ret);
         return 1;
     }
 
     ret = axi_sdr_ctrl_init(&sdr_ctrl, AXI_SDR_CTRL_BASE_ADDR, AXI_SDR_CTRL_RANGE);
     if (ret != 0) {
         fprintf(stderr, "axi_sdr_ctrl_init failed\n");
-        e100_rf_deinit(&rf);
+        e206_rf_deinit(&rf);
         return 1;
     }
 
-    ret = e100_rf_set_sample_rate(&rf, cfg.sample_rate_hz);
+    ret = e206_rf_set_sample_rate(&rf, cfg.sample_rate_hz);
     if (ret != 0) {
-        fprintf(stderr, "e100_rf_set_sample_rate failed: %d\n", ret);
+        fprintf(stderr, "e206_rf_set_sample_rate failed: %d\n", ret);
         axi_sdr_ctrl_exit(&sdr_ctrl);
-        e100_rf_deinit(&rf);
+        e206_rf_deinit(&rf);
         return 1;
     }
 
-    ret = e100_rf_set_tx_lo(&rf, cfg.tx_lo_hz);
+    ret = e206_rf_set_tx_lo(&rf, cfg.tx_lo_hz);
     if (ret != 0) {
-        fprintf(stderr, "e100_rf_set_tx_lo failed: %d\n", ret);
+        fprintf(stderr, "e206_rf_set_tx_lo failed: %d\n", ret);
         axi_sdr_ctrl_exit(&sdr_ctrl);
-        e100_rf_deinit(&rf);
+        e206_rf_deinit(&rf);
         return 1;
     }
 
-    ret = e100_rf_set_tx_attenuation(&rf, TRX_CHN1, (uint8_t)cfg.tx_atten);
+    ret = e206_rf_set_tx_attenuation(&rf, TRX_CHN1, (uint8_t)cfg.tx_atten);
     if (ret != 0) {
-        fprintf(stderr, "e100_rf_set_tx_attenuation failed: %d\n", ret);
+        fprintf(stderr, "e206_rf_set_tx_attenuation failed: %d\n", ret);
         axi_sdr_ctrl_exit(&sdr_ctrl);
-        e100_rf_deinit(&rf);
+        e206_rf_deinit(&rf);
         return 1;
     }
 
@@ -326,11 +304,12 @@ int main(int argc, char **argv)
     if (cfg.source == TONE_SOURCE_CHIP_TONE) {
         printf("--------- chip tone mode, press enter to contine\r\n");
         getchar();
-        ret = gc080x_api_tx_tone_ena(rf.phy.dev_handle, TRX_CHN1, ENA_ON, (int8_t)cfg.chip_tone_div64);
+        ret = e206_rf_set_tx_tone(&rf, TRX_CHN1, 1,
+                                  cfg.chip_tone_div64);
         if (ret != 0) {
-            fprintf(stderr, "gc080x_api_tx_tone_ena failed: %d\n", ret);
+            fprintf(stderr, "e206_rf_set_tx_tone failed: %d\n", ret);
             axi_sdr_ctrl_exit(&sdr_ctrl);
-            e100_rf_deinit(&rf);
+            e206_rf_deinit(&rf);
             return 1;
         }
         axi_sdr_ctrl_set_tx_source_sel(&sdr_ctrl, TX_SOURCE_IQ);
@@ -362,10 +341,10 @@ int main(int argc, char **argv)
     }
 
     if (cfg.source == TONE_SOURCE_CHIP_TONE) {
-        (void)gc080x_api_tx_tone_ena(rf.phy.dev_handle, TRX_CHN1, ENA_OFF, 0);
+        (void)e206_rf_set_tx_tone(&rf, TRX_CHN1, 0, 0);
     }
     axi_sdr_ctrl_set_tx_source_sel(&sdr_ctrl, TX_SOURCE_IQ);
     axi_sdr_ctrl_exit(&sdr_ctrl);
-    e100_rf_deinit(&rf);
+    e206_rf_deinit(&rf);
     return 0;
 }

@@ -66,6 +66,45 @@ void device_context::ensure_open()
     }
 }
 
+namespace {
+void validate_channel_claim(bool m300,
+                            std::size_t requested,
+                            std::size_t other,
+                            const char* direction)
+{
+    if (requested < 1u || requested > 2u || (!m300 && requested != 1u)) {
+        throw std::runtime_error(std::string(direction) +
+            " supports two channels only on M300; select 1 or 2 channels");
+    }
+    if (other != 0u && other != requested) {
+        throw std::runtime_error(
+            "M300 RX and TX channel counts must match because the FPGA shares channel_enable");
+    }
+}
+} // namespace
+
+void device_context::claim_rx_channels_locked(std::size_t channels)
+{
+    validate_channel_claim(is_m300(), channels, tx_channels, "RX");
+    rx_channels = channels;
+}
+
+void device_context::claim_tx_channels_locked(std::size_t channels)
+{
+    validate_channel_claim(is_m300(), channels, rx_channels, "TX");
+    tx_channels = channels;
+}
+
+void device_context::release_rx_channels_locked()
+{
+    rx_channels = 0u;
+}
+
+void device_context::release_tx_channels_locked()
+{
+    tx_channels = 0u;
+}
+
 void device_context::configure_common_locked(double requested_sample_rate)
 {
     ensure_open();
@@ -92,11 +131,16 @@ void device_context::configure_common_locked(double requested_sample_rate)
 
 void device_context::configure_rx_locked(double requested_sample_rate,
                                          double center_freq,
-                                         double gain)
+                                         double gain0,
+                                         double gain1,
+                                         std::size_t channels)
 {
     configure_common_locked(requested_sample_rate);
     device->set_rx_freq(static_cast<uint64_t>(std::llround(center_freq)), 1);
-    device->set_rx_gain(to_u32(gain), 1);
+    device->set_rx_gain(to_u32(gain0), 1);
+    if (channels == 2u) {
+        device->set_rx_gain(to_u32(gain1), 2);
+    }
     if (rx_stream) {
         rx_stream->set_sampleRate(static_cast<std::size_t>(std::llround(sample_rate)));
     }
@@ -104,13 +148,15 @@ void device_context::configure_rx_locked(double requested_sample_rate,
 
 void device_context::configure_tx_locked(double requested_sample_rate,
                                          double center_freq,
-                                         double attenuation,
+                                         double attenuation0,
+                                         double attenuation1,
                                          std::size_t samples_per_packet,
-                                         bool timed)
+                                         bool timed,
+                                         std::size_t channels)
 {
     configure_common_locked(requested_sample_rate);
     device->set_tx_freq(static_cast<uint64_t>(std::llround(center_freq)), 1);
-    reapply_tx_attenuation_locked(attenuation);
+    reapply_tx_attenuation_locked(attenuation0, attenuation1, channels);
 
     if (auto e100_dev = std::dynamic_pointer_cast<E100Impl>(device)) {
         auto local_bus = e100_dev->get_local_bus();
@@ -119,14 +165,20 @@ void device_context::configure_tx_locked(double requested_sample_rate,
         local_bus->poke32(e100::CUSTOM_SET_TX_IGNORE_TIMESTAMPS, timed ? 0u : 1u);
     }
     if (auto m300_tx = std::dynamic_pointer_cast<m300_tx_streamer>(tx_stream)) {
-        m300_tx->configure(samples_per_packet, timed);
+        m300_tx->configure(samples_per_packet, timed,
+                           channels == 2u ? 0x03u : 0x01u);
     }
 }
 
-void device_context::reapply_tx_attenuation_locked(double attenuation)
+void device_context::reapply_tx_attenuation_locked(double attenuation0,
+                                                   double attenuation1,
+                                                   std::size_t channels)
 {
     ensure_open();
-    device->set_tx_atten(to_u32(attenuation), 1);
+    device->set_tx_atten(to_u32(attenuation0), 1);
+    if (channels == 2u) {
+        device->set_tx_atten(to_u32(attenuation1), 2);
+    }
 }
 
 device_context::sptr acquire_device_context(const std::string& device_name,

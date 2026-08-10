@@ -18,7 +18,17 @@ constexpr std::size_t kMaxWorkSamples = 65536u;
 bool is_m300_device(const std::string& device)
 {
     return device == "M300" || device == "M300_XDMA" ||
-           device == "FNIC" || device == "FNIC_XDMA";
+           device == "M300_PCIE" || device == "FNIC" || device == "FNIC_XDMA";
+}
+
+std::size_t validated_channels(const std::string& device, std::size_t channels)
+{
+    if (channels < 1u || channels > 2u ||
+        (channels == 2u && !is_m300_device(device))) {
+        throw std::invalid_argument(
+            "IQTAXI TX channels must be 1, or 2 when using M300");
+    }
+    return channels;
 }
 
 std::size_t work_samples(const std::string& device, std::size_t packet_samples)
@@ -40,7 +50,9 @@ tx_sink::sptr tx_sink::make(const std::string& device,
                             double attenuation,
                             std::size_t samples_per_packet,
                             bool timed,
-                            double start_delay_ms)
+                            double start_delay_ms,
+                            std::size_t channels,
+                            double attenuation_ch1)
 {
     return gnuradio::get_initial_sptr(new tx_sink_impl(device,
                                                        addr,
@@ -49,7 +61,9 @@ tx_sink::sptr tx_sink::make(const std::string& device,
                                                        attenuation,
                                                        samples_per_packet,
                                                        timed,
-                                                       start_delay_ms));
+                                                       start_delay_ms,
+                                                       channels,
+                                                       attenuation_ch1));
 }
 
 tx_sink_impl::tx_sink_impl(const std::string& device,
@@ -59,9 +73,14 @@ tx_sink_impl::tx_sink_impl(const std::string& device,
                            double attenuation,
                            std::size_t samples_per_packet,
                            bool timed,
-                           double start_delay_ms)
+                           double start_delay_ms,
+                           std::size_t channels,
+                           double attenuation_ch1)
     : gr::sync_block("iqtaxi_tx_sink",
-                     gr::io_signature::make(1, 1, sizeof(gr_complex)),
+                     gr::io_signature::make(
+                         static_cast<int>(validated_channels(device, channels)),
+                         static_cast<int>(validated_channels(device, channels)),
+                         sizeof(gr_complex)),
                      gr::io_signature::make(0, 0, 0))
     , d_device_name(device)
     , d_addr(addr)
@@ -69,9 +88,11 @@ tx_sink_impl::tx_sink_impl(const std::string& device,
     , d_samples_per_work(work_samples(d_device_name, d_samples_per_packet))
     , d_timed(timed)
     , d_start_delay_ms(start_delay_ms)
+    , d_channels(validated_channels(device, channels))
     , d_sample_rate(sample_rate)
     , d_center_freq(center_freq)
     , d_attenuation(attenuation)
+    , d_attenuation_ch1(attenuation_ch1)
 {
     set_output_multiple(static_cast<int>(d_samples_per_work));
     d_context = acquire_device_context(d_device_name, d_addr);
@@ -84,11 +105,19 @@ tx_sink_impl::~tx_sink_impl()
         stop_stream_locked();
     } catch (...) {
     }
+    if (d_context && d_channel_claimed) {
+        try {
+            std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
+            d_context->release_tx_channels_locked();
+            d_channel_claimed = false;
+        } catch (...) {
+        }
+    }
 }
 
 void tx_sink_impl::ensure_device()
 {
-    if (d_context && d_tx_stream) {
+    if (d_context && d_tx_stream && d_channel_claimed) {
         return;
     }
 
@@ -102,6 +131,8 @@ void tx_sink_impl::ensure_device()
     if (!d_tx_stream) {
         throw std::runtime_error("failed to create IQTAXI TX stream");
     }
+    d_context->claim_tx_channels_locked(d_channels);
+    d_channel_claimed = true;
 }
 
 void tx_sink_impl::apply_settings_locked()
@@ -109,7 +140,8 @@ void tx_sink_impl::apply_settings_locked()
     ensure_device();
     std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
     d_context->configure_tx_locked(
-        d_sample_rate, d_center_freq, d_attenuation, d_samples_per_packet, d_timed);
+        d_sample_rate, d_center_freq, d_attenuation, d_attenuation_ch1,
+        d_samples_per_packet, d_timed, d_channels);
     d_settings_dirty = false;
     d_next_settings_retry = std::chrono::steady_clock::time_point{};
 }
@@ -119,6 +151,7 @@ void tx_sink_impl::apply_pending_settings()
     double sample_rate = 0.0;
     double center_freq = 0.0;
     double attenuation = 0.0;
+    double attenuation_ch1 = 0.0;
 
     {
         std::lock_guard<std::mutex> lock(d_mutex);
@@ -133,16 +166,19 @@ void tx_sink_impl::apply_pending_settings()
         sample_rate = d_sample_rate;
         center_freq = d_center_freq;
         attenuation = d_attenuation;
+        attenuation_ch1 = d_attenuation_ch1;
     }
 
     try {
         std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
         d_context->configure_tx_locked(
-            sample_rate, center_freq, attenuation, d_samples_per_packet, d_timed);
+            sample_rate, center_freq, attenuation, attenuation_ch1,
+            d_samples_per_packet, d_timed, d_channels);
         std::lock_guard<std::mutex> lock(d_mutex);
         if (std::llround(d_sample_rate) == std::llround(sample_rate) &&
             std::llround(d_center_freq) == std::llround(center_freq) &&
-            std::llround(d_attenuation) == std::llround(attenuation)) {
+            std::llround(d_attenuation) == std::llround(attenuation) &&
+            std::llround(d_attenuation_ch1) == std::llround(attenuation_ch1)) {
             d_settings_dirty = false;
             d_next_settings_retry = std::chrono::steady_clock::time_point{};
         }
@@ -177,7 +213,8 @@ bool tx_sink_impl::start()
         // stopped. Reapply it after arming M300 so cold-start behavior matches
         // a runtime attenuation change from GNU Radio.
         if (d_context->is_m300()) {
-            d_context->reapply_tx_attenuation_locked(d_attenuation);
+            d_context->reapply_tx_attenuation_locked(
+                d_attenuation, d_attenuation_ch1, d_channels);
         }
     }
     d_streaming = true;
@@ -221,9 +258,9 @@ int tx_sink_impl::work(int noutput_items,
 
     apply_pending_settings();
 
-    const gr_complex* in = static_cast<const gr_complex*>(input_items[0]);
     size_t total_sent = 0;
     sdr::api::tx_streamer::sptr tx_stream;
+    bool m300 = false;
     uint64_t timestamp = 0;
 
     {
@@ -232,13 +269,17 @@ int tx_sink_impl::work(int noutput_items,
             return 0;
         }
         tx_stream = d_tx_stream;
+        m300 = d_context->is_m300();
         timestamp = d_timestamp;
     }
 
     const size_t to_send = std::min<std::size_t>(
         d_samples_per_work, static_cast<std::size_t>(noutput_items));
-    const void* ptr = in;
-    std::vector<const void*> buffs{ptr};
+    std::vector<const void*> buffs;
+    buffs.reserve(d_channels);
+    for (std::size_t channel = 0u; channel < d_channels; ++channel) {
+        buffs.push_back(static_cast<const gr_complex*>(input_items[channel]));
+    }
 
     if (auto packet_stream = std::dynamic_pointer_cast<send_packet_streamer>(tx_stream)) {
         if (!packet_stream->get_tx_flow_control_stats().ready_to_send) {
@@ -251,7 +292,9 @@ int tx_sink_impl::work(int noutput_items,
         }
     }
 
-    total_sent = tx_stream->send_nonblocking(buffs, to_send, timestamp, MICRORF_FORMAT_FLOAT32);
+    total_sent = m300
+        ? tx_stream->send(buffs, to_send, timestamp, MICRORF_FORMAT_FLOAT32)
+        : tx_stream->send_nonblocking(buffs, to_send, timestamp, MICRORF_FORMAT_FLOAT32);
 
     if (total_sent > 0) {
         std::lock_guard<std::mutex> lock(d_mutex);
@@ -262,6 +305,12 @@ int tx_sink_impl::work(int noutput_items,
 
     if (total_sent == 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        if (m300) {
+            // Keep the same GNU Radio input items and retry. Consuming them
+            // here created a real RF gap whenever the bounded H2C pool was
+            // momentarily full.
+            return 0;
+        }
         std::lock_guard<std::mutex> lock(d_mutex);
         if (d_streaming && tx_stream == d_tx_stream) {
             d_timestamp += to_send;
@@ -293,7 +342,8 @@ void tx_sink_impl::set_center_freq(double center_freq)
     if (d_context && !d_streaming) {
         std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
         d_context->configure_tx_locked(
-            d_sample_rate, d_center_freq, d_attenuation, d_samples_per_packet, d_timed);
+            d_sample_rate, d_center_freq, d_attenuation, d_attenuation_ch1,
+            d_samples_per_packet, d_timed, d_channels);
         d_settings_dirty = false;
     }
 }
@@ -307,7 +357,23 @@ void tx_sink_impl::set_attenuation(double attenuation)
     if (d_context && !d_streaming) {
         std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
         d_context->configure_tx_locked(
-            d_sample_rate, d_center_freq, d_attenuation, d_samples_per_packet, d_timed);
+            d_sample_rate, d_center_freq, d_attenuation, d_attenuation_ch1,
+            d_samples_per_packet, d_timed, d_channels);
+        d_settings_dirty = false;
+    }
+}
+
+void tx_sink_impl::set_attenuation_ch1(double attenuation)
+{
+    std::lock_guard<std::mutex> lock(d_mutex);
+    d_attenuation_ch1 = attenuation;
+    d_settings_dirty = true;
+    d_next_settings_retry = std::chrono::steady_clock::time_point{};
+    if (d_context && !d_streaming) {
+        std::lock_guard<std::mutex> control_lock(d_context->control_mutex);
+        d_context->configure_tx_locked(
+            d_sample_rate, d_center_freq, d_attenuation, d_attenuation_ch1,
+            d_samples_per_packet, d_timed, d_channels);
         d_settings_dirty = false;
     }
 }

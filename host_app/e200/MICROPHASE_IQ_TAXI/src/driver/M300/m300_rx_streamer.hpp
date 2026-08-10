@@ -93,6 +93,19 @@ private:
     size_t copy_samples(void* dest,
                         size_t samples,
                         uint32_t sample_format);
+    size_t copy_channel_samples(void* dest,
+                                size_t samples,
+                                size_t channel,
+                                uint32_t sample_format);
+    size_t copy_dual_channel_samples(void* dest0,
+                                     void* dest1,
+                                     size_t samples,
+                                     uint32_t sample_format);
+    static size_t demux_dual_channel_samples(const uint8_t* source,
+                                             void* dest0,
+                                             void* dest1,
+                                             size_t samples,
+                                             uint32_t sample_format);
     static size_t count_enabled_channels(uint8_t channel_mask);
 
 private:
@@ -101,8 +114,8 @@ private:
     uint32_t _packet_bytes = 0;
     uint32_t _payload_bytes = 0;
     uint32_t _dma_pkt_per_burst = 1;
-    mutable uint8_t _channel_enable = 0x03;
-    mutable size_t _channels = 2;
+    mutable uint8_t _channel_enable = 0x01;
+    mutable size_t _channels = 1;
     uint8_t _rx_mode = 1;
     size_t _request_num_samples = 0;
     size_t _sample_rate = 1;
@@ -115,6 +128,7 @@ private:
     sdr::driver::m300_header _pending_hdr;
     uint64_t _pending_timestamp = 0;
     bool _have_pending_timestamp = false;
+    std::vector<uint8_t> _burst_payload;
     continuity_stats _continuity;
     bool _have_seq = false;
     uint16_t _expected_seq = 0;

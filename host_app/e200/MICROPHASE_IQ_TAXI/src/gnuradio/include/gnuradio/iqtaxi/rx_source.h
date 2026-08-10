@@ -31,11 +31,14 @@ public:
                      double sample_rate = 1000000.0,
                      double center_freq = 100000000.0,
                      double gain = 10.0,
-                     std::size_t samples_per_work = 4096);
+                     std::size_t samples_per_work = 4096,
+                     std::size_t channels = 1,
+                     double gain_ch1 = 10.0);
 
     virtual void set_sample_rate(double sample_rate) = 0;
     virtual void set_center_freq(double center_freq) = 0;
     virtual void set_gain(double gain) = 0;
+    virtual void set_gain_ch1(double gain) = 0;
 };
 
 } // namespace iqtaxi

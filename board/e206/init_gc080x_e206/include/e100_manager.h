@@ -107,10 +107,7 @@
 #define CUSTOM_RB_GET_SAMPLE_CLOCK_RATE_ADDR    0x0007
 #define CUSTOM_RB_GET_ACTIVE_CHANNEL_ADDR       0x0008
 
-#define CUSTOM_RB_GET_RX_CH1_LO_FREQ_LOW_ADDR   0x0009
-#define CUSTOM_RB_GET_RX_CH1_LO_FREQ_HIGH_ADDR  0x000a
-#define CUSTOM_RB_GET_TX_CH1_LO_FREQ_LOW_ADDR   0x000b
-#define CUSTOM_RB_GET_TX_CH1_LO_FREQ_HIGH_ADDR  0x000c
+/* Legacy split LO readback addresses 0x0009-0x000c are no longer used by E206. */
 
 #define CUSTOM_RB_GET_RX_CH1_RSSI_ADDR          0x000d
 /* 0x000e reserved: RX_CH2 RSSI readback on dual-channel variants */
@@ -131,9 +128,13 @@
 #define CUSTOM_RB_GET_REPLAY_LENGTH_BYTES       0x001b
 #define CUSTOM_RB_GET_REPLAY_DMA_OFFSET         0x001c
 #define CUSTOM_RB_GET_REPLAY_DMA_LAST_BYTES     0x001d
+#define CUSTOM_RB_GET_RX_CH1_LO_FREQ_ADDR        0x001e
+#define CUSTOM_RB_GET_TX_CH1_LO_FREQ_ADDR        0x001f
 
 #define MAX_TX_BULK_SIZE (8192*4)
+#ifndef MIN
 #define MIN(x, y)  ((x < y)?x:y)
+#endif
 #define E100_PACKET_HEADER_BYTES 16u
 #define E100_CONTROL_FRAME_BYTES 32u
 #define E100_IQ_UDP_BYTES 1472u

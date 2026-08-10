@@ -33,11 +33,14 @@ public:
                      double attenuation = 0.0,
                      std::size_t samples_per_packet = 1024,
                      bool timed = false,
-                     double start_delay_ms = 0.0);
+                     double start_delay_ms = 0.0,
+                     std::size_t channels = 1,
+                     double attenuation_ch1 = 0.0);
 
     virtual void set_sample_rate(double sample_rate) = 0;
     virtual void set_center_freq(double center_freq) = 0;
     virtual void set_attenuation(double attenuation) = 0;
+    virtual void set_attenuation_ch1(double attenuation) = 0;
 };
 
 } // namespace iqtaxi

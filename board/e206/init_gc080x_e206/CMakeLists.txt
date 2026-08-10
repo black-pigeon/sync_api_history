@@ -28,7 +28,7 @@ if(NOT GC080X_NATIVE_BUILD AND NOT CMAKE_TOOLCHAIN_FILE)
     endif()
 endif()
 
-project(gc080x_e206_v25_port C)
+project(gc080x_e206_legacy_rate_port C)
 
 if(NOT GC080X_NATIVE_BUILD AND NOT CMAKE_C_COMPILER MATCHES "arm.*linux.*gcc$")
     message(FATAL_ERROR
@@ -51,6 +51,7 @@ option(GC080X_BUILD_SERVER "Build e206_v25_server" ON)
 option(GC080X_BUILD_DDS_TONE "Build e206_v25_dds_tone" ON)
 option(GC080X_BUILD_GET_DNA "Build e206_get_dna" ON)
 option(GC080X_BUILD_AUTH_TOOL "Build e206_auth" ON)
+option(GC080X_BUILD_PROFILE_CHECK "Build the legacy sample-rate profile self-check" ON)
 option(GC080X_LINK_STATIC "Link executables statically" OFF)
 
 set(GC080X_COMMON_COMPILE_DEFINITIONS
@@ -63,14 +64,28 @@ set(GC080X_COMMON_COMPILE_OPTIONS
     -Wextra
 )
 
-set(DRIVER_SRCS
-    driver/gc080x_intf.c
-    driver/gc080x_api.c
-    driver/gc080x_hal.c
-    driver/gc080x_proc.c
-    driver/gc080x_task.c
-    driver/gc080x_util.c
-    platform/gc080x_linux_platform.c
+set(LEGACY_GC080X_SRCS
+    lib/gc080x/common.c
+    lib/gc080x/custom_cfg.c
+    lib/gc080x/digtal.c
+    lib/gc080x/driver.c
+    lib/gc080x/efuse.c
+    lib/gc080x/fsm_lut_d1.c
+    lib/gc080x/fsm_lut_d2f1.c
+    lib/gc080x/fsm_lut_e1.c
+    lib/gc080x/fsm_lut_gsreda1b1.c
+    lib/gc080x/gctrl.c
+    lib/gc080x/main_init.c
+    lib/gc080x/platform.c
+    lib/gc080x/qec_chip.c
+    lib/gc080x/qec_common.c
+    lib/gc080x/qec_tracking_task.c
+    lib/gc080x/regs_init.c
+    lib/gc080x/rx_dc_tracking_task.c
+    lib/gc080x/spi_rw.c
+    lib/gc080x/transceiver_api.c
+    lib/gc080x/utility.c
+    lib/gc080x/iiod/log.c
 )
 
 set(BUSINESS_SRCS
@@ -91,27 +106,28 @@ set(BUSINESS_SRCS
     business/chdr/seq_fifo.c
 )
 
-set(APP_SRCS
-    app/e100_rf_adapter.c
-    app/e206_v25_server.c
-)
-
-add_library(gc080x_v25_port STATIC
-    ${DRIVER_SRCS}
+add_library(gc080x_legacy_rate_port STATIC
+    ${LEGACY_GC080X_SRCS}
     ${BUSINESS_SRCS}
-    app/e100_rf_adapter.c
-    app/e100_rf_profiles.c
+    app/legacy_driver_hooks.c
+    app/legacy_rate_profiles.c
+    app/legacy_rf_adapter.c
+    app/e206_rf_legacy.c
 )
 
-target_include_directories(gc080x_v25_port PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}/driver
-    ${CMAKE_CURRENT_SOURCE_DIR}/platform
+target_include_directories(gc080x_legacy_rate_port PUBLIC
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/app
+    ${CMAKE_CURRENT_SOURCE_DIR}/lib/gc080x
+    ${CMAKE_CURRENT_SOURCE_DIR}/lib/gc080x/iiod
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/business/chdr
 )
 
-target_compile_definitions(gc080x_v25_port PUBLIC ${GC080X_COMMON_COMPILE_DEFINITIONS})
-target_compile_options(gc080x_v25_port PRIVATE ${GC080X_COMMON_COMPILE_OPTIONS})
+target_compile_definitions(gc080x_legacy_rate_port PUBLIC
+    ${GC080X_COMMON_COMPILE_DEFINITIONS}
+)
+target_compile_options(gc080x_legacy_rate_port PRIVATE ${GC080X_COMMON_COMPILE_OPTIONS})
 
 find_package(Threads REQUIRED)
 
@@ -119,7 +135,7 @@ if(GC080X_BUILD_SERVER)
     add_executable(e206_v25_server
         app/e206_v25_server.c
     )
-    target_link_libraries(e206_v25_server PRIVATE gc080x_v25_port Threads::Threads m)
+    target_link_libraries(e206_v25_server PRIVATE gc080x_legacy_rate_port Threads::Threads m)
     if(GC080X_LINK_STATIC)
         target_link_options(e206_v25_server PRIVATE -static)
     endif()
@@ -129,7 +145,7 @@ if(GC080X_BUILD_DDS_TONE)
     add_executable(e206_v25_dds_tone
         app/e206_v25_dds_tone.c
     )
-    target_link_libraries(e206_v25_dds_tone PRIVATE gc080x_v25_port Threads::Threads m)
+    target_link_libraries(e206_v25_dds_tone PRIVATE gc080x_legacy_rate_port Threads::Threads m)
     if(GC080X_LINK_STATIC)
         target_link_options(e206_v25_dds_tone PRIVATE -static)
     endif()
@@ -139,7 +155,7 @@ if(GC080X_BUILD_GET_DNA)
     add_executable(e206_get_dna
         app/e206_get_dna.c
     )
-    target_link_libraries(e206_get_dna PRIVATE gc080x_v25_port Threads::Threads m)
+    target_link_libraries(e206_get_dna PRIVATE gc080x_legacy_rate_port Threads::Threads m)
     if(GC080X_LINK_STATIC)
         target_link_options(e206_get_dna PRIVATE -static)
     endif()
@@ -149,8 +165,18 @@ if(GC080X_BUILD_AUTH_TOOL)
     add_executable(e206_auth
         app/e206_auth.c
     )
-    target_link_libraries(e206_auth PRIVATE gc080x_v25_port Threads::Threads m)
+    target_link_libraries(e206_auth PRIVATE gc080x_legacy_rate_port Threads::Threads m)
     if(GC080X_LINK_STATIC)
         target_link_options(e206_auth PRIVATE -static)
+    endif()
+endif()
+
+if(GC080X_BUILD_PROFILE_CHECK)
+    add_executable(legacy_rate_profile_check
+        app/legacy_rate_profile_check.c
+    )
+    target_link_libraries(legacy_rate_profile_check PRIVATE gc080x_legacy_rate_port Threads::Threads m)
+    if(GC080X_LINK_STATIC)
+        target_link_options(legacy_rate_profile_check PRIVATE -static)
     endif()
 endif()

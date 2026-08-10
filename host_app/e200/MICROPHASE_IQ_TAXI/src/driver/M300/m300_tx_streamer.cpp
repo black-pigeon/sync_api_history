@@ -10,6 +10,13 @@
 #include <stdexcept>
 #include <utility>
 
+#if (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__)
+#include <immintrin.h>
+#define M300_HAS_AVX2_PACKER 1
+#else
+#define M300_HAS_AVX2_PACKER 0
+#endif
+
 using sdr::core::managed_send_buffer;
 using sdr::driver::M300_HDR_BYTES;
 using sdr::driver::M300_MAGIC_TX;
@@ -44,9 +51,68 @@ uint32_t pack_iq(int16_t i_sample, int16_t q_sample)
 
 int16_t float_to_i16(float value)
 {
-    const float clipped = std::clamp(value, -1.0f, 1.0f);
-    return static_cast<int16_t>(std::lround(clipped * 32767.0f));
+    // std::lround() is prohibitively expensive in the 2T hot path (four
+    // calls per sample time).  Saturation plus a native float-to-int cast is
+    // vectorizable and differs by at most one LSB from the former rounding.
+    if (value >= 1.0f) {
+        return 32767;
+    }
+    if (value <= -1.0f) {
+        return -32767;
+    }
+    return static_cast<int16_t>(value * 32767.0f);
 }
+
+#if M300_HAS_AVX2_PACKER
+__attribute__((target("avx2")))
+__m128i pack_four_cf32(const float* input)
+{
+    const __m256 scale = _mm256_set1_ps(32767.0f);
+    const __m256 minimum = _mm256_set1_ps(-1.0f);
+    const __m256 maximum = _mm256_set1_ps(1.0f);
+    __m256 value = _mm256_loadu_ps(input);
+    value = _mm256_min_ps(_mm256_max_ps(value, minimum), maximum);
+    const __m256i converted = _mm256_cvttps_epi32(_mm256_mul_ps(value, scale));
+    const __m128i low = _mm256_castsi256_si128(converted);
+    const __m128i high = _mm256_extracti128_si256(converted, 1);
+    __m128i packed = _mm_packs_epi32(low, high);
+
+    // Input is I,Q while custom_tx_upack consumes {I,Q}, which is stored as
+    // low-word Q/high-word I on the little-endian H2C byte stream.
+    constexpr int swap_iq = _MM_SHUFFLE(2, 3, 0, 1);
+    packed = _mm_shufflelo_epi16(packed, swap_iq);
+    return _mm_shufflehi_epi16(packed, swap_iq);
+}
+
+__attribute__((target("avx2")))
+size_t pack_cf32_avx2(uint8_t* payload,
+                      const float* channel0,
+                      const float* channel1,
+                      size_t samples,
+                      size_t channels)
+{
+    const size_t vector_samples = samples & ~size_t(3u);
+    for (size_t sample = 0u; sample < vector_samples; sample += 4u) {
+        const __m128i packed0 = pack_four_cf32(channel0 + sample * 2u);
+        if (channels == 2u) {
+            const __m128i packed1 = pack_four_cf32(channel1 + sample * 2u);
+            const __m128i interleaved01 = _mm_unpacklo_epi32(packed0, packed1);
+            const __m128i interleaved23 = _mm_unpackhi_epi32(packed0, packed1);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(
+                                 payload + sample * 2u * sizeof(uint32_t)),
+                             interleaved01);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(
+                                 payload + (sample * 2u + 4u) * sizeof(uint32_t)),
+                             interleaved23);
+        } else {
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(
+                                 payload + sample * sizeof(uint32_t)),
+                             packed0);
+        }
+    }
+    return vector_samples;
+}
+#endif
 }
 
 m300_tx_streamer::m300_tx_streamer(const sdr::driver::m300_xdma_ctrl::sptr& ctrl,
@@ -73,8 +139,9 @@ m300_tx_streamer::m300_tx_streamer(const sdr::driver::m300_xdma_ctrl::sptr& ctrl
     }
     _max_packets_per_write = std::min(
         kMaxAggregatePackets, frame_bytes / _max_packet_bytes);
-    _max_samples_per_packet =
+    _max_wire_samples_per_packet =
         ((_max_packet_bytes - M300_HDR_BYTES) / kAxisBytes) * kSamplesPerAxisWord;
+    _max_samples_per_packet = _max_wire_samples_per_packet;
     _max_samples_per_send = _max_samples_per_packet * _max_packets_per_write;
     _samples_per_packet = _max_samples_per_packet;
 }
@@ -89,11 +156,13 @@ m300_tx_streamer::~m300_tx_streamer()
 
 size_t m300_tx_streamer::get_num_channels() const
 {
-    return 1u;
+    std::lock_guard<std::mutex> lock(_mutex);
+    return _channels;
 }
 
 size_t m300_tx_streamer::get_max_num_samps() const
 {
+    std::lock_guard<std::mutex> lock(_mutex);
     return _max_samples_per_send;
 }
 
@@ -101,12 +170,15 @@ void m300_tx_streamer::configure(size_t samples_per_packet,
                                  bool timed,
                                  uint8_t channel_enable)
 {
-    if (channel_enable != 0x01u) {
-        throw std::runtime_error("M300 TX streamer currently supports one channel");
+    if (channel_enable != 0x01u && channel_enable != 0x03u) {
+        throw std::runtime_error("M300 TX channel mask must be 0x01 or 0x03");
     }
 
     std::lock_guard<std::mutex> lock(_mutex);
     _channel_enable = channel_enable;
+    _channels = channel_enable == 0x03u ? 2u : 1u;
+    _max_samples_per_packet = _max_wire_samples_per_packet / _channels;
+    _max_samples_per_send = _max_samples_per_packet * _max_packets_per_write;
     _samples_per_packet = std::max<size_t>(
         1u, std::min(samples_per_packet, _max_samples_per_packet));
     _ignore_timestamps = !timed;
@@ -127,6 +199,7 @@ void m300_tx_streamer::set_tx_source(uint32_t source)
 void m300_tx_streamer::set_stream_tx_start()
 {
     std::lock_guard<std::mutex> lock(_mutex);
+    start_send_worker_locked();
     _sequence = 0u;
     _active = true;
     _tx_active_callback_pending = static_cast<bool>(_tx_active_callback);
@@ -138,6 +211,8 @@ void m300_tx_streamer::set_stream_tx_stop()
     std::lock_guard<std::mutex> lock(_mutex);
     _active = false;
     _tx_active_callback_pending = false;
+    // Drain all queued H2C buffers before disconnecting the FPGA IQ source.
+    stop_send_worker_locked();
     _ctrl->write_axi(kCenterCtrlBase + kRegTxSourceSel, kTxSourceOff, kCtrlTimeoutSec);
 }
 
@@ -169,22 +244,24 @@ size_t m300_tx_streamer::send_impl(const buffs_type& buffs,
                                    uint32_t sample_format,
                                    double timeout_sec)
 {
-    if (buffs.size() != 1u || buffs[0] == nullptr || nsamps_per_buff == 0u) {
-        return 0u;
-    }
     if (sample_format != MICRORF_FORMAT_FLOAT32 &&
         sample_format != MICRORF_FORMAT_INT16) {
         throw std::runtime_error("M300 TX supports CF32 and CS16 samples");
     }
 
     std::unique_lock<std::mutex> lock(_mutex);
-    if (!_active) {
+    if (!_active || nsamps_per_buff == 0u) {
         return 0u;
     }
+    if (buffs.size() != _channels) {
+        throw std::runtime_error("M300 TX buffer count does not match configured channels");
+    }
+    for (size_t channel = 0u; channel < _channels; ++channel) {
+        if (buffs[channel] == nullptr) {
+            return 0u;
+        }
+    }
 
-    const size_t sample_bytes = sample_format == MICRORF_FORMAT_FLOAT32 ?
-        sizeof(float) * 2u : sizeof(int16_t) * 2u;
-    const uint8_t* source = static_cast<const uint8_t*>(buffs[0]);
     size_t total_sent = 0u;
 
     while (total_sent < nsamps_per_buff) {
@@ -205,15 +282,17 @@ size_t m300_tx_streamer::send_impl(const buffs_type& buffs,
             const size_t packet_samples = std::min(
                 _samples_per_packet,
                 nsamps_per_buff - total_sent - aggregate_samples);
-            const size_t padded_samples = align_up(packet_samples, kSamplesPerAxisWord);
+            const size_t samples_per_axis_word = kSamplesPerAxisWord / _channels;
+            const size_t padded_samples = align_up(packet_samples, samples_per_axis_word);
             const size_t packet_bytes =
-                M300_HDR_BYTES + padded_samples * sizeof(uint32_t);
+                M300_HDR_BYTES + padded_samples * _channels * sizeof(uint32_t);
             if (aggregate_bytes + packet_bytes > aggregate_capacity) {
                 break;
             }
 
             fill_packet(aggregate + aggregate_bytes,
-                        source + (total_sent + aggregate_samples) * sample_bytes,
+                        buffs,
+                        total_sent + aggregate_samples,
                         packet_samples,
                         padded_samples,
                         time_stamp + total_sent + aggregate_samples,
@@ -230,7 +309,7 @@ size_t m300_tx_streamer::send_impl(const buffs_type& buffs,
         }
 
         buffer->commit(aggregate_bytes);
-        buffer.reset();
+        enqueue_send_buffer(std::move(buffer));
         total_sent += aggregate_samples;
     }
 
@@ -270,12 +349,72 @@ size_t m300_tx_streamer::send_impl(const buffs_type& buffs,
     return total_sent;
 }
 
+void m300_tx_streamer::start_send_worker_locked()
+{
+    if (_send_worker.joinable()) {
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> queue_lock(_send_queue_mutex);
+        _send_worker_stop = false;
+        _send_queue.clear();
+    }
+    _send_worker = std::thread(&m300_tx_streamer::send_worker_func, this);
+}
+
+void m300_tx_streamer::stop_send_worker_locked()
+{
+    {
+        std::lock_guard<std::mutex> queue_lock(_send_queue_mutex);
+        _send_worker_stop = true;
+    }
+    _send_queue_condition.notify_all();
+    if (_send_worker.joinable()) {
+        _send_worker.join();
+    }
+}
+
+void m300_tx_streamer::enqueue_send_buffer(managed_send_buffer::sptr buffer)
+{
+    {
+        std::lock_guard<std::mutex> queue_lock(_send_queue_mutex);
+        _send_queue.push_back(std::move(buffer));
+    }
+    _send_queue_condition.notify_one();
+}
+
+void m300_tx_streamer::send_worker_func()
+{
+    for (;;) {
+        managed_send_buffer::sptr buffer;
+        {
+            std::unique_lock<std::mutex> queue_lock(_send_queue_mutex);
+            _send_queue_condition.wait(queue_lock, [this]() {
+                return _send_worker_stop || !_send_queue.empty();
+            });
+            if (_send_queue.empty()) {
+                if (_send_worker_stop) {
+                    return;
+                }
+                continue;
+            }
+            buffer = std::move(_send_queue.front());
+            _send_queue.pop_front();
+        }
+
+        // Releasing the managed buffer performs the blocking XDMA write.
+        // It runs here while the caller fills another buffer from the pool.
+        buffer.reset();
+    }
+}
+
 void m300_tx_streamer::configure_hardware_locked()
 {
     _ctrl->write_axi(kCenterCtrlBase + kRegChannelEnable,
                      _channel_enable, kCtrlTimeoutSec);
     _ctrl->write_axi(kCenterCtrlBase + kRegTxSamplesPerPacket,
-                     static_cast<uint32_t>(_samples_per_packet), kCtrlTimeoutSec);
+                     static_cast<uint32_t>(_samples_per_packet * _channels),
+                     kCtrlTimeoutSec);
     _ctrl->write_axi(kCenterCtrlBase + kRegIgnoreTxTimestamps,
                      _ignore_timestamps ? 1u : 0u, kCtrlTimeoutSec);
     _ctrl->write_axi(kCenterCtrlBase + kRegFcWindow, 0u, kCtrlTimeoutSec);
@@ -284,14 +423,15 @@ void m300_tx_streamer::configure_hardware_locked()
 }
 
 void m300_tx_streamer::fill_packet(uint8_t* packet,
-                                   const void* samples,
+                                   const buffs_type& buffs,
+                                   size_t sample_offset,
                                    size_t sample_count,
                                    size_t padded_samples,
                                    uint64_t timestamp,
                                    uint32_t sample_format)
 {
-    const size_t packet_bytes = M300_HDR_BYTES + padded_samples * sizeof(uint32_t);
-    std::memset(packet, 0, packet_bytes);
+    const size_t packet_bytes =
+        M300_HDR_BYTES + padded_samples * _channels * sizeof(uint32_t);
 
     m300_header header;
     header.magic_type = M300_MAGIC_TX;
@@ -302,18 +442,46 @@ void m300_tx_streamer::fill_packet(uint8_t* packet,
     store_le64(packet + 8u, timestamp);
 
     uint8_t* payload = packet + M300_HDR_BYTES;
-    for (size_t i = 0; i < sample_count; ++i) {
-        int16_t i_sample = 0;
-        int16_t q_sample = 0;
-        if (sample_format == MICRORF_FORMAT_FLOAT32) {
-            const float* input = static_cast<const float*>(samples);
-            i_sample = float_to_i16(input[i * 2u]);
-            q_sample = float_to_i16(input[i * 2u + 1u]);
-        } else {
-            const int16_t* input = static_cast<const int16_t*>(samples);
-            i_sample = input[i * 2u];
-            q_sample = input[i * 2u + 1u];
+    size_t first_scalar_sample = 0u;
+#if M300_HAS_AVX2_PACKER
+    if (sample_format == MICRORF_FORMAT_FLOAT32 &&
+        __builtin_cpu_supports("avx2")) {
+        const float* channel0 = static_cast<const float*>(buffs[0]) + sample_offset * 2u;
+        const float* channel1 = _channels == 2u
+            ? static_cast<const float*>(buffs[1]) + sample_offset * 2u
+            : nullptr;
+        first_scalar_sample = pack_cf32_avx2(
+            payload, channel0, channel1, sample_count, _channels);
+    }
+#endif
+    for (size_t sample = first_scalar_sample; sample < sample_count; ++sample) {
+        for (size_t channel = 0; channel < _channels; ++channel) {
+            int16_t i_sample = 0;
+            int16_t q_sample = 0;
+            const size_t input_sample = sample_offset + sample;
+            if (sample_format == MICRORF_FORMAT_FLOAT32) {
+                const float* input = static_cast<const float*>(buffs[channel]);
+                i_sample = float_to_i16(input[input_sample * 2u]);
+                q_sample = float_to_i16(input[input_sample * 2u + 1u]);
+            } else {
+                const int16_t* input = static_cast<const int16_t*>(buffs[channel]);
+                i_sample = input[input_sample * 2u];
+                q_sample = input[input_sample * 2u + 1u];
+            }
+            const size_t wire_sample = sample * _channels + channel;
+            store_le32(payload + wire_sample * sizeof(uint32_t),
+                       pack_iq(i_sample, q_sample));
         }
-        store_le32(payload + i * sizeof(uint32_t), pack_iq(i_sample, q_sample));
+    }
+
+    // The old implementation cleared the complete 16 KiB packet before
+    // immediately overwriting it.  At 2T this added another ~470 MiB/s of
+    // memory traffic.  Only the final AXI padding slots need clearing.
+    const size_t payload_samples = sample_count * _channels;
+    const size_t padded_payload_samples = padded_samples * _channels;
+    if (payload_samples < padded_payload_samples) {
+        std::memset(payload + payload_samples * sizeof(uint32_t),
+                    0,
+                    (padded_payload_samples - payload_samples) * sizeof(uint32_t));
     }
 }

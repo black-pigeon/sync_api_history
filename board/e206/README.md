@@ -316,7 +316,7 @@ cmake --build build --target \
   e200_iq_example \
   e200_dual_rx_capture \
   e206_record_iq_test \
-  e200_replay_iq_test \
+  e206_replay_iq_test \
   iqtaxi_firmware_update_gui \
   -j
 ```
@@ -380,20 +380,33 @@ TX 验证：
   --sample-rate 15360000 \
   --rx-lo 2400000000 \
   --rx-gain 20 \
-  --bytes 67108864 \
+  --length-mb 64 \
   --output rx.cs16
 ```
+
+`--length-mb` 使用 MiB 作为单位，E206 要求录制长度为 4～240 MiB，且必须是
+4 MiB 的整数倍；例如 `--length-mb 64` 等价于 67108864 字节。仍可使用
+`--bytes` 传入字节数以兼容旧脚本。
 
 回放：
 
 ```sh
-./e200_replay_iq_test \
+./e206_replay_iq_test \
   --addr 192.168.1.10 \
   --sample-rate 15360000 \
   --tx-lo 2400000000 \
   --tx-atten 10 \
   --input rx.cs16
 ```
+
+`e206_record_iq_test` 和 `e206_replay_iq_test` 都使用 E206 专用设备
+profile。回放程序使用 E206 的单次 64 位 TX LO 读回协议，不再依赖 E200
+的 LOW/HIGH 分段读回地址。回放成功启动后会循环发送，按 `Ctrl+C` 可发送
+stop 命令并安全退出。
+
+两者支持 E206 的五档采样率：7.68、15.36、30.72、61.44 和
+122.88 MSPS。录制与回放文件均为交织 `int16 I, int16 Q` 的裸 `cs16`
+格式，最大长度为 240 MiB。
 
 更多上位机示例见：
 
@@ -520,7 +533,7 @@ make firmware-sd-frm BOARD=e206
 # 5. 编译上位机
 cd host_app/e200/MICROPHASE_IQ_TAXI
 cmake -S . -B build -DENABLE_GNURADIO_IQTAXI=OFF
-cmake --build build --target iqtaxi_firmware_update_gui e200_iq_example e206_record_iq_test -j
+cmake --build build --target iqtaxi_firmware_update_gui e200_iq_example e206_record_iq_test e206_replay_iq_test -j
 ```
 
 发布产物：

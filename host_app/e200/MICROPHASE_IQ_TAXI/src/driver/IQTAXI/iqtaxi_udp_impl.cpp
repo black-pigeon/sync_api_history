@@ -8,6 +8,10 @@ using namespace e100;
 
 namespace {
 constexpr double kSampleRateCommandTimeoutSec = 25.0;
+/* A GC080X LO change can fall back from fastlock to a full band calibration.
+ * The device server handles commands synchronously, so its ACK is intentionally
+ * delayed until the synthesizers have either locked or returned a real error. */
+constexpr double kLoCommandTimeoutSec = 10.0;
 constexpr size_t kControlSocketBufferBytes = 1u * 1024u * 1024u;
 constexpr size_t kStreamSocketBufferBytes = 64u * 1024u * 1024u;
 constexpr size_t kRxStreamRecvFrames = 2048u;
@@ -23,6 +27,16 @@ void send_stream_hello(const zero_copy_if::sptr& xport, const char* payload)
 
     std::memcpy(send_buffer->cast<void*>(), payload, payload_len);
     send_buffer->commit(payload_len);
+}
+
+void check_lo_command_status(uint64_t response, const char* direction, uint64_t frequency_hz)
+{
+    const int32_t status = static_cast<int32_t>(static_cast<uint32_t>(response));
+    if (status != 0) {
+        throw std::runtime_error(
+            std::string("set ") + direction + " LO failed: device status " +
+            std::to_string(status) + ", target=" + std::to_string(frequency_hz) + " Hz");
+    }
 }
 }
 
@@ -181,7 +195,9 @@ void IqtaxiUdpImpl::set_rx_freq(uint64_t rx_lo,size_t channel){
     if (_rx_freq_valid && _rx_freq == rx_lo) {
         return;
     }
-    _local_bus->poke64(CUSTOM_SET_RX_CH1_LO_FREQ_ADDR, rx_lo);
+    const uint64_t response = _local_bus->poke64_ack_value(
+        CUSTOM_SET_RX_CH1_LO_FREQ_ADDR, rx_lo, kLoCommandTimeoutSec);
+    check_lo_command_status(response, "RX", rx_lo);
     _rx_freq = rx_lo;
     _rx_freq_valid = true;
 }
@@ -190,30 +206,31 @@ void IqtaxiUdpImpl::set_tx_freq(uint64_t tx_lo,size_t channel){
     if (_tx_freq_valid && _tx_freq == tx_lo) {
         return;
     }
-    _local_bus->poke64(CUSTOM_SET_TX_CH1_LO_FREQ_ADDR, tx_lo);
+    const uint64_t response = _local_bus->poke64_ack_value(
+        CUSTOM_SET_TX_CH1_LO_FREQ_ADDR, tx_lo, kLoCommandTimeoutSec);
+    check_lo_command_status(response, "TX", tx_lo);
     _tx_freq = tx_lo;
     _tx_freq_valid = true;
 }
 
 uint64_t IqtaxiUdpImpl::get_rx_freq(size_t channel){
-    uint64_t lo_freq = 0;
-    uint32_t rx0_lo_low  = _local_bus->peek32(CUSTOM_RB_GET_RX_CH1_LO_FREQ_LOW_ADDR);
-    uint32_t rx0_lo_high = _local_bus->peek32(CUSTOM_RB_GET_RX_CH1_LO_FREQ_HIGH_ADDR);
+    if (_profile.product == "E206") {
+        return _local_bus->peek64(CUSTOM_RB_GET_RX_CH1_LO_FREQ_ADDR);
+    }
 
-    lo_freq = (static_cast<uint64_t>(rx0_lo_high) << 32) |
-                static_cast<uint64_t>(rx0_lo_low);
-    return lo_freq;
+    const uint32_t low = _local_bus->peek32(CUSTOM_RB_GET_RX_CH1_LO_FREQ_LOW_ADDR);
+    const uint32_t high = _local_bus->peek32(CUSTOM_RB_GET_RX_CH1_LO_FREQ_HIGH_ADDR);
+    return (static_cast<uint64_t>(high) << 32) | low;
 }
 
 uint64_t IqtaxiUdpImpl::get_tx_freq(size_t channel){
-    uint64_t lo_freq = 0;
-    uint32_t tx0_lo_low  = _local_bus->peek32(CUSTOM_RB_GET_TX_CH1_LO_FREQ_LOW_ADDR);
-    uint32_t tx0_lo_high = _local_bus->peek32(CUSTOM_RB_GET_TX_CH1_LO_FREQ_HIGH_ADDR);
+    if (_profile.product == "E206") {
+        return _local_bus->peek64(CUSTOM_RB_GET_TX_CH1_LO_FREQ_ADDR);
+    }
 
-    lo_freq = (static_cast<uint64_t>(tx0_lo_high) << 32) |
-                    static_cast<uint64_t>(tx0_lo_low);
-
-    return lo_freq;
+    const uint32_t low = _local_bus->peek32(CUSTOM_RB_GET_TX_CH1_LO_FREQ_LOW_ADDR);
+    const uint32_t high = _local_bus->peek32(CUSTOM_RB_GET_TX_CH1_LO_FREQ_HIGH_ADDR);
+    return (static_cast<uint64_t>(high) << 32) | low;
 }
 
 uint32_t IqtaxiUdpImpl::get_rx_gain(size_t channel){

@@ -11,6 +11,13 @@
 #include <exception>
 #include <thread>
 
+#if (defined(__x86_64__) || defined(__i386__)) && defined(__GNUC__)
+#include <immintrin.h>
+#define M300_HAS_AVX2_DEMUX 1
+#else
+#define M300_HAS_AVX2_DEMUX 0
+#endif
+
 using sdr::core::managed_recv_buffer;
 using sdr::driver::M300_HDR_BYTES;
 using sdr::driver::M300_MAGIC_RX;
@@ -27,6 +34,52 @@ uint32_t load_le32_local(const uint8_t* p)
            (static_cast<uint32_t>(p[2]) << 16) |
            (static_cast<uint32_t>(p[3]) << 24);
 }
+
+#if M300_HAS_AVX2_DEMUX
+__attribute__((target("avx2")))
+size_t demux_dual_avx2(const uint8_t* source,
+                       void* dest0,
+                       void* dest1,
+                       size_t samples,
+                       uint32_t sample_format)
+{
+    const size_t vector_samples = samples & ~size_t(3u);
+    const __m256 scale = _mm256_set1_ps(1.0f / 32768.0f);
+    for (size_t sample = 0u; sample < vector_samples; sample += 4u) {
+        const __m128i input01 = _mm_loadu_si128(
+            reinterpret_cast<const __m128i*>(source + sample * 2u * sizeof(uint32_t)));
+        const __m128i input23 = _mm_loadu_si128(
+            reinterpret_cast<const __m128i*>(source + (sample * 2u + 4u) * sizeof(uint32_t)));
+        const __m128i channel0_01 = _mm_shuffle_epi32(
+            input01, _MM_SHUFFLE(2, 0, 2, 0));
+        const __m128i channel0_23 = _mm_shuffle_epi32(
+            input23, _MM_SHUFFLE(2, 0, 2, 0));
+        const __m128i channel1_01 = _mm_shuffle_epi32(
+            input01, _MM_SHUFFLE(3, 1, 3, 1));
+        const __m128i channel1_23 = _mm_shuffle_epi32(
+            input23, _MM_SHUFFLE(3, 1, 3, 1));
+        const __m128i channel0 = _mm_unpacklo_epi64(channel0_01, channel0_23);
+        const __m128i channel1 = _mm_unpacklo_epi64(channel1_01, channel1_23);
+
+        if (sample_format == MICRORF_FORMAT_INT16) {
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(
+                                 static_cast<int16_t*>(dest0) + sample * 2u),
+                             channel0);
+            _mm_storeu_si128(reinterpret_cast<__m128i*>(
+                                 static_cast<int16_t*>(dest1) + sample * 2u),
+                             channel1);
+        } else {
+            const __m256 float0 = _mm256_mul_ps(
+                _mm256_cvtepi32_ps(_mm256_cvtepi16_epi32(channel0)), scale);
+            const __m256 float1 = _mm256_mul_ps(
+                _mm256_cvtepi32_ps(_mm256_cvtepi16_epi32(channel1)), scale);
+            _mm256_storeu_ps(static_cast<float*>(dest0) + sample * 2u, float0);
+            _mm256_storeu_ps(static_cast<float*>(dest1) + sample * 2u, float1);
+        }
+    }
+    return vector_samples;
+}
+#endif
 }
 
 m300_rx_streamer::m300_rx_streamer(const sdr::driver::m300_xdma_ctrl::sptr& ctrl,
@@ -58,6 +111,10 @@ size_t m300_rx_streamer::get_request_num_samps(void) const
 
 void m300_rx_streamer::set_rx_enable_chan(uint8_t chans) const
 {
+    if (chans != 0x01u && chans != 0x03u) {
+        throw std::runtime_error("M300 RX channel mask must be 0x01 or 0x03");
+    }
+    std::lock_guard<std::mutex> lock(_mutex);
     _channel_enable = chans;
     _channels = count_enabled_channels(chans);
     _ctrl->write_axi(kCenterCtrlBase + kRegChannelEnable, chans, kCtrlTimeoutSec);
@@ -135,6 +192,124 @@ size_t m300_rx_streamer::recv(const buffs_type& buffs,
                               uint32_t sample_format)
 {
     std::lock_guard<std::mutex> lock(_mutex);
+
+    if (buffs.size() == 0u || nsamps_per_buff == 0u) {
+        return 0u;
+    }
+    if (buffs.size() > 1u) {
+        if (_channel_enable != 0x03u || buffs.size() != 2u ||
+            buffs[0] == nullptr || buffs[1] == nullptr) {
+            throw std::runtime_error(
+                "M300 RX separate buffers require channel mask 0x03 and two buffers");
+        }
+
+        size_t received = 0u;
+        bool set_timestamp = false;
+        while (received < nsamps_per_buff) {
+            const size_t payload_words = _payload_bytes / sizeof(uint32_t);
+            const size_t payload_frames = payload_words / 2u;
+            const size_t remaining_frames = nsamps_per_buff - received;
+
+            // Fetch several payloads with one ring ioctl before deinterleaving
+            // them.  The former dual-channel path acquired a managed buffer
+            // for every 16 KiB packet, which became visible at 2R2T/61.44 MS/s.
+            if (!_pending_buff && payload_frames != 0u &&
+                remaining_frames >= payload_frames) {
+                const size_t max_packets = std::min<size_t>(
+                    remaining_frames / payload_frames, 64u);
+                _burst_payload.resize(max_packets * _payload_bytes);
+                uint64_t first_timestamp = 0u;
+                uint64_t first_sequence = 0u;
+                const size_t packets = _rx_xport->recv_payload_burst(
+                    _burst_payload.data(),
+                    _burst_payload.size(),
+                    _payload_bytes,
+                    max_packets,
+                    first_timestamp,
+                    first_sequence,
+                    kRecvTimeoutSec);
+                if (packets != 0u) {
+                    const size_t burst_frames = packets * payload_frames;
+                    note_packet_sequence(
+                        static_cast<uint16_t>(first_sequence), packets);
+                    if (!set_timestamp) {
+                        time_stamp = first_timestamp;
+                        set_timestamp = true;
+                    }
+
+                    void* burst_out0 = sample_format == MICRORF_FORMAT_FLOAT32
+                        ? static_cast<void*>(
+                              static_cast<float*>(buffs[0]) + received * 2u)
+                        : static_cast<void*>(
+                              static_cast<int16_t*>(buffs[0]) + received * 2u);
+                    void* burst_out1 = sample_format == MICRORF_FORMAT_FLOAT32
+                        ? static_cast<void*>(
+                              static_cast<float*>(buffs[1]) + received * 2u)
+                        : static_cast<void*>(
+                              static_cast<int16_t*>(buffs[1]) + received * 2u);
+                    const size_t copied = demux_dual_channel_samples(
+                        _burst_payload.data(),
+                        burst_out0,
+                        burst_out1,
+                        burst_frames,
+                        sample_format);
+                    if (copied == 0u) {
+                        break;
+                    }
+                    received += copied;
+                    continue;
+                }
+            }
+
+            if (!_pending_buff && !load_next_packet(kRecvTimeoutSec)) {
+                break;
+            }
+
+            // Dual-channel cpack data is frame-interleaved as CH0, CH1.  A
+            // packet is AXI-word aligned, so every packet starts on CH0.
+            const size_t available_words = _pending_words - _pending_word_offset;
+            const size_t available_frames = available_words / 2u;
+            if (available_frames == 0u) {
+                _pending_buff.reset();
+                _pending_payload = nullptr;
+                _pending_words = 0u;
+                _pending_word_offset = 0u;
+                continue;
+            }
+
+            if (!set_timestamp) {
+                time_stamp = _pending_timestamp + (_pending_word_offset / 2u);
+                set_timestamp = true;
+            }
+
+            const size_t frames = std::min(
+                nsamps_per_buff - received, available_frames);
+            void* out0 = sample_format == MICRORF_FORMAT_FLOAT32
+                ? static_cast<void*>(static_cast<float*>(buffs[0]) + received * 2u)
+                : static_cast<void*>(static_cast<int16_t*>(buffs[0]) + received * 2u);
+            void* out1 = sample_format == MICRORF_FORMAT_FLOAT32
+                ? static_cast<void*>(static_cast<float*>(buffs[1]) + received * 2u)
+                : static_cast<void*>(static_cast<int16_t*>(buffs[1]) + received * 2u);
+
+            const size_t copied = copy_dual_channel_samples(
+                out0, out1, frames, sample_format);
+            if (copied == 0u) {
+                break;
+            }
+
+            received += copied;
+            _pending_word_offset += copied * 2u;
+            if (_pending_word_offset >= _pending_words) {
+                _pending_buff.reset();
+                _pending_payload = nullptr;
+                _pending_words = 0u;
+                _pending_word_offset = 0u;
+            }
+        }
+        // GNU Radio expects the number of samples produced on each port.
+        return received;
+    }
+
     size_t total_samples = 0;
     bool set_timestamp = false;
 
@@ -470,6 +645,102 @@ size_t m300_rx_streamer::copy_samples(void* dest,
     }
 
     return 0;
+}
+
+size_t m300_rx_streamer::copy_channel_samples(void* dest,
+                                              size_t samples,
+                                              size_t channel,
+                                              uint32_t sample_format)
+{
+    if (!dest || !_pending_payload || samples == 0u || channel > 1u) {
+        return 0u;
+    }
+
+    const size_t first_word = _pending_word_offset + channel;
+    if (sample_format == MICRORF_FORMAT_FLOAT32) {
+        float* out = static_cast<float*>(dest);
+        for (size_t i = 0; i < samples; ++i) {
+            const uint32_t raw = load_le32_local(
+                _pending_payload + (first_word + i * 2u) * sizeof(uint32_t));
+            const int16_t i_sample = static_cast<int16_t>(raw & 0xffffu);
+            const int16_t q_sample = static_cast<int16_t>((raw >> 16u) & 0xffffu);
+            out[2u * i] = static_cast<float>(i_sample) / 32768.0f;
+            out[2u * i + 1u] = static_cast<float>(q_sample) / 32768.0f;
+        }
+        return samples;
+    }
+
+    if (sample_format == MICRORF_FORMAT_INT16) {
+        int16_t* out = static_cast<int16_t*>(dest);
+        for (size_t i = 0; i < samples; ++i) {
+            const uint32_t raw = load_le32_local(
+                _pending_payload + (first_word + i * 2u) * sizeof(uint32_t));
+            out[2u * i] = static_cast<int16_t>(raw & 0xffffu);
+            out[2u * i + 1u] = static_cast<int16_t>((raw >> 16u) & 0xffffu);
+        }
+        return samples;
+    }
+
+    return 0u;
+}
+
+size_t m300_rx_streamer::copy_dual_channel_samples(void* dest0,
+                                                   void* dest1,
+                                                   size_t samples,
+                                                   uint32_t sample_format)
+{
+    if (!_pending_payload) {
+        return 0u;
+    }
+    const uint8_t* source =
+        _pending_payload + _pending_word_offset * sizeof(uint32_t);
+    return demux_dual_channel_samples(
+        source, dest0, dest1, samples, sample_format);
+}
+
+size_t m300_rx_streamer::demux_dual_channel_samples(const uint8_t* source,
+                                                    void* dest0,
+                                                    void* dest1,
+                                                    size_t samples,
+                                                    uint32_t sample_format)
+{
+    if (!source || !dest0 || !dest1 || samples == 0u ||
+        (sample_format != MICRORF_FORMAT_FLOAT32 &&
+         sample_format != MICRORF_FORMAT_INT16)) {
+        return 0u;
+    }
+
+    size_t first_scalar_sample = 0u;
+#if M300_HAS_AVX2_DEMUX
+    if (__builtin_cpu_supports("avx2")) {
+        first_scalar_sample = demux_dual_avx2(
+            source, dest0, dest1, samples, sample_format);
+    }
+#endif
+
+    for (size_t sample = first_scalar_sample; sample < samples; ++sample) {
+        for (size_t channel = 0u; channel < 2u; ++channel) {
+            const uint32_t raw = load_le32_local(
+                source + (sample * 2u + channel) * sizeof(uint32_t));
+            if (sample_format == MICRORF_FORMAT_FLOAT32) {
+                float* output = channel == 0u
+                    ? static_cast<float*>(dest0)
+                    : static_cast<float*>(dest1);
+                output[sample * 2u] =
+                    static_cast<float>(static_cast<int16_t>(raw & 0xffffu)) / 32768.0f;
+                output[sample * 2u + 1u] =
+                    static_cast<float>(static_cast<int16_t>((raw >> 16u) & 0xffffu)) / 32768.0f;
+            } else {
+                int16_t* output = channel == 0u
+                    ? static_cast<int16_t*>(dest0)
+                    : static_cast<int16_t*>(dest1);
+                output[sample * 2u] = static_cast<int16_t>(raw & 0xffffu);
+                output[sample * 2u + 1u] =
+                    static_cast<int16_t>((raw >> 16u) & 0xffffu);
+            }
+        }
+    }
+    return samples;
 }
 
 size_t m300_rx_streamer::count_enabled_channels(uint8_t channel_mask)

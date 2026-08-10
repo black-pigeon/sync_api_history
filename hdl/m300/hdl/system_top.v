@@ -868,7 +868,8 @@ module system_top (
                              rx_tready : 1'b0;
 
     m300_tx_deepfifo #(
-        .RAM_SIZE_BYTES(32'h0200_0000),
+        // 64 MiB absorbs about 136 ms of host jitter at 2T/61.44 MS/s.
+        .RAM_SIZE_BYTES(32'h0400_0000),
         .FIFO_DEPTH(512),
         .FIFO_COUNT_WIDTH(9),
         .AXI_BURST_LEN(256)

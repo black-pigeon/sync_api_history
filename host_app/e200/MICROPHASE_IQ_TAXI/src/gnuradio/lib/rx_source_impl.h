@@ -19,7 +19,9 @@ public:
                    double sample_rate,
                    double center_freq,
                    double gain,
-                   std::size_t samples_per_work);
+                   std::size_t samples_per_work,
+                   std::size_t channels,
+                   double gain_ch1);
     ~rx_source_impl() override;
 
     bool start() override;
@@ -32,6 +34,7 @@ public:
     void set_sample_rate(double sample_rate) override;
     void set_center_freq(double center_freq) override;
     void set_gain(double gain) override;
+    void set_gain_ch1(double gain) override;
 
 private:
     void ensure_device();
@@ -42,6 +45,7 @@ private:
     const std::string d_device_name;
     const std::string d_addr;
     std::size_t d_samples_per_work;
+    const std::size_t d_channels;
 
     std::mutex d_mutex;
     device_context::sptr d_context;
@@ -49,6 +53,8 @@ private:
     double d_sample_rate;
     double d_center_freq;
     double d_gain;
+    double d_gain_ch1;
+    bool d_channel_claimed = false;
     bool d_settings_dirty = true;
     std::chrono::steady_clock::time_point d_next_settings_retry{};
     uint64_t d_timestamp = 0;

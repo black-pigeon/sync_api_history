@@ -29,6 +29,7 @@ struct Config {
     uint8_t channel_enable = 0x03;
     size_t request_samples = 4092;
     size_t warmup_reads = 128;
+    bool separate_channels = false;
     bool analyze_samples = false;
 };
 
@@ -96,6 +97,7 @@ void print_usage()
         << "  --channel-enable <mask>    RX channel mask, default 0x3\n"
         << "  --request <samples>        samples per read, default 4092\n"
         << "  --warmup-reads <N>         reads to discard before stats, default 128\n"
+        << "  --separate-channels        use one output buffer per enabled channel\n"
         << "  --analyze-samples          compute simple power/peak stats while receiving\n"
         << "  --help                     show this help\n";
 }
@@ -134,6 +136,8 @@ void parse_args(Config& cfg, int argc, char** argv)
             cfg.request_samples = static_cast<size_t>(parse_u64(value("--request")));
         } else if (arg == "--warmup-reads") {
             cfg.warmup_reads = static_cast<size_t>(parse_u64(value("--warmup-reads")));
+        } else if (arg == "--separate-channels") {
+            cfg.separate_channels = true;
         } else if (arg == "--analyze-samples") {
             cfg.analyze_samples = true;
         } else if (arg == "--help" || arg == "-h") {
@@ -165,6 +169,7 @@ void print_config(const Config& cfg)
               << std::dec << '\n'
               << "  request       : " << cfg.request_samples << '\n'
               << "  warmup reads  : " << cfg.warmup_reads << '\n'
+              << "  separate bufs : " << (cfg.separate_channels ? "yes" : "no") << '\n'
               << "  analyze       : " << (cfg.analyze_samples ? "yes" : "no") << "\n\n";
 }
 
@@ -179,8 +184,6 @@ void configure_device(const Device::sptr& device, const Config& cfg)
 RxStats run_rx(const rx_streamer::sptr& rx_stream, const Config& cfg)
 {
     RxStats stats;
-    std::vector<int16_t> buffer(cfg.request_samples * 2u);
-    std::vector<void*> buffs{buffer.data()};
     uint64_t timestamp = 0;
     bool have_timestamp = false;
     bool have_timestamp_step = false;
@@ -189,6 +192,14 @@ RxStats run_rx(const rx_streamer::sptr& rx_stream, const Config& cfg)
     rx_stream->set_sampleRate(cfg.sample_rate_hz);
     rx_stream->set_rx_enable_chan(cfg.channel_enable);
     stats.channels = std::max<size_t>(rx_stream->get_num_channels(), 1u);
+    const size_t buffer_channels = cfg.separate_channels ? stats.channels : 1u;
+    std::vector<std::vector<int16_t>> buffers(
+        buffer_channels, std::vector<int16_t>(cfg.request_samples * 2u));
+    std::vector<void*> buffs;
+    buffs.reserve(buffer_channels);
+    for (auto& buffer : buffers) {
+        buffs.push_back(buffer.data());
+    }
     rx_stream->set_rx_mode(STREAM_MODE);
     rx_stream->set_recv_param(STREAM_MODE, cfg.request_samples, timestamp, 1, 0);
     RxStreamGuard stream_guard(rx_stream, cfg.request_samples);
@@ -206,7 +217,7 @@ RxStats run_rx(const rx_streamer::sptr& rx_stream, const Config& cfg)
         const size_t received =
             rx_stream->recv(buffs, cfg.request_samples, timestamp, MICRORF_FORMAT_INT16);
         stats.reads++;
-        stats.total_samples += received;
+        stats.total_samples += received * buffer_channels;
 
         if (received == 0) {
             stats.zero_reads++;
@@ -233,12 +244,14 @@ RxStats run_rx(const rx_streamer::sptr& rx_stream, const Config& cfg)
         }
 
         if (cfg.analyze_samples) {
-            for (size_t i = 0; i < received * 2u; ++i) {
-                const int sample = buffer[i];
-                const int abs_sample = std::abs(sample);
-                stats.peak_abs = std::max<int16_t>(
-                    stats.peak_abs, static_cast<int16_t>(abs_sample));
-                power_sum += static_cast<double>(sample) * static_cast<double>(sample);
+            for (const auto& buffer : buffers) {
+                for (size_t i = 0; i < received * 2u; ++i) {
+                    const int sample = buffer[i];
+                    const int abs_sample = std::abs(sample);
+                    stats.peak_abs = std::max<int16_t>(
+                        stats.peak_abs, static_cast<int16_t>(abs_sample));
+                    power_sum += static_cast<double>(sample) * static_cast<double>(sample);
+                }
             }
         }
     }

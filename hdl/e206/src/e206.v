@@ -78,7 +78,7 @@ module e206(
     output wire             CLK_40M_DAC_DIN ,
 
     // RF Hardware Control
-    output wire             tx_amp_en1      ,
+    // output wire             tx_amp_en1      ,
 
     // rgmii interface
     output  wire          	mdc 			,

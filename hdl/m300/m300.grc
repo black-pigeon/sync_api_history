@@ -99,7 +99,7 @@ blocks:
   id: variable
   parameters:
     comment: ''
-    value: 61.44e6
+    value: 40e6
   states:
     bus_sink: false
     bus_source: false
@@ -147,7 +147,29 @@ blocks:
     bus_sink: false
     bus_source: false
     bus_structure: null
-    coordinate: [552, 484.0]
+    coordinate: [528, 548.0]
+    rotation: 0
+    state: true
+- name: analog_sig_source_x_0_0
+  id: analog_sig_source_x
+  parameters:
+    affinity: ''
+    alias: ''
+    amp: '1'
+    comment: ''
+    freq: bb_freq
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    offset: '0'
+    phase: '0'
+    samp_rate: samp_rate
+    type: complex
+    waveform: analog.GR_COS_WAVE
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [528, 692.0]
     rotation: 0
     state: true
 - name: iqtaxi_rx_source_0
@@ -157,9 +179,11 @@ blocks:
     affinity: ''
     alias: ''
     center_freq: lo_freq
+    channels: '2'
     comment: ''
     device: '"M300_XDMA"'
     gain: rx_gain
+    gain_ch1: '10'
     maxoutbuf: '0'
     minoutbuf: '0'
     sample_rate: samp_rate
@@ -178,7 +202,9 @@ blocks:
     affinity: ''
     alias: ''
     attenuation: tx_att
+    attenuation_ch1: '0'
     center_freq: lo_freq
+    channels: '2'
     comment: ''
     device: '"M300_XDMA"'
     sample_rate: samp_rate
@@ -189,7 +215,7 @@ blocks:
     bus_sink: false
     bus_source: false
     bus_structure: null
-    coordinate: [976, 472.0]
+    coordinate: [800, 592.0]
     rotation: 0
     state: true
 - name: qtgui_sink_x_0
@@ -218,13 +244,44 @@ blocks:
     bus_sink: false
     bus_source: false
     bus_structure: null
-    coordinate: [976, 308.0]
+    coordinate: [952, 276.0]
+    rotation: 0
+    state: true
+- name: qtgui_sink_x_0_0
+  id: qtgui_sink_x
+  parameters:
+    affinity: ''
+    alias: ''
+    bw: samp_rate
+    comment: ''
+    fc: '0'
+    fftsize: '1024'
+    gui_hint: ''
+    maxoutbuf: '0'
+    minoutbuf: '0'
+    name: '""'
+    plotconst: 'True'
+    plotfreq: 'True'
+    plottime: 'True'
+    plotwaterfall: 'True'
+    rate: '10'
+    showports: 'False'
+    showrf: 'False'
+    type: complex
+    wintype: firdes.WIN_BLACKMAN_hARRIS
+  states:
+    bus_sink: false
+    bus_source: false
+    bus_structure: null
+    coordinate: [952, 428.0]
     rotation: 0
     state: true
 
 connections:
 - [analog_sig_source_x_0, '0', iqtaxi_tx_sink_0, '0']
+- [analog_sig_source_x_0_0, '0', iqtaxi_tx_sink_0, '1']
 - [iqtaxi_rx_source_0, '0', qtgui_sink_x_0, '0']
+- [iqtaxi_rx_source_0, '1', qtgui_sink_x_0_0, '0']
 
 metadata:
   file_format: 1

@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <cstddef>
+#include <array>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -59,8 +60,8 @@ private:
     uint32_t _bandwidth = 0;
     uint64_t _rx_freq = 0;
     uint64_t _tx_freq = 0;
-    uint32_t _rx_gain = 0;
-    uint32_t _tx_atten = 0;
+    std::array<uint32_t, 2> _rx_gain{{0u, 0u}};
+    std::array<uint32_t, 2> _tx_atten{{0u, 0u}};
     uint32_t _gpio_out = 0;
     uint32_t _gpio_oe = 0;
     bool _no_os_driver_attached = false;

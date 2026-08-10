@@ -1,5 +1,11 @@
 #include "src/driver/E100/local_e100_regs.hpp"
+#if defined(IQTAXI_REPLAY_DEVICE_E206)
+#include "src/driver/E206/e206_impl.hpp"
+using ReplayDevice = E206Impl;
+#else
 #include "src/driver/E200/e200_impl.hpp"
+using ReplayDevice = E200Impl;
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -21,7 +27,20 @@
 namespace {
 
 constexpr uint32_t kMiB = 1024u * 1024u;
-constexpr uint32_t kReplayMaxBytes = 256u * kMiB;
+#if defined(IQTAXI_REPLAY_DEVICE_E206)
+constexpr const char* kProgramName = "e206_replay_iq_test";
+constexpr const char* kProductName = "E206";
+constexpr const char* kDefaultInput = "e206_record.cs16";
+constexpr uint32_t kDefaultSampleRateHz = 15360000u;
+constexpr uint32_t kReplayMaxMiB = 240u;
+#else
+constexpr const char* kProgramName = "e200_replay_iq_test";
+constexpr const char* kProductName = "E200";
+constexpr const char* kDefaultInput = "e200_record.cs16";
+constexpr uint32_t kDefaultSampleRateHz = 30720000u;
+constexpr uint32_t kReplayMaxMiB = 256u;
+#endif
+constexpr uint32_t kReplayMaxBytes = kReplayMaxMiB * kMiB;
 constexpr uint32_t kMaxChunkBytes = 4u * kMiB;
 constexpr uint32_t kDefaultChunkBytes = 4u * kMiB;
 constexpr uint32_t kDefaultPacketGapUs = 25u;
@@ -42,8 +61,8 @@ void signal_handler(int)
 
 struct Config {
     std::string addr = "192.168.1.10";
-    std::string input = "e200_record.cs16";
-    uint32_t sample_rate_hz = 30720000u;
+    std::string input = kDefaultInput;
+    uint32_t sample_rate_hz = kDefaultSampleRateHz;
     uint64_t tx_lo_hz = 2400000000ull;
     uint32_t tx_atten = 10u;
     uint32_t chunk_bytes = kDefaultChunkBytes;
@@ -81,10 +100,10 @@ uint64_t parse_u64(const char* value)
 void print_usage()
 {
     std::cout
-        << "Usage: e200_replay_iq_test [options]\n"
+        << "Usage: " << kProgramName << " [options]\n"
         << "  --addr <ip>              device IP, default 192.168.1.10\n"
-        << "  --input <path>           input raw cs16 IQ file, default e200_record.cs16\n"
-        << "  --sample-rate <hz>       sample rate, default 30720000\n"
+        << "  --input <path>           input raw cs16 IQ file, default " << kDefaultInput << "\n"
+        << "  --sample-rate <hz>       sample rate, default " << kDefaultSampleRateHz << "\n"
         << "  --tx-lo <hz>             TX LO, default 2400000000\n"
         << "  --tx-atten <db>          TX attenuation, default 10\n"
         << "  --chunk <bytes>          DMA upload chunk, default 4194304, max 4194304\n"
@@ -93,7 +112,8 @@ void print_usage()
         << "  --generate-tone          generate --input as a coherent cs16 tone before upload\n"
         << "  --generate-lfm           generate --input as a periodic linear FM chirp\n"
         << "  --generate-only          generate the waveform file and exit without accessing SDR\n"
-        << "  --length-mb <n>          generated waveform size in MiB, default 128, max 256\n"
+        << "  --length-mb <n>          generated waveform size in MiB, default 128, max "
+        << kReplayMaxMiB << "\n"
         << "  --tone-hz <hz>           requested complex baseband tone, default 1000000\n"
         << "  --lfm-start-hz <hz>      LFM start frequency, default -5000000\n"
         << "  --lfm-stop-hz <hz>       LFM stop frequency, default 5000000\n"
@@ -166,8 +186,9 @@ void parse_args(Config& cfg, int argc, char** argv)
         throw std::runtime_error("--generate-only requires a waveform generator option");
     }
     if (generate_waveform) {
-        if (cfg.tone_length_mib == 0u || cfg.tone_length_mib > 256u) {
-            throw std::runtime_error("--length-mb must be in the range 1..256");
+        if (cfg.tone_length_mib == 0u || cfg.tone_length_mib > kReplayMaxMiB) {
+            throw std::runtime_error("--length-mb must be in the range 1.." +
+                                     std::to_string(kReplayMaxMiB));
         }
         if (cfg.tone_amplitude <= 0.0 || cfg.tone_amplitude > 1.0) {
             throw std::runtime_error("--amplitude must be in the range (0, 1]");
@@ -187,6 +208,23 @@ void parse_args(Config& cfg, int argc, char** argv)
             throw std::runtime_error("LFM endpoints must lie strictly inside Nyquist");
         }
     }
+#if defined(IQTAXI_REPLAY_DEVICE_E206)
+    switch (cfg.sample_rate_hz) {
+    case 7680000u:
+    case 15360000u:
+    case 30720000u:
+    case 61440000u:
+    case 122880000u:
+        break;
+    default:
+        throw std::runtime_error(
+            "E206 supports sample rates 7680000, 15360000, 30720000, "
+            "61440000 and 122880000 Hz");
+    }
+    if (cfg.tx_atten > 50u) {
+        throw std::runtime_error("E206 --tx-atten must be in the range 0..50 dB");
+    }
+#endif
 }
 
 WaveformInfo generate_tone_file(const Config& cfg)
@@ -346,7 +384,8 @@ std::vector<uint8_t> load_iq_file(const std::string& path)
         throw std::runtime_error("input file size must be 4-byte aligned cs16 IQ");
     }
     if (data.size() > kReplayMaxBytes) {
-        throw std::runtime_error("input file is larger than 256 MiB");
+        throw std::runtime_error("input file is larger than " +
+                                 std::to_string(kReplayMaxMiB) + " MiB");
     }
 
     return data;
@@ -354,7 +393,7 @@ std::vector<uint8_t> load_iq_file(const std::string& path)
 
 void print_config(const Config& cfg, size_t bytes, const WaveformInfo* waveform)
 {
-    std::cout << "E200 IQ replay test\n"
+    std::cout << kProductName << " IQ replay test\n"
               << "  addr          : " << cfg.addr << '\n'
               << "  input         : " << cfg.input << '\n'
               << "  bytes         : " << bytes << '\n'
@@ -380,7 +419,7 @@ void print_config(const Config& cfg, size_t bytes, const WaveformInfo* waveform)
     std::cout << '\n';
 }
 
-void configure_tx(E200Impl& device, const Config& cfg)
+void configure_tx(ReplayDevice& device, const Config& cfg)
 {
     device.set_channel_enable(1u);
     device.setSampleRate(static_cast<double>(cfg.sample_rate_hz));
@@ -391,16 +430,22 @@ void configure_tx(E200Impl& device, const Config& cfg)
     const uint32_t actual_rate = device.getSampleRate();
     const uint64_t actual_lo = device.get_tx_freq(1);
     if (actual_rate != cfg.sample_rate_hz) {
-        throw std::runtime_error("sample rate readback mismatch");
+        throw std::runtime_error(
+            "sample rate readback mismatch: expected=" +
+            std::to_string(cfg.sample_rate_hz) + ", actual=" +
+            std::to_string(actual_rate));
     }
     if (actual_lo != cfg.tx_lo_hz) {
-        throw std::runtime_error("tx lo readback mismatch");
+        throw std::runtime_error(
+            "tx lo readback mismatch: expected=" +
+            std::to_string(cfg.tx_lo_hz) + ", actual=" +
+            std::to_string(actual_lo));
     }
 }
 
 class ReplayStopGuard {
 public:
-    explicit ReplayStopGuard(E200Impl& device) : device_(device) {}
+    explicit ReplayStopGuard(ReplayDevice& device) : device_(device) {}
 
     void arm() { armed_ = true; }
     void disarm() { armed_ = false; }
@@ -417,7 +462,7 @@ public:
     }
 
 private:
-    E200Impl& device_;
+    ReplayDevice& device_;
     bool armed_ = false;
 };
 
@@ -447,9 +492,10 @@ int main(int argc, char** argv)
         std::signal(SIGINT, signal_handler);
         std::signal(SIGTERM, signal_handler);
 
-        E200Impl device(cfg.addr);
+        ReplayDevice device(cfg.addr);
         if (!device.isInitialSuccess()) {
-            throw std::runtime_error("failed to initialize E200 device");
+            throw std::runtime_error(std::string("failed to initialize ") +
+                                     kProductName + " device");
         }
 
         configure_tx(device, cfg);
@@ -491,7 +537,7 @@ int main(int argc, char** argv)
         std::cout << "replay stopped\n";
         return 0;
     } catch (const std::exception& ex) {
-        std::cerr << "e200_replay_iq_test failed: " << ex.what() << '\n';
+        std::cerr << kProgramName << " failed: " << ex.what() << '\n';
         return 1;
     }
 }

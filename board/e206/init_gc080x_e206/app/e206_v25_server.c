@@ -1,6 +1,7 @@
-#include "./e100_rf_adapter.h"
+#include "./e206_rf_legacy.h"
 #include "../include/axi_dma_control.h"
 #include "../include/axi_sdr_ctrl.h"
+/* Historical name of the shared E100/E200/E206 IQTaxi wire protocol layer. */
 #include "../include/e100_manager.h"
 #include "../include/epoll_loop.h"
 #include "../include/ip_listen.h"
@@ -26,8 +27,6 @@
 #define DEFAULT_IP_ADDRESS ((192u << 24) | (168u << 16) | (1u << 8) | 10u)
 #define DEFAULT_MAC_ADDRESS 0xE078A3000011ULL
 #define E206_FIXED_SAMPLE_RATE_HZ 15360000u
-#define STATE_PARAMS_MAGIC 0x53544154u
-#define STATE_PARAMS_PATH "./gc080x_state_params"
 #define DEFAULT_RUNTIME_LO_HZ 1000000000ULL
 #define DEFAULT_RUNTIME_RX_GAIN 30u
 #define DEFAULT_RUNTIME_TX_ATTEN 40u
@@ -44,73 +43,36 @@
 #define E206_ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
 #define TRACE_STAGE(fmt, ...) do { } while (0)
 
-typedef struct e100_sample_rate_profile
+typedef struct e206_sample_rate_profile
 {
     uint32_t final_sample_rate_hz;
     uint32_t rf_sample_rate_hz;
     uint8_t halfband_enabled;
-} e100_sample_rate_profile_t;
+} e206_sample_rate_profile_t;
 
 /*
- * GUI sample rates now map directly to GC080x rates. The FPGA halfband path is
- * kept disabled so the server only switches the RF base profile.
+ * The legacy GC080x API uses the five field-validated LTE profiles directly.
+ * E206 does not route the E100 FPGA halfband chain, so no derived rates are
+ * advertised here.
  */
-static const e100_sample_rate_profile_t g_sample_rate_profiles[] = {
+static const e206_sample_rate_profile_t g_sample_rate_profiles[] = {
     {122880000u, 122880000u, 0u},
     {61440000u, 61440000u, 0u},
     {30720000u, 30720000u, 0u},
     {15360000u, 15360000u, 0u},
     {7680000u, 7680000u, 0u},
-    {3840000u, 3840000u, 0u},
-    {1920000u, 1920000u, 0u},
-    {46080000u, 46080000u, 0u},
-    {23040000u, 23040000u, 0u},
-    {11520000u, 11520000u, 0u},
-    {5760000u, 5760000u, 0u},
-    {80000000u, 80000000u, 0u},
-    {40000000u, 40000000u, 0u},
-    {20000000u, 20000000u, 0u},
-    {10000000u, 10000000u, 0u},
-    {5000000u, 5000000u, 0u},
-    {64000000u, 64000000u, 0u},
-    {32000000u, 32000000u, 0u},
-    {16000000u, 16000000u, 0u},
-    {8000000u, 8000000u, 0u},
-    {4000000u, 4000000u, 0u},
-    {2000000u, 2000000u, 0u},
 };
-
-typedef struct state_params
-{
-    uint32_t rx_gain;
-    uint32_t tx_atten;
-    uint64_t rx_lo_freq;
-    uint64_t tx_lo_freq;
-    uint32_t sample_rate;
-    uint32_t enabled_channel;
-    short ch1_cfg_agc_mode;
-    uint32_t magic;
-} state_params_t;
 
 typedef struct server_state
 {
     e100_manager *e100_dev;
     axi_sdr_ctrl *sdr_ctrl;
     axi_dma_control *record_dma;
-    e100_rf_adapter_t *rf;
+    e206_rf_adapter_t *rf;
 
     short ch1_cfg_agc_mode;
-    bool set_tx_lo_low_flag;
-    bool set_rx_lo_low_flag;
-    uint32_t pending_rx_lo_low;
-    uint32_t pending_tx_lo_low;
-
-    uint32_t rx_lo_low;
-    uint32_t rx_lo_high;
     uint64_t rx_lo_freq;
 
-    uint32_t tx_lo_low;
-    uint32_t tx_lo_high;
     uint64_t tx_lo_freq;
 
     uint32_t tx_atten;
@@ -155,37 +117,32 @@ typedef struct server_state
 static int handle_control(void *args);
 static int handle_data(void *args);
 static void signal_handler(int signum);
-static void server_state_init(server_state_t *state, e100_manager *e100_dev, axi_sdr_ctrl *sdr_ctrl, axi_dma_control *record_dma, e100_rf_adapter_t *rf);
+static void server_state_init(server_state_t *state, e100_manager *e100_dev, axi_sdr_ctrl *sdr_ctrl, axi_dma_control *record_dma, e206_rf_adapter_t *rf);
 static void update_sample_bytes(server_state_t *state);
 static void update_tx_packet_bytes(server_state_t *state);
 static uint32_t clamp_rx_packet_sample_bytes(uint32_t bytes, uint32_t dma_mode);
 static void apply_rx_packet_sample_bytes(server_state_t *state);
 static void state_sync_rx_lo(server_state_t *state, uint64_t flo_hz);
 static void state_sync_tx_lo(server_state_t *state, uint64_t flo_hz);
-static void state_apply_runtime_defaults(server_state_t *state);
 static void apply_fpga_static_defaults(axi_sdr_ctrl *sdr_ctrl);
-static int save_state_params(const server_state_t *state);
-static int load_state_params(server_state_t *state);
-static int apply_runtime_state(server_state_t *state);
+static int apply_runtime_defaults(server_state_t *state);
 static int set_rx_freq(server_state_t *state, uint64_t flo_hz);
 static int set_rx_gain(server_state_t *state, uint32_t gain_index);
 static int set_tx_freq(server_state_t *state, uint64_t flo_hz);
-static int handle_rx_lo_high_write(server_state_t *state, uint32_t high_word);
-static int handle_tx_lo_high_write(server_state_t *state, uint32_t high_word);
 static int set_sample_rate(server_state_t *state, uint32_t sample_rate_hz);
 static uint64_t command_status_to_response(int status_code);
 static uint8_t tx_user_gain_from_atten(uint32_t tx_atten);
-static const e100_sample_rate_profile_t *find_sample_rate_profile(uint32_t sample_rate_hz);
+static const e206_sample_rate_profile_t *find_sample_rate_profile(uint32_t sample_rate_hz);
 static uint32_t normalize_sample_rate_request(uint32_t sample_rate_hz);
 static void mark_server_ready(void);
 static void set_status_led(const char *mode);
-static bool e100_record_config_valid(const server_state_t *state);
-static uint32_t e100_record_refresh_status(server_state_t *state);
-static int e100_record_start(server_state_t *state);
-static int e100_record_dma_read_next(server_state_t *state, uint32_t *chunk_bytes);
-static bool e100_replay_config_valid(const server_state_t *state);
-static int e100_replay_start(server_state_t *state);
-static int e100_replay_dma_write_next(server_state_t *state, uint32_t chunk_bytes);
+static bool e206_record_config_valid(const server_state_t *state);
+static uint32_t e206_record_refresh_status(server_state_t *state);
+static int e206_record_start(server_state_t *state);
+static int e206_record_dma_read_next(server_state_t *state, uint32_t *chunk_bytes);
+static bool e206_replay_config_valid(const server_state_t *state);
+static int e206_replay_start(server_state_t *state);
+static int e206_replay_dma_write_next(server_state_t *state, uint32_t chunk_bytes);
 
 volatile sig_atomic_t keep_running = 1;
 
@@ -231,7 +188,7 @@ static void set_status_led(const char *mode)
     }
 }
 
-static const e100_sample_rate_profile_t *find_sample_rate_profile(uint32_t sample_rate_hz)
+static const e206_sample_rate_profile_t *find_sample_rate_profile(uint32_t sample_rate_hz)
 {
     size_t i;
 
@@ -246,7 +203,7 @@ static const e100_sample_rate_profile_t *find_sample_rate_profile(uint32_t sampl
     return NULL;
 }
 
-static void server_state_init(server_state_t *state, e100_manager *e100_dev, axi_sdr_ctrl *sdr_ctrl, axi_dma_control *record_dma, e100_rf_adapter_t *rf)
+static void server_state_init(server_state_t *state, e100_manager *e100_dev, axi_sdr_ctrl *sdr_ctrl, axi_dma_control *record_dma, e206_rf_adapter_t *rf)
 {
     memset(state, 0, sizeof(*state));
     state->e100_dev = e100_dev;
@@ -302,27 +259,11 @@ static void apply_rx_packet_sample_bytes(server_state_t *state)
 static void state_sync_rx_lo(server_state_t *state, uint64_t flo_hz)
 {
     state->rx_lo_freq = flo_hz;
-    state->rx_lo_low = (uint32_t)(flo_hz & 0xFFFFFFFFu);
-    state->rx_lo_high = (uint32_t)(flo_hz >> 32);
-    state->pending_rx_lo_low = state->rx_lo_low;
 }
 
 static void state_sync_tx_lo(server_state_t *state, uint64_t flo_hz)
 {
     state->tx_lo_freq = flo_hz;
-    state->tx_lo_low = (uint32_t)(flo_hz & 0xFFFFFFFFu);
-    state->tx_lo_high = (uint32_t)(flo_hz >> 32);
-    state->pending_tx_lo_low = state->tx_lo_low;
-}
-
-static void state_apply_runtime_defaults(server_state_t *state)
-{
-    state_sync_rx_lo(state, DEFAULT_RUNTIME_LO_HZ);
-    state_sync_tx_lo(state, DEFAULT_RUNTIME_LO_HZ);
-    state->rx_gain = DEFAULT_RUNTIME_RX_GAIN;
-    state->tx_atten = DEFAULT_RUNTIME_TX_ATTEN;
-    state->sample_rate = E206_FIXED_SAMPLE_RATE_HZ;
-    state->enabled_channel = 1u;
 }
 
 /*
@@ -351,86 +292,11 @@ static void apply_fpga_static_defaults(axi_sdr_ctrl *sdr_ctrl)
     axi_sdr_ctrl_poke(sdr_ctrl, SET_RX_MODE_STROBE, 1u);
 }
 
-static int save_state_params(const server_state_t *state)
-{
-    state_params_t params;
-    int fd;
-
-    if (state == NULL)
-    {
-        return -1;
-    }
-
-    params.rx_gain = state->rx_gain;
-    params.tx_atten = state->tx_atten;
-    params.rx_lo_freq = state->rx_lo_freq;
-    params.tx_lo_freq = state->tx_lo_freq;
-    params.sample_rate = state->sample_rate;
-    params.enabled_channel = state->enabled_channel;
-    params.ch1_cfg_agc_mode = state->ch1_cfg_agc_mode;
-    params.magic = STATE_PARAMS_MAGIC;
-
-    fd = open(STATE_PARAMS_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0666);
-    if (fd < 0)
-    {
-        perror("open gc080x_state_params");
-        return -1;
-    }
-
-    if (write(fd, &params, sizeof(params)) != (ssize_t)sizeof(params))
-    {
-        perror("write gc080x_state_params");
-        close(fd);
-        return -1;
-    }
-
-    close(fd);
-    return 0;
-}
-
-static int load_state_params(server_state_t *state)
-{
-    state_params_t params;
-    int fd;
-
-    if (state == NULL)
-    {
-        return -1;
-    }
-
-    fd = open(STATE_PARAMS_PATH, O_RDONLY);
-    if (fd < 0)
-    {
-        return -1;
-    }
-
-    if (read(fd, &params, sizeof(params)) != (ssize_t)sizeof(params))
-    {
-        close(fd);
-        return -1;
-    }
-    close(fd);
-
-    if (params.magic != STATE_PARAMS_MAGIC)
-    {
-        return -1;
-    }
-
-    state->rx_gain = params.rx_gain;
-    state->tx_atten = params.tx_atten;
-    state->sample_rate = normalize_sample_rate_request(params.sample_rate);
-    state->enabled_channel = 1u;
-    state->ch1_cfg_agc_mode = params.ch1_cfg_agc_mode;
-    state_sync_rx_lo(state, params.rx_lo_freq);
-    state_sync_tx_lo(state, params.tx_lo_freq);
-    return 0;
-}
-
 static int set_rx_freq(server_state_t *state, uint64_t flo_hz)
 {
     int ret;
 
-    ret = e100_rf_set_rx_lo(state->rf, flo_hz);
+    ret = e206_rf_set_rx_lo(state->rf, flo_hz);
     if (ret == 0)
     {
         state_sync_rx_lo(state, flo_hz);
@@ -446,7 +312,7 @@ static int set_rx_gain(server_state_t *state, uint32_t gain_index)
 {
     int ret;
 
-    ret = e100_rf_set_rx_gain(state->rf, TRX_CHN1, (uint8_t)gain_index);
+    ret = e206_rf_set_rx_gain(state->rf, TRX_CHN1, (uint8_t)gain_index);
     if (ret == 0)
     {
         state->rx_gain = state->rf->rx_gain_index[TRX_CHN1];
@@ -462,7 +328,7 @@ static int set_tx_freq(server_state_t *state, uint64_t flo_hz)
 {
     int ret;
 
-    ret = e100_rf_set_tx_lo(state->rf, flo_hz);
+    ret = e206_rf_set_tx_lo(state->rf, flo_hz);
     if (ret == 0)
     {
         state_sync_tx_lo(state, flo_hz);
@@ -471,12 +337,14 @@ static int set_tx_freq(server_state_t *state, uint64_t flo_hz)
     return ret;
 }
 
-static int apply_runtime_state(server_state_t *state)
+static int apply_runtime_defaults(server_state_t *state)
 {
-    if (load_state_params(state) != 0)
-    {
-        state_apply_runtime_defaults(state);
-    }
+    state_sync_rx_lo(state, DEFAULT_RUNTIME_LO_HZ);
+    state_sync_tx_lo(state, DEFAULT_RUNTIME_LO_HZ);
+    state->rx_gain = DEFAULT_RUNTIME_RX_GAIN;
+    state->tx_atten = DEFAULT_RUNTIME_TX_ATTEN;
+    state->sample_rate = E206_FIXED_SAMPLE_RATE_HZ;
+    state->enabled_channel = 1u;
 
     if (set_sample_rate(state, state->sample_rate) != 0)
     {
@@ -484,8 +352,8 @@ static int apply_runtime_state(server_state_t *state)
     }
     (void)set_rx_freq(state, state->rx_lo_freq);
     (void)set_tx_freq(state, state->tx_lo_freq);
-    (void)e100_rf_set_rx_gain(state->rf, TRX_CHN1, (uint8_t)state->rx_gain);
-    (void)e100_rf_set_tx_attenuation(state->rf, TRX_CHN1, (uint8_t)state->tx_atten);
+    (void)e206_rf_set_rx_gain(state->rf, TRX_CHN1, (uint8_t)state->rx_gain);
+    (void)e206_rf_set_tx_attenuation(state->rf, TRX_CHN1, (uint8_t)state->tx_atten);
     axi_sdr_ctrl_set_channel_enable(state->sdr_ctrl, 1u);
     return 0;
 }
@@ -498,15 +366,15 @@ static uint32_t normalize_sample_rate_request(uint32_t sample_rate_hz)
     }
 
     fprintf(stderr,
-            "unsupported sample-rate request %u, fallback to default %u\n",
-            sample_rate_hz,
-            E206_FIXED_SAMPLE_RATE_HZ);
-    return E206_FIXED_SAMPLE_RATE_HZ;
+            "unsupported sample-rate request %u; supported rates are "
+            "7680000, 15360000, 30720000, 61440000 and 122880000\n",
+            sample_rate_hz);
+    return 0u;
 }
 
 static int set_sample_rate(server_state_t *state, uint32_t sample_rate_hz)
 {
-    const e100_sample_rate_profile_t *profile;
+    const e206_sample_rate_profile_t *profile;
     const uint32_t previous_sample_rate_hz = state->sample_rate;
     int ret;
     uint32_t effective_sample_rate_hz;
@@ -515,12 +383,12 @@ static int set_sample_rate(server_state_t *state, uint32_t sample_rate_hz)
     profile = find_sample_rate_profile(effective_sample_rate_hz);
     if (profile == NULL)
     {
-        return -1;
+        return -EINVAL;
     }
 
     if (state->rf->sample_rate != profile->rf_sample_rate_hz)
     {
-        ret = e100_rf_set_sample_rate(state->rf, profile->rf_sample_rate_hz);
+        ret = e206_rf_set_sample_rate(state->rf, profile->rf_sample_rate_hz);
         if (ret != 0)
         {
             state->sample_rate = previous_sample_rate_hz;
@@ -538,7 +406,7 @@ static int set_sample_rate(server_state_t *state, uint32_t sample_rate_hz)
     return 0;
 }
 
-static bool e100_record_config_valid(const server_state_t *state)
+static bool e206_record_config_valid(const server_state_t *state)
 {
     if (state->record_length_bytes == 0u || state->record_dma_block_size == 0u)
     {
@@ -560,7 +428,7 @@ static bool e100_record_config_valid(const server_state_t *state)
     return true;
 }
 
-static uint32_t e100_record_refresh_status(server_state_t *state)
+static uint32_t e206_record_refresh_status(server_state_t *state)
 {
     uint32_t ready = axi_sdr_ctrl_get_dma_is_ready(state->sdr_ctrl);
 
@@ -580,9 +448,9 @@ static uint32_t e100_record_refresh_status(server_state_t *state)
     return state->record_status;
 }
 
-static int e100_record_start(server_state_t *state)
+static int e206_record_start(server_state_t *state)
 {
-    if (!e100_record_config_valid(state))
+    if (!e206_record_config_valid(state))
     {
         state->record_status = E206_RECORD_STATUS_ERROR;
         return -1;
@@ -597,7 +465,7 @@ static int e100_record_start(server_state_t *state)
                                           state->record_dma_block_size);
 }
 
-static int e100_record_dma_read_next(server_state_t *state, uint32_t *chunk_bytes)
+static int e206_record_dma_read_next(server_state_t *state, uint32_t *chunk_bytes)
 {
     uint32_t remaining;
     uint32_t chunk;
@@ -606,7 +474,7 @@ static int e100_record_dma_read_next(server_state_t *state, uint32_t *chunk_byte
     if (!state->record_dma || state->record_dma->fd < 0)
         return -1;
 
-    if ((e100_record_refresh_status(state) & E206_RECORD_STATUS_DONE) == 0u)
+    if ((e206_record_refresh_status(state) & E206_RECORD_STATUS_DONE) == 0u)
         return -1;
 
     if (state->record_dma_offset >= state->record_length_bytes)
@@ -636,7 +504,7 @@ static int e100_record_dma_read_next(server_state_t *state, uint32_t *chunk_byte
     return 0;
 }
 
-static bool e100_replay_config_valid(const server_state_t *state)
+static bool e206_replay_config_valid(const server_state_t *state)
 {
     if (state->replay_length_bytes == 0u)
         return false;
@@ -647,9 +515,9 @@ static bool e100_replay_config_valid(const server_state_t *state)
     return true;
 }
 
-static int e100_replay_start(server_state_t *state)
+static int e206_replay_start(server_state_t *state)
 {
-    if (!e100_replay_config_valid(state))
+    if (!e206_replay_config_valid(state))
         return -1;
 
     state->replay_dma_offset = 0u;
@@ -658,7 +526,7 @@ static int e100_replay_start(server_state_t *state)
                                          state->replay_length_bytes);
 }
 
-static int e100_replay_dma_write_next(server_state_t *state, uint32_t chunk_bytes)
+static int e206_replay_dma_write_next(server_state_t *state, uint32_t chunk_bytes)
 {
     uint64_t seqno = 0;
     int ret;
@@ -666,7 +534,7 @@ static int e100_replay_dma_write_next(server_state_t *state, uint32_t chunk_byte
     if (!state->record_dma || state->record_dma->fd < 0 ||
         !state->record_dma->mm2s_buffers)
         return -1;
-    if (!e100_replay_config_valid(state))
+    if (!e206_replay_config_valid(state))
         return -1;
     if (chunk_bytes == 0u || (chunk_bytes & 0x3u) != 0u ||
         chunk_bytes > E100_DMA_BLOCK_SIZE_MAX)
@@ -702,55 +570,13 @@ static uint64_t command_status_to_response(int status_code)
     return (uint64_t)(uint32_t)(int32_t)status_code;
 }
 
-static int handle_rx_lo_high_write(server_state_t *state, uint32_t high_word)
-{
-    uint32_t target_low =
-        state->set_rx_lo_low_flag ? state->pending_rx_lo_low : state->rx_lo_low;
-    uint64_t target_freq = (((uint64_t)high_word) << 32) | target_low;
-    int ret = set_rx_freq(state, target_freq);
-
-    state->set_rx_lo_low_flag = false;
-    if (ret == 0)
-    {
-        (void)save_state_params(state);
-    }
-    else
-    {
-        fprintf(stderr, "set_rx_freq failed: %d, target=%llu\n",
-                ret, (unsigned long long)target_freq);
-    }
-
-    return ret;
-}
-
-static int handle_tx_lo_high_write(server_state_t *state, uint32_t high_word)
-{
-    uint32_t target_low =
-        state->set_tx_lo_low_flag ? state->pending_tx_lo_low : state->tx_lo_low;
-    uint64_t target_freq = (((uint64_t)high_word) << 32) | target_low;
-    int ret = set_tx_freq(state, target_freq);
-
-    state->set_tx_lo_low_flag = false;
-    if (ret == 0)
-    {
-        (void)save_state_params(state);
-    }
-    else
-    {
-        fprintf(stderr, "set_tx_freq failed: %d, target=%llu\n",
-                ret, (unsigned long long)target_freq);
-    }
-
-    return ret;
-}
-
 int main(void)
 {
     pthread_t uhd_discover_thread;
     pthread_t ip_listen_thread;
     struct epoll_event epoll_event;
     server_state_t state;
-    e100_rf_adapter_t rf;
+    e206_rf_adapter_t rf;
     axi_sdr_ctrl sdr_ctrl;
     axi_dma_control record_dma;
     e100_manager e100_dev;
@@ -801,12 +627,12 @@ int main(void)
     signal(SIGINT, signal_handler);
     signal(SIGTERM, signal_handler);
 
-    TRACE_STAGE("main: before e100_rf_init");
-    ret = e100_rf_init(&rf);
-    TRACE_STAGE("main: after e100_rf_init ret=%d", ret);
+    TRACE_STAGE("main: before e206_rf_init");
+    ret = e206_rf_init(&rf);
+    TRACE_STAGE("main: after e206_rf_init ret=%d", ret);
     if (ret != 0)
     {
-        fprintf(stderr, "e100_rf_init failed: %d\n", ret);
+        fprintf(stderr, "e206_rf_init failed: %d\n", ret);
         axi_sdr_ctrl_exit(&sdr_ctrl);
         return 1;
     }
@@ -815,7 +641,7 @@ int main(void)
     if (e100_manager_init(&e100_dev, CMD_PORT, DATA_PORT) < 0) {
         fprintf(stderr, "e100_manager_init failed\n");
         axi_sdr_ctrl_exit(&sdr_ctrl);
-        e100_rf_deinit(&rf);
+        e206_rf_deinit(&rf);
         return 1;
     }
     TRACE_STAGE("main: after e100_manager_init");
@@ -837,11 +663,11 @@ int main(void)
     uoe_net_config_apply_pl(&boot_uoe_net_config, &sdr_ctrl);
     TRACE_STAGE("main: after apply_fpga_static_defaults");
 
-    TRACE_STAGE("main: before server_state_init/apply_runtime_state");
+    TRACE_STAGE("main: before server_state_init/apply_runtime_defaults");
     server_state_init(&state, &e100_dev, &sdr_ctrl, &record_dma, &rf);
     state.uoe_net_config = boot_uoe_net_config;
-    (void)apply_runtime_state(&state);
-    TRACE_STAGE("main: after apply_runtime_state");
+    (void)apply_runtime_defaults(&state);
+    TRACE_STAGE("main: after apply_runtime_defaults");
 
     for (i = 0; i < 10u; i++)
     {
@@ -859,7 +685,7 @@ int main(void)
         }
         e100_exit(&e100_dev);
         axi_sdr_ctrl_exit(&sdr_ctrl);
-        e100_rf_deinit(&rf);
+        e206_rf_deinit(&rf);
         return 1;
     }
 
@@ -875,7 +701,7 @@ int main(void)
         }
         e100_exit(&e100_dev);
         axi_sdr_ctrl_exit(&sdr_ctrl);
-        e100_rf_deinit(&rf);
+        e206_rf_deinit(&rf);
         return 1;
     }
 
@@ -891,7 +717,7 @@ int main(void)
         }
         e100_exit(&e100_dev);
         axi_sdr_ctrl_exit(&sdr_ctrl);
-        e100_rf_deinit(&rf);
+        e206_rf_deinit(&rf);
         return 1;
     }
 
@@ -922,7 +748,7 @@ int main(void)
 
     e100_exit(&e100_dev);
     axi_sdr_ctrl_exit(&sdr_ctrl);
-    e100_rf_deinit(&rf);
+    e206_rf_deinit(&rf);
     unlink(E206_READY_FILE);
     set_status_led("stop");
     return 0;
@@ -968,20 +794,14 @@ static int handle_control(void *args)
         case CUSTOM_RB_GET_TIMING_MODE_ADDR:
             e100_cmd_send_response(state->e100_dev, state->time_mode);
             break;
-        case CUSTOM_RB_GET_RX_CH1_LO_FREQ_LOW_ADDR:
-            e100_cmd_send_response(state->e100_dev, state->rx_lo_low);
+        case CUSTOM_RB_GET_RX_CH1_LO_FREQ_ADDR:
+            e100_cmd_send_response(state->e100_dev, state->rx_lo_freq);
             break;
-        case CUSTOM_RB_GET_RX_CH1_LO_FREQ_HIGH_ADDR:
-            e100_cmd_send_response(state->e100_dev, state->rx_lo_high);
-            break;
-        case CUSTOM_RB_GET_TX_CH1_LO_FREQ_LOW_ADDR:
-            e100_cmd_send_response(state->e100_dev, state->tx_lo_low);
-            break;
-        case CUSTOM_RB_GET_TX_CH1_LO_FREQ_HIGH_ADDR:
-            e100_cmd_send_response(state->e100_dev, state->tx_lo_high);
+        case CUSTOM_RB_GET_TX_CH1_LO_FREQ_ADDR:
+            e100_cmd_send_response(state->e100_dev, state->tx_lo_freq);
             break;
         case CUSTOM_RB_GET_RX_CH1_RSSI_ADDR:
-            if (e100_rf_get_rssi(state->rf, TRX_CHN1, &rssi) == 0)
+            if (e206_rf_get_rssi(state->rf, TRX_CHN1, &rssi) == 0)
             {
                 state->rx1_rssi = (uint32_t)rssi;
             }
@@ -999,7 +819,7 @@ static int handle_control(void *args)
             e100_cmd_send_response(state->e100_dev, state->hw_rx_timestamp);
             break;
         case CUSTOM_RB_GET_RECORD_STATUS:
-            e100_cmd_send_response(state->e100_dev, e100_record_refresh_status(state));
+            e100_cmd_send_response(state->e100_dev, e206_record_refresh_status(state));
             break;
         case CUSTOM_RB_GET_RECORD_LENGTH_BYTES:
             e100_cmd_send_response(state->e100_dev, state->record_length_bytes);
@@ -1041,10 +861,6 @@ static int handle_control(void *args)
         int gain_ret;
 
         gain_ret = set_rx_gain(state, command.data);
-        if (gain_ret == 0)
-        {
-            (void)save_state_params(state);
-        }
         e100_cmd_send_response(state->e100_dev,
                                command_status_to_response(gain_ret));
         break;
@@ -1052,14 +868,12 @@ static int handle_control(void *args)
 
     case CUSTOM_SET_TX_CH1_ATTEN_ADDR:
         state->tx_atten = command.data;
-        (void)e100_rf_set_tx_attenuation(state->rf, TRX_CHN1, (uint8_t)command.data);
-        (void)save_state_params(state);
+        (void)e206_rf_set_tx_attenuation(state->rf, TRX_CHN1, (uint8_t)command.data);
         e100_cmd_send_response(state->e100_dev, 0u);
         break;
 
     case CUSTOM_SET_RX_CH1_AGC_MODE_ADDR:
         state->ch1_cfg_agc_mode = (short)command.data;
-        (void)save_state_params(state);
         e100_cmd_send_response(state->e100_dev, 0u);
         break;
 
@@ -1069,7 +883,6 @@ static int handle_control(void *args)
         switch_ret = set_sample_rate(state, command.data);
         if (switch_ret == 0)
         {
-            (void)save_state_params(state);
             e100_cmd_send_response(state->e100_dev, state->sample_rate);
         }
         else
@@ -1084,7 +897,6 @@ static int handle_control(void *args)
     case CUSTOM_SET_CHANNEL_ENABLE_ADDR:
         state->enabled_channel = 1u;
         axi_sdr_ctrl_set_channel_enable(state->sdr_ctrl, 1u);
-        (void)save_state_params(state);
         e100_cmd_send_response(state->e100_dev, 0u);
         break;
 
@@ -1093,27 +905,10 @@ static int handle_control(void *args)
         e100_cmd_send_response(state->e100_dev, 0u);
         break;
 
-    case CUSTOM_SET_RX_CH1_LO_FREQ_LOW_ADDR:
-        state->set_rx_lo_low_flag = true;
-        state->pending_rx_lo_low = command.data;
-        e100_cmd_send_response(state->e100_dev, 0u);
-        break;
-
-    case CUSTOM_SET_RX_CH1_LO_FREQ_HIGH_ADDR:
-    {
-        int switch_ret = handle_rx_lo_high_write(state, command.data);
-        e100_cmd_send_response(state->e100_dev, command_status_to_response(switch_ret));
-        break;
-    }
-
     case CUSTOM_SET_RX_CH1_LO_FREQ_ADDR:
     {
         int switch_ret = set_rx_freq(state, command.data64);
-        if (switch_ret == 0)
-        {
-            (void)save_state_params(state);
-        }
-        else
+        if (switch_ret != 0)
         {
             fprintf(stderr, "set_rx_freq failed: %d, target=%llu\n",
                     switch_ret, (unsigned long long)command.data64);
@@ -1122,27 +917,10 @@ static int handle_control(void *args)
         break;
     }
 
-    case CUSTOM_SET_TX_CH1_LO_FREQ_LOW_ADDR:
-        state->set_tx_lo_low_flag = true;
-        state->pending_tx_lo_low = command.data;
-        e100_cmd_send_response(state->e100_dev, 0u);
-        break;
-
-    case CUSTOM_SET_TX_CH1_LO_FREQ_HIGH_ADDR:
-    {
-        int switch_ret = handle_tx_lo_high_write(state, command.data);
-        e100_cmd_send_response(state->e100_dev, command_status_to_response(switch_ret));
-        break;
-    }
-
     case CUSTOM_SET_TX_CH1_LO_FREQ_ADDR:
     {
         int switch_ret = set_tx_freq(state, command.data64);
-        if (switch_ret == 0)
-        {
-            (void)save_state_params(state);
-        }
-        else
+        if (switch_ret != 0)
         {
             fprintf(stderr, "set_tx_freq failed: %d, target=%llu\n",
                     switch_ret, (unsigned long long)command.data64);
@@ -1303,11 +1081,7 @@ static int handle_control(void *args)
         int switch_ret;
         state->sample_rate_dy = command.data;
         switch_ret = set_sample_rate(state, command.data);
-        if (switch_ret == 0)
-        {
-            (void)save_state_params(state);
-        }
-        else
+        if (switch_ret != 0)
         {
             fprintf(stderr, "set_sample_rate_dy failed: %d, target=%u\n", switch_ret, command.data);
         }
@@ -1349,21 +1123,21 @@ static int handle_control(void *args)
         break;
 
     case CUSTOM_SET_LVDS_IF_RST:
-        e100_rf_lvds_if_rst(state->rf);
+        e206_rf_lvds_if_rst(state->rf);
         e100_cmd_send_response(state->e100_dev, 0u);
         break;
 
     case CUSTOM_SET_RECORD_DMA_BLOCK_SIZE:
         state->record_dma_block_size = command.data;
         e100_cmd_send_response(state->e100_dev,
-                               e100_record_config_valid(state) ||
+                               e206_record_config_valid(state) ||
                                state->record_length_bytes == 0u ? 0u : 1u);
         break;
 
     case CUSTOM_SET_RECORD_LENGTH_BYTES:
         state->record_length_bytes = command.data;
         e100_cmd_send_response(state->e100_dev,
-                               e100_record_config_valid(state) ? 0u : 1u);
+                               e206_record_config_valid(state) ? 0u : 1u);
         break;
 
     case CUSTOM_SET_RECORD_START:
@@ -1371,7 +1145,7 @@ static int handle_control(void *args)
         {
             state->record_length_bytes = command.data;
         }
-        ret = e100_record_start(state);
+        ret = e206_record_start(state);
         e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
         break;
 
@@ -1380,7 +1154,7 @@ static int handle_control(void *args)
         uint32_t chunk_bytes = 0u;
         uint64_t chunk_offset = state->record_dma_offset;
 
-        ret = e100_record_dma_read_next(state, &chunk_bytes);
+        ret = e206_record_dma_read_next(state, &chunk_bytes);
         e100_cmd_send_response(state->e100_dev,
                                ret == 0 ? chunk_bytes : command_status_to_response(ret));
         if (ret == 0 && chunk_bytes != 0u)
@@ -1402,7 +1176,7 @@ static int handle_control(void *args)
         state->replay_dma_offset = 0u;
         state->replay_dma_last_bytes = 0u;
         e100_cmd_send_response(state->e100_dev,
-                               e100_replay_config_valid(state) ? 0u : 1u);
+                               e206_replay_config_valid(state) ? 0u : 1u);
         break;
 
     case CUSTOM_SET_REPLAY_START:
@@ -1410,7 +1184,7 @@ static int handle_control(void *args)
         {
             state->replay_length_bytes = command.data;
         }
-        ret = e100_replay_start(state);
+        ret = e206_replay_start(state);
         e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
         break;
 
@@ -1420,7 +1194,7 @@ static int handle_control(void *args)
         break;
 
     case CUSTOM_SET_REPLAY_DMA_WRITE_NEXT:
-        ret = e100_replay_dma_write_next(state, command.data);
+        ret = e206_replay_dma_write_next(state, command.data);
         e100_cmd_send_response(state->e100_dev,
                                ret == 0 ? command.data : command_status_to_response(ret));
         break;
@@ -1454,7 +1228,7 @@ static int handle_data(void *args)
         uint32_t chunk_bytes = 0u;
         uint64_t chunk_offset = state->record_dma_offset;
 
-        ret = e100_record_dma_read_next(state, &chunk_bytes);
+        ret = e206_record_dma_read_next(state, &chunk_bytes);
         e100_data_send_response(state->e100_dev,
                                 ret == 0 ? chunk_bytes : command_status_to_response(ret));
         if (ret == 0 && chunk_bytes != 0u)
@@ -1475,7 +1249,7 @@ static int handle_data(void *args)
         state->replay_dma_offset = 0u;
         state->replay_dma_last_bytes = 0u;
         e100_data_send_response(state->e100_dev,
-                                e100_replay_config_valid(state) ? 0u : 1u);
+                                e206_replay_config_valid(state) ? 0u : 1u);
         break;
 
     case CUSTOM_SET_REPLAY_START:
@@ -1483,7 +1257,7 @@ static int handle_data(void *args)
         {
             state->replay_length_bytes = command.data;
         }
-        ret = e100_replay_start(state);
+        ret = e206_replay_start(state);
         e100_data_send_response(state->e100_dev, command_status_to_response(ret));
         break;
 
@@ -1493,7 +1267,7 @@ static int handle_data(void *args)
         break;
 
     case CUSTOM_SET_REPLAY_DMA_WRITE_NEXT:
-        ret = e100_replay_dma_write_next(state, command.data);
+        ret = e206_replay_dma_write_next(state, command.data);
         e100_data_send_response(state->e100_dev,
                                 ret == 0 ? command.data : command_status_to_response(ret));
         break;

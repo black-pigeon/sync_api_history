@@ -20,7 +20,9 @@ public:
                  double attenuation,
                  std::size_t samples_per_packet,
                  bool timed,
-                 double start_delay_ms);
+                 double start_delay_ms,
+                 std::size_t channels,
+                 double attenuation_ch1);
     ~tx_sink_impl() override;
 
     bool start() override;
@@ -33,6 +35,7 @@ public:
     void set_sample_rate(double sample_rate) override;
     void set_center_freq(double center_freq) override;
     void set_attenuation(double attenuation) override;
+    void set_attenuation_ch1(double attenuation) override;
 
 private:
     void ensure_device();
@@ -46,6 +49,7 @@ private:
     const std::size_t d_samples_per_work;
     const bool d_timed;
     const double d_start_delay_ms;
+    const std::size_t d_channels;
 
     std::mutex d_mutex;
     device_context::sptr d_context;
@@ -53,6 +57,8 @@ private:
     double d_sample_rate;
     double d_center_freq;
     double d_attenuation;
+    double d_attenuation_ch1;
+    bool d_channel_claimed = false;
     bool d_settings_dirty = true;
     std::chrono::steady_clock::time_point d_next_settings_retry{};
     uint64_t d_timestamp = 0;

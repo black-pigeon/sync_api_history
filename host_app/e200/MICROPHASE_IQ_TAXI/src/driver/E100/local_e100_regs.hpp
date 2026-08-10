@@ -85,12 +85,12 @@ namespace e100{
  
     constexpr uint32_t CUSTOM_RB_GET_SAMPLE_CLOCK_RATE_ADDR   =  0x0007;
     constexpr uint32_t CUSTOM_RB_GET_ACTIVE_CHANNEL_ADDR      =  0x0008;
- 
+
     constexpr uint32_t CUSTOM_RB_GET_RX_CH1_LO_FREQ_LOW_ADDR  =  0x0009;
     constexpr uint32_t CUSTOM_RB_GET_RX_CH1_LO_FREQ_HIGH_ADDR =  0x000a;
     constexpr uint32_t CUSTOM_RB_GET_TX_CH1_LO_FREQ_LOW_ADDR  =  0x000b;
     constexpr uint32_t CUSTOM_RB_GET_TX_CH1_LO_FREQ_HIGH_ADDR =  0x000c;
- 
+
     constexpr uint32_t CUSTOM_RB_GET_RX_CH1_RSSI_ADDR         =  0x000d;
     constexpr uint32_t CUSTOM_RB_GET_RX_CH2_RSSI_ADDR         =  0x000e;
  
@@ -110,6 +110,8 @@ namespace e100{
     constexpr uint32_t CUSTOM_RB_GET_REPLAY_LENGTH_BYTES      =  0x001b;
     constexpr uint32_t CUSTOM_RB_GET_REPLAY_DMA_OFFSET        =  0x001c;
     constexpr uint32_t CUSTOM_RB_GET_REPLAY_DMA_LAST_BYTES    =  0x001d;
+    constexpr uint32_t CUSTOM_RB_GET_RX_CH1_LO_FREQ_ADDR      =  0x001e;
+    constexpr uint32_t CUSTOM_RB_GET_TX_CH1_LO_FREQ_ADDR      =  0x001f;
 
     constexpr uint32_t CUSTOM_SR_CORE_SPI      = 0x1100+8;
     constexpr uint32_t CUSTOM_SR_CORE_MISC     = 0x1100+16;

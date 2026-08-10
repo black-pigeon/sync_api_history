@@ -6,8 +6,11 @@
 #include "m300_xdma_ctrl.hpp"
 
 #include <cstdint>
+#include <condition_variable>
+#include <deque>
 #include <functional>
 #include <mutex>
+#include <thread>
 
 class m300_tx_streamer : public sdr::api::tx_streamer
 {
@@ -52,8 +55,13 @@ private:
                      uint32_t sample_format,
                      double timeout_sec);
     void configure_hardware_locked();
+    void start_send_worker_locked();
+    void stop_send_worker_locked();
+    void enqueue_send_buffer(sdr::core::managed_send_buffer::sptr buffer);
+    void send_worker_func();
     void fill_packet(uint8_t* packet,
-                     const void* samples,
+                     const buffs_type& buffs,
+                     size_t sample_offset,
                      size_t sample_count,
                      size_t padded_samples,
                      uint64_t timestamp,
@@ -63,17 +71,24 @@ private:
     sdr::core::xdma_zero_copy::sptr _tx_xport;
     size_t _max_packet_bytes = 0;
     size_t _max_packets_per_write = 0;
+    size_t _max_wire_samples_per_packet = 0;
     size_t _max_samples_per_packet = 0;
     size_t _max_samples_per_send = 0;
     size_t _samples_per_packet = 0;
     uint8_t _channel_enable = 0x01u;
+    size_t _channels = 1u;
     uint32_t _tx_source = kTxSourceIq;
     bool _ignore_timestamps = true;
     bool _active = false;
     bool _tx_active_callback_pending = false;
     uint16_t _sequence = 0;
     std::function<void()> _tx_active_callback;
-    std::mutex _mutex;
+    mutable std::mutex _mutex;
+    std::mutex _send_queue_mutex;
+    std::condition_variable _send_queue_condition;
+    std::deque<sdr::core::managed_send_buffer::sptr> _send_queue;
+    std::thread _send_worker;
+    bool _send_worker_stop = false;
 };
 
 #endif // SOAPY_M300_TX_STREAMER_HPP

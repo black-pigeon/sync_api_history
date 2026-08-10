@@ -26,10 +26,13 @@ PYBIND11_MODULE(iqtaxi_python, m)
              py::arg("sample_rate") = 1000000.0,
              py::arg("center_freq") = 100000000.0,
              py::arg("gain") = 10.0,
-             py::arg("samples_per_work") = 4096)
+             py::arg("samples_per_work") = 4096,
+             py::arg("channels") = 1,
+             py::arg("gain_ch1") = 10.0)
         .def("set_sample_rate", &gr::iqtaxi::rx_source::set_sample_rate)
         .def("set_center_freq", &gr::iqtaxi::rx_source::set_center_freq)
-        .def("set_gain", &gr::iqtaxi::rx_source::set_gain);
+        .def("set_gain", &gr::iqtaxi::rx_source::set_gain)
+        .def("set_gain_ch1", &gr::iqtaxi::rx_source::set_gain_ch1);
 
     py::class_<
         gr::iqtaxi::tx_sink,
@@ -43,8 +46,11 @@ PYBIND11_MODULE(iqtaxi_python, m)
              py::arg("attenuation") = 0.0,
              py::arg("samples_per_packet") = 1024,
              py::arg("timed") = false,
-             py::arg("start_delay_ms") = 0.0)
+             py::arg("start_delay_ms") = 0.0,
+             py::arg("channels") = 1,
+             py::arg("attenuation_ch1") = 0.0)
         .def("set_sample_rate", &gr::iqtaxi::tx_sink::set_sample_rate)
         .def("set_center_freq", &gr::iqtaxi::tx_sink::set_center_freq)
-        .def("set_attenuation", &gr::iqtaxi::tx_sink::set_attenuation);
+        .def("set_attenuation", &gr::iqtaxi::tx_sink::set_attenuation)
+        .def("set_attenuation_ch1", &gr::iqtaxi::tx_sink::set_attenuation_ch1);
 }

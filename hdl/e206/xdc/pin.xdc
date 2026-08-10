@@ -1,33 +1,33 @@
-set_property -dict {PACKAGE_PIN V6 IOSTANDARD LVCMOS25} [get_ports CLK_40M_DAC_nSYNC]
-set_property -dict {PACKAGE_PIN W6 IOSTANDARD LVCMOS25} [get_ports CLK_40M_DAC_SCLK]
-set_property -dict {PACKAGE_PIN V10 IOSTANDARD LVCMOS25} [get_ports CLK_40M_DAC_DIN]
+set_property -dict {PACKAGE_PIN V6  IOSTANDARD LVCMOS33} [get_ports CLK_40M_DAC_nSYNC]
+set_property -dict {PACKAGE_PIN W6  IOSTANDARD LVCMOS33} [get_ports CLK_40M_DAC_SCLK]
+set_property -dict {PACKAGE_PIN V10 IOSTANDARD LVCMOS33} [get_ports CLK_40M_DAC_DIN]
 
 
-set_property -dict {PACKAGE_PIN V11 IOSTANDARD LVCMOS25} [get_ports PPS_IN_EXT]
+set_property -dict {PACKAGE_PIN V11 IOSTANDARD LVCMOS33} [get_ports PPS_IN_EXT]
 set_property -dict {PACKAGE_PIN K17 IOSTANDARD LVCMOS25} [get_ports CLK_40MHz_FPGA]
 
 
-set_property -dict {PACKAGE_PIN C20 IOSTANDARD LVCMOS25} [get_ports {rgmii_txd[3]}]
-set_property -dict {PACKAGE_PIN D19 IOSTANDARD LVCMOS25} [get_ports {rgmii_txd[2]}]
-set_property -dict {PACKAGE_PIN D20 IOSTANDARD LVCMOS25} [get_ports {rgmii_txd[1]}]
-set_property -dict {PACKAGE_PIN F19 IOSTANDARD LVCMOS25} [get_ports {rgmii_txd[0]}]
-set_property -dict {PACKAGE_PIN E18 IOSTANDARD LVCMOS25} [get_ports {rgmii_rxd[3]}]
-set_property -dict {PACKAGE_PIN E19 IOSTANDARD LVCMOS25} [get_ports {rgmii_rxd[2]}]
-set_property -dict {PACKAGE_PIN E17 IOSTANDARD LVCMOS25} [get_ports {rgmii_rxd[1]}]
-set_property -dict {PACKAGE_PIN F16 IOSTANDARD LVCMOS25} [get_ports {rgmii_rxd[0]}]
+set_property -dict {PACKAGE_PIN H17 IOSTANDARD LVCMOS25} [get_ports {rgmii_txd[3]}]
+set_property -dict {PACKAGE_PIN L17 IOSTANDARD LVCMOS25} [get_ports {rgmii_txd[2]}]
+set_property -dict {PACKAGE_PIN G18 IOSTANDARD LVCMOS25} [get_ports {rgmii_txd[1]}]
+set_property -dict {PACKAGE_PIN G17 IOSTANDARD LVCMOS25} [get_ports {rgmii_txd[0]}]
+set_property -dict {PACKAGE_PIN G15 IOSTANDARD LVCMOS25} [get_ports {rgmii_rxd[3]}]
+set_property -dict {PACKAGE_PIN H15 IOSTANDARD LVCMOS25} [get_ports {rgmii_rxd[2]}]
+set_property -dict {PACKAGE_PIN M15 IOSTANDARD LVCMOS25} [get_ports {rgmii_rxd[1]}]
+set_property -dict {PACKAGE_PIN M14 IOSTANDARD LVCMOS25} [get_ports {rgmii_rxd[0]}]
 
-set_property -dict {PACKAGE_PIN F20 IOSTANDARD LVCMOS25} [get_ports rgmii_tx_ctl]
-set_property -dict {PACKAGE_PIN D18 IOSTANDARD LVCMOS25} [get_ports rgmii_txc]
-set_property -dict {PACKAGE_PIN G17 IOSTANDARD LVCMOS25} [get_ports rgmii_rx_ctl]
+set_property -dict {PACKAGE_PIN D19 IOSTANDARD LVCMOS25} [get_ports rgmii_tx_ctl]
+set_property -dict {PACKAGE_PIN L16 IOSTANDARD LVCMOS25} [get_ports rgmii_txc]
+set_property -dict {PACKAGE_PIN D20 IOSTANDARD LVCMOS25} [get_ports rgmii_rx_ctl]
 set_property -dict {PACKAGE_PIN H16 IOSTANDARD LVCMOS25} [get_ports rgmii_rxc]
-set_property -dict {PACKAGE_PIN B19 IOSTANDARD LVCMOS25} [get_ports eth_phy_rst_n]
-set_property -dict {PACKAGE_PIN A20 IOSTANDARD LVCMOS25} [get_ports mdio]
-set_property -dict {PACKAGE_PIN B20 IOSTANDARD LVCMOS25} [get_ports mdc]
+set_property -dict {PACKAGE_PIN Y12 IOSTANDARD LVCMOS33} [get_ports eth_phy_rst_n]
+set_property -dict {PACKAGE_PIN F17 IOSTANDARD LVCMOS25} [get_ports mdio]
+set_property -dict {PACKAGE_PIN F16 IOSTANDARD LVCMOS25} [get_ports mdc]
 
 
 
 
-set_property -dict {PACKAGE_PIN G15 IOSTANDARD LVCMOS25} [get_ports tx_amp_en1]
+# set_property -dict {PACKAGE_PIN G15 IOSTANDARD LVCMOS25} [get_ports tx_amp_en1]
 set_property -dict {PACKAGE_PIN J18 IOSTANDARD LVCMOS25} [get_ports CLKIN_10MHz]
 set_property -dict {PACKAGE_PIN M20 IOSTANDARD LVCMOS25} [get_ports CLKIN_10MHz_REQ]
 

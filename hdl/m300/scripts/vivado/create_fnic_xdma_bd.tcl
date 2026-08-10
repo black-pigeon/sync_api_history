@@ -480,6 +480,10 @@ proc create_root_design { parentCell } {
   set dac_valid [ create_bd_port -dir O dac_valid ]
   set init_calib_complete [ create_bd_port -dir O init_calib_complete ]
   set pcie_rst_n [ create_bd_port -dir I -type rst pcie_rst_n ]
+  set power_cfg_reset [ create_bd_port -dir I -type rst power_cfg_reset ]
+  set_property -dict [ list \
+   CONFIG.POLARITY {ACTIVE_HIGH} \
+ ] $power_cfg_reset
   set rx_clk_in_n [ create_bd_port -dir I rx_clk_in_n ]
   set rx_clk_in_p [ create_bd_port -dir I rx_clk_in_p ]
   set rx_data_in_n [ create_bd_port -dir I -from 5 -to 0 rx_data_in_n ]
@@ -503,14 +507,6 @@ proc create_root_design { parentCell } {
    CONFIG.FREQ_HZ {125000000} \
  ] $xdma_bus_clk
   set xdma_bus_rst_n [ create_bd_port -dir O -type rst xdma_bus_rst_n ]
-
-  # LP8758 power-sequence interlock.  system_top holds this active until the
-  # PMIC register programming has completed.  clk_wiz_0/locked, rather than
-  # the raw PMIC-done signal, releases MIG below.
-  set power_cfg_reset [ create_bd_port -dir I -type rst power_cfg_reset ]
-  set_property -dict [ list \
-   CONFIG.POLARITY {ACTIVE_HIGH} \
- ] $power_cfg_reset
 
   # Create instance: axi_ad9361_0, and set properties
   set axi_ad9361_0 [ create_bd_cell -type ip -vlnv analog.com:user:axi_ad9361:1.0 axi_ad9361_0 ]
@@ -635,7 +631,6 @@ proc create_root_design { parentCell } {
   connect_bd_net -net axi_ad9361_0_tx_frame_out_n [get_bd_ports tx_frame_out_n] [get_bd_pins axi_ad9361_0/tx_frame_out_n]
   connect_bd_net -net axi_ad9361_0_tx_frame_out_p [get_bd_ports tx_frame_out_p] [get_bd_pins axi_ad9361_0/tx_frame_out_p]
   connect_bd_net -net clk_in1_0_1 [get_bd_ports clk_50m] [get_bd_pins clk_wiz_0/clk_in1]
-  connect_bd_net -net power_cfg_reset_0_1 [get_bd_ports power_cfg_reset] [get_bd_pins clk_wiz_0/reset]
   connect_bd_net -net clk_wiz_0_clk_out1 [get_bd_pins axi_ad9361_0/delay_clk] [get_bd_pins clk_wiz_0/clk_out1]
   connect_bd_net -net clk_wiz_0_clk_out2 [get_bd_pins clk_wiz_0/clk_out2] [get_bd_pins mig_7series_0/sys_clk_i]
   connect_bd_net -net clk_wiz_0_locked [get_bd_pins clk_wiz_0/locked] [get_bd_pins mig_7series_0/aresetn] [get_bd_pins mig_7series_0/sys_rst]
@@ -645,6 +640,7 @@ proc create_root_design { parentCell } {
   connect_bd_net -net dac_data_q1_0_1 [get_bd_ports dac_data_q1] [get_bd_pins axi_ad9361_0/dac_data_q1]
   connect_bd_net -net mig_7series_0_init_calib_complete [get_bd_ports init_calib_complete] [get_bd_pins mig_7series_0/init_calib_complete] [get_bd_pins smartconnect_0/aresetn]
   connect_bd_net -net mig_7series_0_ui_clk [get_bd_ports ui_clk] [get_bd_pins mig_7series_0/ui_clk] [get_bd_pins smartconnect_0/aclk]
+  connect_bd_net -net power_cfg_reset_0_1 [get_bd_ports power_cfg_reset] [get_bd_pins clk_wiz_0/reset]
   connect_bd_net -net rx_clk_in_n_0_1 [get_bd_ports rx_clk_in_n] [get_bd_pins axi_ad9361_0/rx_clk_in_n]
   connect_bd_net -net rx_clk_in_p_0_1 [get_bd_ports rx_clk_in_p] [get_bd_pins axi_ad9361_0/rx_clk_in_p]
   connect_bd_net -net rx_data_in_n_0_1 [get_bd_ports rx_data_in_n] [get_bd_pins axi_ad9361_0/rx_data_in_n]
@@ -677,3 +673,5 @@ proc create_root_design { parentCell } {
 ##################################################################
 
 create_root_design ""
+
+

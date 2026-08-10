@@ -9,6 +9,13 @@ using namespace sdr::driver;
 namespace {
 constexpr uint16_t kAd9361RegProductId = 0x037u;
 constexpr uint32_t kMaxGpioNumber = 31u;
+
+size_t channel_index(size_t channel)
+{
+    // Keep the driver's established convention: channel 2 selects the
+    // second AD9361 chain; channel 0 or 1 selects the first chain.
+    return channel == 2u ? 1u : 0u;
+}
 }
 
 m300_rf_ctrl::m300_rf_ctrl(const m300_xdma_ctrl::sptr& ctrl)
@@ -183,24 +190,24 @@ uint64_t m300_rf_ctrl::get_tx_freq(size_t channel) const
 
 void m300_rf_ctrl::set_rx_gain(uint32_t gain_db, size_t channel)
 {
-    (void)channel;
+    const size_t index = channel_index(channel);
     std::lock_guard<std::mutex> lock(_mutex);
     if (_ad9361) {
         _ad9361->set_rx_gain(gain_db, channel);
         _no_os_driver_attached = _ad9361->initialized();
     }
-    _rx_gain = gain_db;
+    _rx_gain[index] = gain_db;
 }
 
 void m300_rf_ctrl::set_tx_atten(uint32_t atten_db, size_t channel)
 {
-    (void)channel;
+    const size_t index = channel_index(channel);
     std::lock_guard<std::mutex> lock(_mutex);
     if (_ad9361) {
         _ad9361->set_tx_atten(atten_db, channel);
         _no_os_driver_attached = _ad9361->initialized();
     }
-    _tx_atten = atten_db;
+    _tx_atten[index] = atten_db;
 }
 
 void m300_rf_ctrl::reapply_tx_attenuation()
@@ -214,16 +221,16 @@ void m300_rf_ctrl::reapply_tx_attenuation()
 
 uint32_t m300_rf_ctrl::get_rx_gain(size_t channel) const
 {
-    (void)channel;
+    const size_t index = channel_index(channel);
     std::lock_guard<std::mutex> lock(_mutex);
-    return _rx_gain;
+    return _rx_gain[index];
 }
 
 uint32_t m300_rf_ctrl::get_tx_atten(size_t channel) const
 {
-    (void)channel;
+    const size_t index = channel_index(channel);
     std::lock_guard<std::mutex> lock(_mutex);
-    return _tx_atten;
+    return _tx_atten[index];
 }
 
 bool m300_rf_ctrl::no_os_driver_attached() const

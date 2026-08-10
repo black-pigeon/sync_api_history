@@ -1,0 +1,104 @@
+/*
+ * spi_rw.h
+ *
+ *  Created on: 2024年11月5日
+ *      Author: jcc
+ */
+
+//#ifndef SRC_SPI_RW_H_
+//#define SRC_SPI_RW_H_
+//#include "no_os_spi.h"
+//#include "no_os_axi_io.h"
+//#include "xparameters.h"
+//
+//#define AXI_REGISTER_CTRL_BASE 			XPAR_AXI_REGISTER_CTRL_0_S00_AXI_BASEADDR
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG0_OFFSET 0
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG1_OFFSET 4
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG2_OFFSET 8
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG3_OFFSET 12
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG4_OFFSET 16
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG5_OFFSET 20
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG6_OFFSET 24
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG7_OFFSET 28
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG8_OFFSET 32
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG9_OFFSET 36
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG10_OFFSET 40
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG11_OFFSET 44
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG12_OFFSET 48
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG13_OFFSET 52
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG14_OFFSET 56
+//#define AXI_REGISTER_CTRL_S00_AXI_SLV_REG15_OFFSET 60
+//
+//
+//
+//struct no_os_spi_desc 	*spi;
+//
+//int gc080x_spi_init();
+//
+//int fpga_read_reg(uint32_t reg);
+//int fpga_write_reg(uint32_t reg, uint32_t val);
+//int spi_read_reg(uint32_t reg);
+//int spi_write_reg(uint32_t reg, uint32_t val);
+
+
+
+//#endif /* SRC_SPI_RW_H_ */
+
+
+
+#ifndef SPI_RW_H
+#define SPI_RW_H
+
+#include <linux/ioctl.h>
+#include "linux/spi/spidev.h"
+#include "unistd.h"
+#include "stdint.h"
+
+// #define SPI_NAME "/dev/spidev0.0"
+#define SPI_NAME "/dev/spidev0.0"
+
+#define AXI_GC080X_CTRL_BASE 			(0x43C00000)
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG0_OFFSET 0
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG1_OFFSET 4
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG2_OFFSET 8
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG3_OFFSET 12
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG4_OFFSET 16
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG5_OFFSET 20
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG6_OFFSET 24
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG7_OFFSET 28
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG8_OFFSET 32
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG9_OFFSET 36
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG10_OFFSET 40
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG11_OFFSET 44
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG12_OFFSET 48
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG13_OFFSET 52
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG14_OFFSET 56
+#define AXI_GC080X_CTRL_S00_AXI_SLV_REG15_OFFSET 60
+
+
+
+
+#define REG_CAT_RESET_B 		AXI_GC080X_CTRL_S00_AXI_SLV_REG0_OFFSET
+#define REG_SPI_TIMING_CTRL		AXI_GC080X_CTRL_S00_AXI_SLV_REG1_OFFSET
+#define REG_PRBS_CHECK_START	AXI_GC080X_CTRL_S00_AXI_SLV_REG2_OFFSET
+#define REG_CH1_PRBS_CHECKER	AXI_GC080X_CTRL_S00_AXI_SLV_REG3_OFFSET
+#define REG_CH2_PRBS_CHECKER	AXI_GC080X_CTRL_S00_AXI_SLV_REG4_OFFSET
+#define REG_TX_DATA_SEL			AXI_GC080X_CTRL_S00_AXI_SLV_REG5_OFFSET
+#define REG_IDELAY_VALUE		AXI_GC080X_CTRL_S00_AXI_SLV_REG6_OFFSET
+#define REG_GC080X_INIT_DONE    AXI_GC080X_CTRL_S00_AXI_SLV_REG7_OFFSET
+#define REG_TX_RST              AXI_GC080X_CTRL_S00_AXI_SLV_REG8_OFFSET
+
+int gc080x_spi_init();
+void gc080x_spi_exit();
+int fpga_read_reg(uint32_t reg);
+int fpga_write_reg(uint32_t reg,uint32_t val);
+int spi_read_reg(uint32_t reg);
+int spi_write_reg(uint32_t reg,uint32_t val);
+
+
+
+
+
+
+
+#endif
