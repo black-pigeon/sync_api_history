@@ -67,6 +67,42 @@ gnuradio-companion src/gnuradio/e206_test.grc
 python3 src/gnuradio/e206_test.py
 ```
 
+## E200 VCXO / PLL 控制接口
+
+E200 的 `E200Impl` 提供与 E206 一致的 VCXO 控制 API：
+
+```cpp
+#include "src/driver/E200/e200_impl.hpp"
+
+E200Impl device("192.168.1.10");
+
+// 选择 PPS 自动锁定。
+device.set_vcxo_reference_source(E200Impl::VcxoReferenceSource::pps);
+
+// 或选择外部 10 MHz 自动锁定。
+device.set_vcxo_reference_source(E200Impl::VcxoReferenceSource::external_10mhz);
+
+// 手动控制 LTC2630：先写入 16-bit DAC 值，再进入手动模式。
+device.set_vcxo_manual_dac(42580u);
+device.set_vcxo_reference_source(E200Impl::VcxoReferenceSource::manual_dac);
+
+const E200Impl::VcxoStatus status = device.get_vcxo_status();
+```
+
+`VcxoStatus` 包含：
+
+- `locked`：外部参考闭环已锁定；手动 DAC 模式下固定为 false
+- `reference_valid`：当前外部参考有效
+- `reference_is_10mhz`：检测到 10 MHz 参考
+- `reference_is_pps`：检测到 PPS
+- `selected_source`：当前为 PPS、10 MHz 或手动 DAC
+- `dac_value`：LTC2630 当前 16-bit DAC 值
+- `raw`：下位机返回的原始 32-bit 状态字
+
+三个上位机调用对应的下位机命令分别为 `0x003d`、`0x003e` 和读回选择器
+`0x0020`。选择 10 MHz 模式后，FPGA 会拉高 E200 的 `CLKIN_10MHz_REQ`
+输出；切换到 PPS 或手动模式后该输出拉低。
+
 ## 数据格式
 
 这些示例默认使用 `cs16` IQ 文件格式：

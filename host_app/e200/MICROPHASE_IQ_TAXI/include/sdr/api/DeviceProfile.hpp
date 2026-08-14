@@ -57,7 +57,8 @@ inline const DeviceProfile& e206_udp_profile()
         "MP2021",
         {70e6, 6e9, 1.0},
         {70e6, 6e9, 1.0},
-        {0.0, 41.0, 1.0},
+        // E206 uses the GC080x full RX gain-table index (0..42), not dB.
+        {0.0, 42.0, 1.0},
         {0.0, 50.0, 1.0},
     };
     return profile;

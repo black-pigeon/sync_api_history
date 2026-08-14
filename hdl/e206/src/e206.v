@@ -36,7 +36,7 @@ module e206(
     inout wire              FIXED_IO_ps_porb,
     inout wire              FIXED_IO_ps_srstb,
 
-    // AD936x - SPI Interface:
+    // GC080x source-synchronous LVDS interface
     input wire              rx_clk_in_p,
     input wire              rx_clk_in_n,
     input wire              rx_frame_in_p,
@@ -64,18 +64,17 @@ module e206(
     output wire             spi_mosi,
     input wire              spi_miso,
 
-    // AD936x - Always on 40MHz clock:
-    input  wire	 			CLK_40MHz_FPGA  ,
+    // GC080x 30.72 MHz VCTCXO reference clock
+    input  wire             GC080X_REFCLK_FPGA,
 
     // PPS or 10 MHz 
     input  wire             PPS_IN_EXT      ,
     input  wire             CLKIN_10MHz     ,
-    input  wire             CLKIN_10MHz_REQ ,
 
-    // Clock disciplining / AD5662 controls
-    output wire             CLK_40M_DAC_nSYNC,
-    output wire             CLK_40M_DAC_SCLK ,
-    output wire             CLK_40M_DAC_DIN ,
+    // GC080x reference-clock disciplining / TPC116S1 controls
+    output wire             GC080X_REFCLK_DAC_nSYNC,
+    output wire             GC080X_REFCLK_DAC_SCLK,
+    output wire             GC080X_REFCLK_DAC_DIN,
 
     // RF Hardware Control
     // output wire             tx_amp_en1      ,
@@ -257,6 +256,28 @@ module e206(
     wire [3:0]      axi_mp2021_wstrb        ;
     wire [0:0]      axi_mp2021_wvalid       ;
     wire            clk200                  ;
+    wire            gc080x_ext_ref          ;
+    wire            gc080x_ref_pll_locked   ;
+    wire            gc080x_ref_valid        ;
+    wire            gc080x_ref_is_10mhz     ;
+    wire            gc080x_ref_is_pps       ;
+    wire [15:0]     gc080x_ref_dac_value    ;
+    wire [1:0]      gc080x_pll_ref_select_axi;
+    wire [15:0]     gc080x_pll_manual_dac_axi;
+    (* ASYNC_REG = "TRUE" *) reg  [1:0]  gc080x_pll_ref_select_clk200;
+    (* ASYNC_REG = "TRUE" *) reg  [1:0]  gc080x_pll_ref_select_meta;
+    (* ASYNC_REG = "TRUE" *) reg  [15:0] gc080x_pll_manual_dac_clk200;
+    (* ASYNC_REG = "TRUE" *) reg  [15:0] gc080x_pll_manual_dac_meta;
+    (* ASYNC_REG = "TRUE" *) reg         gc080x_ref_pll_locked_meta;
+    (* ASYNC_REG = "TRUE" *) reg         gc080x_ref_pll_locked_eth;
+    (* ASYNC_REG = "TRUE" *) reg         gc080x_ref_valid_meta;
+    (* ASYNC_REG = "TRUE" *) reg         gc080x_ref_valid_eth;
+    (* ASYNC_REG = "TRUE" *) reg         gc080x_ref_is_10mhz_meta;
+    (* ASYNC_REG = "TRUE" *) reg         gc080x_ref_is_10mhz_eth;
+    (* ASYNC_REG = "TRUE" *) reg         gc080x_ref_is_pps_meta;
+    (* ASYNC_REG = "TRUE" *) reg         gc080x_ref_is_pps_eth;
+    (* ASYNC_REG = "TRUE" *) reg  [15:0] gc080x_ref_dac_value_meta;
+    (* ASYNC_REG = "TRUE" *) reg  [15:0] gc080x_ref_dac_value_eth;
 
     wire [3:0]      m_axi_vfifo_us5_awid    ;
     wire [31:0]     m_axi_vfifo_us5_awaddr  ;
@@ -608,8 +629,6 @@ module e206(
     wire    [63:0]  gpio_o;
     wire    [63:0]  gpio_t;
 
-    wire        ad9361_clk;
-    wire        ad9361_rst;
     wire [15:0] adc_data_i0;
     wire [15:0] adc_data_i1;
     wire [15:0] adc_data_q0;
@@ -668,6 +687,77 @@ module e206(
     assign tx_ext_i = tx_dac0_i;
     assign tx_ext_q = tx_dac0_q;
 
+    /* Discipline the 30.72 MHz GC080x VCTCXO from the PS-selected external
+     * reference. With no valid external reference the loop keeps the
+     * TPC116S1 at its midscale default. */
+    // First synchronize AXI control into clk200; gc080x_ref_pll performs the
+    // final CDC into its VCTCXO-derived 153.6 MHz loop domain.
+    // Invalid source codes are treated as manual mode inside the PLL.
+    assign gc080x_ext_ref = (gc080x_pll_ref_select_clk200 == 2'd1) ?
+                            CLKIN_10MHz : PPS_IN_EXT;
+
+    always @(posedge clk200) begin
+        if (bus_rst) begin
+            gc080x_pll_ref_select_meta <= 2'd0;
+            gc080x_pll_ref_select_clk200 <= 2'd0;
+            gc080x_pll_manual_dac_meta <= 16'h8000;
+            gc080x_pll_manual_dac_clk200 <= 16'h8000;
+        end else begin
+            gc080x_pll_ref_select_meta <= gc080x_pll_ref_select_axi;
+            gc080x_pll_ref_select_clk200 <= gc080x_pll_ref_select_meta;
+            gc080x_pll_manual_dac_meta <= gc080x_pll_manual_dac_axi;
+            gc080x_pll_manual_dac_clk200 <= gc080x_pll_manual_dac_meta;
+        end
+    end
+
+    // Return PLL status to the AXI/PS clock domain through two-stage
+    // synchronizers. The DAC bus is sampled only for software status display.
+    always @(posedge eth_clk) begin
+        if (bus_rst) begin
+            gc080x_ref_pll_locked_meta <= 1'b0;
+            gc080x_ref_pll_locked_eth <= 1'b0;
+            gc080x_ref_valid_meta <= 1'b0;
+            gc080x_ref_valid_eth <= 1'b0;
+            gc080x_ref_is_10mhz_meta <= 1'b0;
+            gc080x_ref_is_10mhz_eth <= 1'b0;
+            gc080x_ref_is_pps_meta <= 1'b0;
+            gc080x_ref_is_pps_eth <= 1'b0;
+            gc080x_ref_dac_value_meta <= 16'h8000;
+            gc080x_ref_dac_value_eth <= 16'h8000;
+        end else begin
+            gc080x_ref_pll_locked_meta <= gc080x_ref_pll_locked;
+            gc080x_ref_pll_locked_eth <= gc080x_ref_pll_locked_meta;
+            gc080x_ref_valid_meta <= gc080x_ref_valid;
+            gc080x_ref_valid_eth <= gc080x_ref_valid_meta;
+            gc080x_ref_is_10mhz_meta <= gc080x_ref_is_10mhz;
+            gc080x_ref_is_10mhz_eth <= gc080x_ref_is_10mhz_meta;
+            gc080x_ref_is_pps_meta <= gc080x_ref_is_pps;
+            gc080x_ref_is_pps_eth <= gc080x_ref_is_pps_meta;
+            gc080x_ref_dac_value_meta <= gc080x_ref_dac_value;
+            gc080x_ref_dac_value_eth <= gc080x_ref_dac_value_meta;
+        end
+    end
+
+    gc080x_ref_pll #(
+        .DEVICE                             ( "TPC116S1"               ),
+        .REF_CLK_FREQ_HZ                    ( 30_720_000               )
+    ) u_gc080x_ref_pll (
+        .reset                              ( bus_rst                  ),
+        .refclk                             ( GC080X_REFCLK_FPGA       ),
+        .ref_x                              ( gc080x_ext_ref           ),
+        .ref_select                         ( gc080x_pll_ref_select_clk200 ),
+        .dac_manual                         ( gc080x_pll_manual_dac_clk200 ),
+        .locked                             ( gc080x_ref_pll_locked    ),
+        .ref_valid                          ( gc080x_ref_valid          ),
+        .ref_is_10mhz                       ( gc080x_ref_is_10mhz       ),
+        .ref_is_pps                         ( gc080x_ref_is_pps          ),
+        .dac_stable                         ( gc080x_ref_dac_value     ),
+        .dac_dflt                           ( 16'h8000                 ),
+        .sclk                               ( GC080X_REFCLK_DAC_SCLK   ),
+        .mosi                               ( GC080X_REFCLK_DAC_DIN    ),
+        .sync_n                             ( GC080X_REFCLK_DAC_nSYNC  )
+    );
+
 
     axi_center_control u_axi_center_control_v1 (
         .get_current_vita_time              (get_current_vita_time     ),
@@ -713,6 +803,13 @@ module e206(
         .capture_start                      (capture_start             ),
         .dma_is_ready                       (dma_is_ready              ),
         .transfered_len_samp                (transfered_len_samp       ),
+        .pll_ref_select                     (gc080x_pll_ref_select_axi ),
+        .pll_manual_dac                     (gc080x_pll_manual_dac_axi ),
+        .pll_locked                         (gc080x_ref_pll_locked_eth ),
+        .pll_ref_valid                      (gc080x_ref_valid_eth       ),
+        .pll_ref_is_10mhz                   (gc080x_ref_is_10mhz_eth    ),
+        .pll_ref_is_pps                     (gc080x_ref_is_pps_eth      ),
+        .pll_dac_value                      (gc080x_ref_dac_value_eth   ),
         .S_AXI_ACLK                         (eth_clk                   ),
         .S_AXI_ARESETN                      (eth_rx_rst_n             ),
         .S_AXI_AWADDR                       (axi_sdr_ctrl_awaddr[8:0]),

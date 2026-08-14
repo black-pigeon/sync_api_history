@@ -255,6 +255,119 @@ netstat -ltn 2>/dev/null | grep 49312
 cat /var/log/e206_v25_server.log
 ```
 
+### GC080x 参考时钟 PLL 和 TPC116S1 DAC 控制
+
+E206 使用 30.72 MHz VCTCXO 为 GC080x 提供参考时钟，并通过 TPC116S1
+DAC 调整 VCTCXO 控制电压。FPGA 支持以下三种控制源：
+
+闭环计数时钟不再使用独立的 PS 200 MHz FCLK。30.72 MHz VCTCXO 先经
+FPGA `PLLE2_ADV` 产生 153.6 MHz 环路时钟，外部参考检测、R/N 分频、
+误差计算和 DAC SPI 都在这个时钟域运行。因此 DAC 对 VCTCXO 的调整会
+直接反映到测量结果中，形成真正的频率闭环；PS 时钟只负责寄存器控制和
+跨时钟域同步。
+
+| 控制源 | 值 | 行为 |
+|---|---:|---|
+| PPS | `0` | 使用外部 PPS 闭环校准，锁定状态有效 |
+| 10 MHz | `1` | 使用外部 10 MHz 闭环校准，锁定状态有效 |
+| 手动 DAC | `2` | 关闭外部参考闭环，直接使用用户设置的 16 位 DAC 值 |
+
+系统启动时 `e206_v25_server` 默认选择 PPS 外部参考，并把手动 DAC
+预设值设置为 `0x8000`。建议在 `/var/run/e206-v25-server.ready` 出现后
+再由上位机改变配置，避免启动默认配置覆盖提前写入的值。
+
+#### 上位机 UDP 控制接口
+
+上位机使用现有 IQTaxi 控制协议，相关命令定义在
+`board/e206/init_gc080x_e206/include/e100_manager.h`：
+
+| 操作 | 命令/读回地址 | 数据 |
+|---|---:|---|
+| 选择参考源 | `0x003D` | `0=PPS`、`1=10 MHz`、`2=手动 DAC` |
+| 设置手动 DAC | `0x003E` | `0x0000`～`0xFFFF` |
+| 获取 PLL/DAC 状态 | 读回地址 `0x0020` | 返回下面定义的 32 位状态字 |
+
+状态读取仍遵循 IQTaxi 通用读回流程：发送地址 `0xFFFF`
+（`CUSTOM_SET_RB_ADDR`），并将其数据字段设置为 `0x0020`
+（`CUSTOM_RB_GET_VCXO_STATUS`）。
+
+手动模式推荐按以下顺序操作：
+
+1. 使用 `0x003E` 写入目标 DAC 值。
+2. 使用 `0x003D` 写入 `2`，切换到手动 DAC 模式。
+3. 读取 `0x0020`，确认状态字 `[31:16]` 已等于目标 DAC 值。
+
+切换回外部参考时，先使用 `0x003D` 写入 `0`（PPS）或 `1`
+（10 MHz），然后轮询状态。`REF_VALID=1` 只表示所选外部参考的频率
+有效；只有 `LOCKED=1` 才表示闭环已经满足锁定判据。PPS 的检测和锁定
+以秒为测量周期，因此通常明显慢于 10 MHz。
+
+手动模式不运行外部参考闭环，所以 `REF_VALID` 和 `LOCKED` 始终为 `0`，
+这不是故障。
+
+#### PS 侧 AXI 寄存器
+
+PS 也可以直接访问 `axi_center_control`，基地址为 `0x43C20000`：
+
+| 偏移 | 绝对地址 | 访问 | 含义 |
+|---:|---:|---|---|
+| `0xD4` | `0x43C200D4` | 读写 | 模式：`0=外部参考闭环`，`1=手动 DAC` |
+| `0xD8` | `0x43C200D8` | 读写 | 手动 DAC，低 16 位有效 |
+| `0xDC` | `0x43C200DC` | 读写 | 外部参考：`0=PPS`，`1=10 MHz` |
+| `0xE4` | `0x43C200E4` | 只读 | PLL/DAC 状态字 |
+
+例如，在板端直接选择 10 MHz 并读取状态：
+
+```sh
+# 先选择 10 MHz，再启用外部参考闭环
+devmem 0x43C200DC 32 1
+devmem 0x43C200D4 32 0
+
+# 轮询状态
+devmem 0x43C200E4 32
+```
+
+手动设置 DAC 为 `0x8000`：
+
+```sh
+# 先写 DAC，再进入手动模式
+devmem 0x43C200D8 32 0x8000
+devmem 0x43C200D4 32 1
+devmem 0x43C200E4 32
+```
+
+#### 状态字定义
+
+`0xE4` AXI 状态寄存器和 UDP 读回地址 `0x0020` 返回相同的 32 位内容：
+
+| 位 | 名称 | 含义 |
+|---:|---|---|
+| `[31:16]` | `DAC_VALUE` | 当前实际送往 TPC116S1 的 DAC 值 |
+| `[5:4]` | `SOURCE` | `0=PPS`、`1=10 MHz`、`2=手动 DAC` |
+| `3` | `REF_PPS` | 已检测到有效 PPS |
+| `2` | `REF_10MHZ` | 已检测到有效 10 MHz |
+| `1` | `REF_VALID` | 当前所选外部参考有效 |
+| `0` | `LOCKED` | 外部参考闭环已经锁定 |
+
+C 程序可以使用 `axi_sdr_ctrl.h` 中的现有接口：
+
+```c
+axi_sdr_ctrl_set_vcxo_dac_user_value(&sdr_ctrl, 0x8000u);
+axi_sdr_ctrl_set_vcxo_dac_mode(&sdr_ctrl, VCXO_DAC_MODE_MANUAL);
+
+uint32_t status = axi_sdr_ctrl_get_vcxo_dac_status(&sdr_ctrl);
+uint32_t locked = (status & VCXO_DAC_STATUS_LOCKED) != 0u;
+uint32_t dac = (status & VCXO_DAC_STATUS_VALUE_MASK) >>
+               VCXO_DAC_STATUS_VALUE_SHIFT;
+```
+
+FPGA 重新生成前应先通过工程脚本刷新 Vivado 工程，确保使用
+`gc080x_ref_pll.v` 和 `TPC116S1_spi.v`：
+
+```sh
+hdl/e206/scripts/recreate_vivado_project.sh
+```
+
 ## 9. 固件在线更新
 
 板端 TCP 服务端口：

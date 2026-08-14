@@ -51,6 +51,30 @@ hdl/e206/vivado/project/e206/e206.xpr
 
 The Vivado project name is `e206`; the top module is `e206`.
 
+## GC080x Reference PLL And TPC116S1 DAC
+
+The E206 30.72 MHz reference disciplining path is implemented by:
+
+- `src/top/gc080x_ref_pll.v`: PPS/10 MHz feedback loop, manual DAC mode,
+  reference validation, and lock status.
+- `lib/external/lib/control/TPC116S1_spi.v`: 16-bit TPC116S1 SPI writer.
+- `lib/axi_center_control/axi_center_control_v1_0_S00_AXI.v`: PS-visible
+  control and status registers.
+- `src/e206.v`: external-reference mux and control/status clock-domain
+  synchronization.
+
+The source selection encoding is `0=PPS`, `1=10 MHz`, and `2=manual DAC`.
+Manual mode bypasses the feedback loop, so reference-valid and lock status are
+intentionally deasserted. Detailed AXI addresses, IQTaxi UDP commands, status
+bits, and board-side examples are documented in
+[`board/e206/README.md`](../../board/e206/README.md#gc080x-参考时钟-pll-和-tpc116s1-dac-控制).
+
+The feedback loop does not use the unrelated 200 MHz PS FCLK as its frequency
+measurement clock. A `PLLE2_ADV` derives 153.6 MHz from the 30.72 MHz VCTCXO;
+reference detection, the R/N dividers, error calculation, DAC SPI, and the ILA
+all run in that VCTCXO-derived domain. The PS clock is used only for control and
+status CDC.
+
 ## Build And Export Artifacts
 
 ```sh

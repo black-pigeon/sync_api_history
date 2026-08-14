@@ -149,6 +149,7 @@ volatile sig_atomic_t keep_running = 1;
 static void mark_server_ready(void)
 {
     int fd = open(E206_READY_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    ssize_t written;
 
     if (fd < 0)
     {
@@ -156,7 +157,14 @@ static void mark_server_ready(void)
         return;
     }
 
-    (void)write(fd, "ready\n", 6);
+    written = write(fd, "ready\n", 6);
+    if (written != 6)
+    {
+        perror("write ready file");
+        close(fd);
+        unlink(E206_READY_FILE);
+        return;
+    }
     close(fd);
 }
 
@@ -284,12 +292,42 @@ static void apply_fpga_static_defaults(axi_sdr_ctrl *sdr_ctrl)
     axi_sdr_ctrl_set_dma_mode(sdr_ctrl, 0u);
     axi_sdr_ctrl_configure_lmx2594_lo(sdr_ctrl, 10000, 1, 0, 1);
     printf("FPGA DNA = 0x%016llX\r\n", (unsigned long long)dna);
-    axi_sdr_ctrl_set_vcxo_dac_mode(sdr_ctrl, 0);
-    axi_sdr_ctrl_set_vcxo_dac_user_value(sdr_ctrl, 16383);
-    axi_sdr_ctrl_set_vcxo_dac_ref_sel(sdr_ctrl, 0);
+    axi_sdr_ctrl_set_vcxo_dac_mode(sdr_ctrl, VCXO_DAC_MODE_EXTERNAL_REF);
+    axi_sdr_ctrl_set_vcxo_dac_user_value(sdr_ctrl, 0x8000u);
+    axi_sdr_ctrl_set_vcxo_dac_ref_sel(sdr_ctrl, VCXO_DAC_REF_PPS);
 
     axi_sdr_ctrl_set_rx_mode_exit(sdr_ctrl, 1u);
     axi_sdr_ctrl_poke(sdr_ctrl, SET_RX_MODE_STROBE, 1u);
+}
+
+static int set_vcxo_reference_source(axi_sdr_ctrl *sdr_ctrl, uint32_t source)
+{
+    switch (source)
+    {
+    case VCXO_DAC_SOURCE_PPS:
+        axi_sdr_ctrl_set_vcxo_dac_ref_sel(sdr_ctrl, VCXO_DAC_REF_PPS);
+        axi_sdr_ctrl_set_vcxo_dac_mode(sdr_ctrl, VCXO_DAC_MODE_EXTERNAL_REF);
+        return 0;
+    case VCXO_DAC_SOURCE_10MHZ:
+        axi_sdr_ctrl_set_vcxo_dac_ref_sel(sdr_ctrl, VCXO_DAC_REF_10MHZ);
+        axi_sdr_ctrl_set_vcxo_dac_mode(sdr_ctrl, VCXO_DAC_MODE_EXTERNAL_REF);
+        return 0;
+    case VCXO_DAC_SOURCE_MANUAL:
+        axi_sdr_ctrl_set_vcxo_dac_mode(sdr_ctrl, VCXO_DAC_MODE_MANUAL);
+        return 0;
+    default:
+        return -EINVAL;
+    }
+}
+
+static int set_vcxo_manual_dac(axi_sdr_ctrl *sdr_ctrl, uint32_t value)
+{
+    if (value > 0xFFFFu)
+    {
+        return -ERANGE;
+    }
+
+    return axi_sdr_ctrl_set_vcxo_dac_user_value(sdr_ctrl, value);
 }
 
 static int set_rx_freq(server_state_t *state, uint64_t flo_hz)
@@ -339,6 +377,8 @@ static int set_tx_freq(server_state_t *state, uint64_t flo_hz)
 
 static int apply_runtime_defaults(server_state_t *state)
 {
+    int ret;
+
     state_sync_rx_lo(state, DEFAULT_RUNTIME_LO_HZ);
     state_sync_tx_lo(state, DEFAULT_RUNTIME_LO_HZ);
     state->rx_gain = DEFAULT_RUNTIME_RX_GAIN;
@@ -346,14 +386,42 @@ static int apply_runtime_defaults(server_state_t *state)
     state->sample_rate = E206_FIXED_SAMPLE_RATE_HZ;
     state->enabled_channel = 1u;
 
-    if (set_sample_rate(state, state->sample_rate) != 0)
+    ret = set_sample_rate(state, state->sample_rate);
+    if (ret != 0)
     {
-        state->sample_rate = state->rf->sample_rate;
+        fprintf(stderr, "default sample-rate setup failed: %d\n", ret);
+        return ret;
     }
-    (void)set_rx_freq(state, state->rx_lo_freq);
-    (void)set_tx_freq(state, state->tx_lo_freq);
-    (void)e206_rf_set_rx_gain(state->rf, TRX_CHN1, (uint8_t)state->rx_gain);
-    (void)e206_rf_set_tx_attenuation(state->rf, TRX_CHN1, (uint8_t)state->tx_atten);
+
+    ret = set_rx_freq(state, state->rx_lo_freq);
+    if (ret != 0)
+    {
+        fprintf(stderr, "default RX LO setup failed: %d\n", ret);
+        return ret;
+    }
+
+    ret = set_tx_freq(state, state->tx_lo_freq);
+    if (ret != 0)
+    {
+        fprintf(stderr, "default TX LO setup failed: %d\n", ret);
+        return ret;
+    }
+
+    ret = e206_rf_set_rx_gain(state->rf, TRX_CHN1, (uint8_t)state->rx_gain);
+    if (ret != 0)
+    {
+        fprintf(stderr, "default RX gain setup failed: %d\n", ret);
+        return ret;
+    }
+
+    ret = e206_rf_set_tx_attenuation(state->rf, TRX_CHN1,
+                                     (uint8_t)state->tx_atten);
+    if (ret != 0)
+    {
+        fprintf(stderr, "default TX attenuation setup failed: %d\n", ret);
+        return ret;
+    }
+
     axi_sdr_ctrl_set_channel_enable(state->sdr_ctrl, 1u);
     return 0;
 }
@@ -588,6 +656,13 @@ int main(void)
     size_t i;
     bool record_dma_ready = false;
 
+    /* stdout is fully buffered when the init script redirects it to a file.
+     * Keep startup and calibration diagnostics visible while the process is
+     * still running, and never buffer error messages. */
+    (void)setvbuf(stdout, NULL, _IOLBF, 0);
+    (void)setvbuf(stderr, NULL, _IONBF, 0);
+    printf("E206 V25 server starting: pid=%ld\n", (long)getpid());
+
     TRACE_STAGE("main: before axi_sdr_ctrl_init base=0x%08x range=0x%x",
                 AXI_SDR_CTRL_BASE_ADDR,
                 AXI_SDR_CTRL_RANGE);
@@ -666,7 +741,27 @@ int main(void)
     TRACE_STAGE("main: before server_state_init/apply_runtime_defaults");
     server_state_init(&state, &e100_dev, &sdr_ctrl, &record_dma, &rf);
     state.uoe_net_config = boot_uoe_net_config;
-    (void)apply_runtime_defaults(&state);
+    ret = apply_runtime_defaults(&state);
+    if (ret != 0)
+    {
+        fprintf(stderr, "apply_runtime_defaults failed: %d\n", ret);
+        if (record_dma_ready)
+        {
+            axi_dma_control_exit(&record_dma);
+        }
+        e100_exit(&e100_dev);
+        axi_sdr_ctrl_exit(&sdr_ctrl);
+        e206_rf_deinit(&rf);
+        return 1;
+    }
+
+    /* The startup profile calibrates LVDS at 122.88 MSPS, while the server
+     * runtime default is 15.36 MSPS.  Reset the FPGA TX-only pipeline once at
+     * the final rate so its valid generator, FIFO and serializer do not retain
+     * cold-boot or calibration state. */
+    printf("E206 startup: resetting FPGA TX LVDS path at final sample rate=%u\n",
+           state.sample_rate);
+    e206_rf_lvds_if_rst(&rf);
     TRACE_STAGE("main: after apply_runtime_defaults");
 
     for (i = 0; i < 10u; i++)
@@ -800,6 +895,11 @@ static int handle_control(void *args)
         case CUSTOM_RB_GET_TX_CH1_LO_FREQ_ADDR:
             e100_cmd_send_response(state->e100_dev, state->tx_lo_freq);
             break;
+        case CUSTOM_RB_GET_VCXO_STATUS:
+            e100_cmd_send_response(
+                state->e100_dev,
+                axi_sdr_ctrl_get_vcxo_dac_status(state->sdr_ctrl));
+            break;
         case CUSTOM_RB_GET_RX_CH1_RSSI_ADDR:
             if (e206_rf_get_rssi(state->rf, TRX_CHN1, &rssi) == 0)
             {
@@ -903,6 +1003,18 @@ static int handle_control(void *args)
     case CUSTOM_SET_TIMING_MODE_ADDR:
         state->time_mode = command.data;
         e100_cmd_send_response(state->e100_dev, 0u);
+        break;
+
+    case CUSTOM_SET_VCXO_REF_SOURCE:
+        ret = set_vcxo_reference_source(state->sdr_ctrl, command.data);
+        e100_cmd_send_response(state->e100_dev,
+                               command_status_to_response(ret));
+        break;
+
+    case CUSTOM_SET_VCXO_DAC_VALUE:
+        ret = set_vcxo_manual_dac(state->sdr_ctrl, command.data);
+        e100_cmd_send_response(state->e100_dev,
+                               command_status_to_response(ret));
         break;
 
     case CUSTOM_SET_RX_CH1_LO_FREQ_ADDR:

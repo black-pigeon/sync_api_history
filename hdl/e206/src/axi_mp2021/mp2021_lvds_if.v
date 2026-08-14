@@ -104,6 +104,10 @@ module mp2021_lvds_if(
 	wire 			full 		;
 	wire 			empty 		;
 	wire            tx_fifo_rd_en ;
+	wire 	[11:0]	tx_data_i0_or_zero ;
+	wire 	[11:0]	tx_data_q0_or_zero ;
+	wire 	[11:0]	tx_data_i1_or_zero ;
+	wire 	[11:0]	tx_data_q1_or_zero ;
 	wire			rx_status	;
     //====================================================
     //interna signals and registers
@@ -160,6 +164,14 @@ module mp2021_lvds_if(
     );
 
     assign tx_fifo_rd_en = (~empty) & dac_valid;
+	/* Keep the normal LVDS sample cadence while the TX FIFO is empty.  Each
+	 * sample spans multiple fb_clk cycles, so select zero only when loading a
+	 * new sample; clearing the serializer on every !dac_valid cycle corrupts
+	 * the second half of PRBS/IQ words and breaks TX delay calibration. */
+	assign tx_data_i0_or_zero = empty ? 12'd0 : tx_data_i0;
+	assign tx_data_q0_or_zero = empty ? 12'd0 : tx_data_q0;
+	assign tx_data_i1_or_zero = empty ? 12'd0 : tx_data_i1;
+	assign tx_data_q1_or_zero = empty ? 12'd0 : tx_data_q1;
 
 
 	// wire [255:0] probe0;
@@ -196,11 +208,11 @@ module mp2021_lvds_if(
 		.tx_data_out_p   ( tx_data_out_p   ),
 		.tx_data_out_n   ( tx_data_out_n   ),
 		.mode_1r1t       ( ~mimo       ),
-		.dac_valid       ( tx_fifo_rd_en   ),
-		.dac_data_i0     ( tx_data_i0     ),
-		.dac_data_q0     ( tx_data_q0     ),
-		.dac_data_i1     ( tx_data_i1     ),
-		.dac_data_q1     ( tx_data_q1     )
+		.dac_valid       ( dac_valid               ),
+		.dac_data_i0     ( tx_data_i0_or_zero      ),
+		.dac_data_q0     ( tx_data_q0_or_zero      ),
+		.dac_data_i1     ( tx_data_i1_or_zero      ),
+		.dac_data_q1     ( tx_data_q1_or_zero      )
 	);
 
 endmodule

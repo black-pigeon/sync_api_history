@@ -50,6 +50,19 @@ NO_OS_GPIOCHIP=/dev/gpiochip0 /usr/sbin/e200_v25_server
 command port `49208`, and programs the FPGA IQ transport defaults for the
 shared TX IQ / TX flow-control UDP path.
 
+### Reference PLL Commands
+
+The server initializes the E200 reference PLL to PPS mode with LTC2630 default
+value `42580`. It provides the same command ABI as E206:
+
+- `CUSTOM_SET_VCXO_REF_SOURCE` (`0x003d`): data `0=PPS`, `1=10 MHz`,
+  `2=manual LTC2630`.
+- `CUSTOM_SET_VCXO_DAC_VALUE` (`0x003e`): data range `0..65535`. Select source
+  `2` to apply the manual value.
+- Readback selector `CUSTOM_RB_GET_VCXO_STATUS` (`0x0020`): returns lock at
+  bit 0, reference valid at bit 1, detected 10 MHz/PPS at bits 2/3, source at
+  bits `[5:4]`, and the current LTC2630 code at bits `[31:16]`.
+
 `e200-status-led` follows the same simple modes as E206:
 
 ```sh

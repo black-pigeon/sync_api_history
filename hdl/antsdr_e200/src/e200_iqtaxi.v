@@ -70,9 +70,9 @@ module e200_iqtaxi(
     // PPS or 10 MHz 
     input  wire             PPS_IN_EXT      ,
     input  wire             CLKIN_10MHz     ,
-    input  wire             CLKIN_10MHz_REQ ,
+    output wire             CLKIN_10MHz_REQ ,
 
-    // Clock disciplining / AD5662 controls
+    // Clock disciplining / LTC2630 controls
     output wire             CLK_40M_DAC_nSYNC,
     output wire             CLK_40M_DAC_SCLK ,
     output wire             CLK_40M_DAC_DIN ,
@@ -235,6 +235,26 @@ module e200_iqtaxi(
     wire [0:0]      axi_sdr_ctrl_wready     ;
     wire [3:0]      axi_sdr_ctrl_wstrb      ;
     wire [0:0]      axi_sdr_ctrl_wvalid     ;
+
+    wire [1:0]      e200_pll_ref_select_axi;
+    wire [15:0]     e200_pll_manual_dac_axi;
+    wire            e200_pll_locked;
+    wire            e200_pll_ref_valid;
+    wire            e200_pll_ref_is_10mhz;
+    wire            e200_pll_ref_is_pps;
+    wire            e200_pll_clock_locked;
+    wire [15:0]     e200_pll_dac_value;
+    wire            e200_pll_ref_input;
+    (* ASYNC_REG = "TRUE" *) reg e200_pll_locked_meta;
+    (* ASYNC_REG = "TRUE" *) reg e200_pll_locked_eth;
+    (* ASYNC_REG = "TRUE" *) reg e200_pll_ref_valid_meta;
+    (* ASYNC_REG = "TRUE" *) reg e200_pll_ref_valid_eth;
+    (* ASYNC_REG = "TRUE" *) reg e200_pll_ref_is_10mhz_meta;
+    (* ASYNC_REG = "TRUE" *) reg e200_pll_ref_is_10mhz_eth;
+    (* ASYNC_REG = "TRUE" *) reg e200_pll_ref_is_pps_meta;
+    (* ASYNC_REG = "TRUE" *) reg e200_pll_ref_is_pps_eth;
+    (* ASYNC_REG = "TRUE" *) reg [15:0] e200_pll_dac_value_meta;
+    (* ASYNC_REG = "TRUE" *) reg [15:0] e200_pll_dac_value_eth;
 
     wire [3:0]      m_axi_vfifo_us5_awid    ;
     wire [31:0]     m_axi_vfifo_us5_awaddr  ;
@@ -618,6 +638,71 @@ module e200_iqtaxi(
     ///////////////////////////////////////////////////////////////////////
     assign eth_phy_rst_n = 1'b1;
 
+    // E200 reference disciplining: ppsloop derives its 200 MHz measurement
+    // clock from the board's 40 MHz VCTCXO and drives the LTC2630 DAC.
+    assign e200_pll_ref_input = (e200_pll_ref_select_axi == 2'd1) ?
+                                CLKIN_10MHz : PPS_IN_EXT;
+    assign CLKIN_10MHz_REQ = (e200_pll_ref_select_axi == 2'd1);
+    assign e200_pll_ref_valid = (e200_pll_ref_select_axi != 2'd2) &&
+                                (e200_pll_ref_is_10mhz || e200_pll_ref_is_pps);
+
+    ppsloop #(
+        .DEVICE                             ( "LTC2630"                )
+    ) u_e200_ppsloop (
+        .reset                              ( bus_rst                   ),
+        .dac_enbale                         ( 1'b1                      ),
+        .dac_manual_mode                    ( e200_pll_ref_select_axi == 2'd2 ),
+        .dac_manual_value                   ( e200_pll_manual_dac_axi   ),
+        .xoclk                              ( CLK_40MHz_FPGA            ),
+        .ppsgps                             ( e200_pll_ref_input        ),
+        .ppsext                             ( e200_pll_ref_input        ),
+        // 00=PPS, 11=10 MHz, 01=manual. The two external codes also make
+        // ppsloop restart acquisition whenever software changes source.
+        .refsel                             ( e200_pll_ref_select_axi == 2'd2 ? 2'b01 :
+                                              e200_pll_ref_select_axi == 2'd1 ? 2'b11 : 2'b00 ),
+        .lpps                               (                           ),
+        .is10meg                            ( e200_pll_ref_is_10mhz     ),
+        .ispps                              ( e200_pll_ref_is_pps       ),
+        .reflck                             ( e200_pll_locked           ),
+        .plllck                             ( e200_pll_clock_locked     ),
+        .clk_int40                          (                           ),
+        .sclk                               ( CLK_40M_DAC_SCLK          ),
+        .mosi                               ( CLK_40M_DAC_DIN           ),
+        .sync_n                             ( CLK_40M_DAC_nSYNC         ),
+        .dac_stable                         ( e200_pll_dac_value        ),
+        .dac_dflt                           ( 16'd42580                 )
+    );
+
+    // Return the VCTCXO loop status to the AXI/PS domain.
+    always @(posedge eth_clk) begin
+        if (bus_rst) begin
+            e200_pll_locked_meta <= 1'b0;
+            e200_pll_locked_eth <= 1'b0;
+            e200_pll_ref_valid_meta <= 1'b0;
+            e200_pll_ref_valid_eth <= 1'b0;
+            e200_pll_ref_is_10mhz_meta <= 1'b0;
+            e200_pll_ref_is_10mhz_eth <= 1'b0;
+            e200_pll_ref_is_pps_meta <= 1'b0;
+            e200_pll_ref_is_pps_eth <= 1'b0;
+            e200_pll_dac_value_meta <= 16'd42580;
+            e200_pll_dac_value_eth <= 16'd42580;
+        end else begin
+            e200_pll_locked_meta <= e200_pll_clock_locked &&
+                                    e200_pll_ref_valid && e200_pll_locked;
+            e200_pll_locked_eth <= e200_pll_locked_meta;
+            e200_pll_ref_valid_meta <= e200_pll_clock_locked && e200_pll_ref_valid;
+            e200_pll_ref_valid_eth <= e200_pll_ref_valid_meta;
+            e200_pll_ref_is_10mhz_meta <= e200_pll_ref_valid &&
+                                           e200_pll_ref_is_10mhz;
+            e200_pll_ref_is_10mhz_eth <= e200_pll_ref_is_10mhz_meta;
+            e200_pll_ref_is_pps_meta <= e200_pll_ref_valid &&
+                                        e200_pll_ref_is_pps;
+            e200_pll_ref_is_pps_eth <= e200_pll_ref_is_pps_meta;
+            e200_pll_dac_value_meta <= e200_pll_dac_value;
+            e200_pll_dac_value_eth <= e200_pll_dac_value_meta;
+        end
+    end
+
 
     axi_center_control u_axi_center_control_v1 (
         .get_current_vita_time              (get_current_vita_time     ),
@@ -663,6 +748,13 @@ module e200_iqtaxi(
         .capture_start                      (capture_start             ),
         .dma_is_ready                       (dma_is_ready              ),
         .transfered_len_samp                (transfered_len_samp       ),
+        .pll_ref_select                     (e200_pll_ref_select_axi   ),
+        .pll_manual_dac                     (e200_pll_manual_dac_axi   ),
+        .pll_locked                         (e200_pll_locked_eth       ),
+        .pll_ref_valid                      (e200_pll_ref_valid_eth    ),
+        .pll_ref_is_10mhz                   (e200_pll_ref_is_10mhz_eth),
+        .pll_ref_is_pps                     (e200_pll_ref_is_pps_eth  ),
+        .pll_dac_value                      (e200_pll_dac_value_eth    ),
         .S_AXI_ACLK                         (eth_clk                   ),
         .S_AXI_ARESETN                      (eth_rx_rst_n             ),
         .S_AXI_AWADDR                       (axi_sdr_ctrl_awaddr[8:0]),

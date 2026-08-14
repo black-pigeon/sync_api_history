@@ -30,6 +30,7 @@ set e200_source_rel_files [list \
   "lib/axi_vfifo/defrmaer_from_vfifo.v" \
   "lib/external/lib/axi/axi_defs.v" \
   "lib/external/lib/axi/crc_xnor.v" \
+  "lib/external/lib/control/TPC116S1_spi.v" \
   "lib/external/lib/control/ad5640_spi.v" \
   "lib/external/lib/control/ad5662_auto_spi.v" \
   "lib/external/lib/control/axis32_to_axis64.v" \
@@ -411,6 +412,7 @@ set e200_source_rel_files [list \
   "src/e206.v" \
   "src/top/b200_core.v" \
   "src/top/b205_ref_pll.v" \
+  "src/top/gc080x_ref_pll.v" \
   "src/tx_dac0_replay_mux.v" \
   "src/tx_valid_gen.v" \
 ]

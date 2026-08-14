@@ -563,57 +563,57 @@ module iq_framework_wrapper(
     );
 
 
-`ifndef SIMULATION
-    wire [255:0] probe0;
-    assign probe0 = {
-        7'd0,                               // [255:249]
-        rx_cpack_bus_data[63:0],            // [248:185]
-        rx_uoe_tdata,                       // [184:121]
-        max_sample_bytes_per_packet_b[15:0],// [120:105]
-        rx_sample_bytes_b[15:0],            // [104:89]
-        max_sample_bytes_per_packet_ub[15:0],// [88:73]
-        rx_sample_bytes_ub[15:0],           // [72:57]
-        dma_s2mm_pkt_per_burst_b[7:0],      // [56:49]
-        channel_enable_b,                   // [48:41]
-        channel_enable_ub,                  // [40:33]
-        rx_mode_b,                          // [32:31]
-        rx_mode_ub,                         // [30:29]
-        user_bus_rx_tlast,                  // [28]
-        user_bus_rx_tready,                 // [27]
-        user_bus_rx_tvalid,                 // [26]
-        rx_uoe_tlast,                       // [25]
-        rx_uoe_tready,                      // [24]
-        rx_uoe_tvalid,                      // [23]
-        rx_framer_cpack_ready,              // [22]
-        rx_cpack_bus_ready,                 // [21]
-        rx_cpack_bus_valid,                 // [20]
-        stream_start,                       // [19]
-        stream_start_dd1,                   // [18]
-        stream_start_dd0,                   // [17]
-        stream_start_b,                     // [16]
-        stream_start_ub,                    // [15]
-        stream_start_ub_dd1,                // [14]
-        stream_start_ub_dd0,                // [13]
-        rx_mode_strobe,                     // [12]
-        rx_mode_strobe_dd1,                 // [11]
-        rx_mode_strobe_dd0,                 // [10]
-        rx_mode_strobe_b,                   // [9]
-        rx_mode_strobe_ub,                  // [8]
-        rx_mode_strobe_ub_dd1,              // [7]
-        rx_mode_strobe_ub_dd0,              // [6]
-        mode_exit_ub,                       // [5]
-        mode_exit_b,                        // [4]
-        clear,                              // [3]
-        radio_rst,                          // [2]
-        user_bus_rst,                       // [1]
-        iq_fifo_rst                         // [0]
-    };
+// `ifndef SIMULATION
+//     wire [255:0] probe0;
+//     assign probe0 = {
+//         7'd0,                               // [255:249]
+//         rx_cpack_bus_data[63:0],            // [248:185]
+//         rx_uoe_tdata,                       // [184:121]
+//         max_sample_bytes_per_packet_b[15:0],// [120:105]
+//         rx_sample_bytes_b[15:0],            // [104:89]
+//         max_sample_bytes_per_packet_ub[15:0],// [88:73]
+//         rx_sample_bytes_ub[15:0],           // [72:57]
+//         dma_s2mm_pkt_per_burst_b[7:0],      // [56:49]
+//         channel_enable_b,                   // [48:41]
+//         channel_enable_ub,                  // [40:33]
+//         rx_mode_b,                          // [32:31]
+//         rx_mode_ub,                         // [30:29]
+//         user_bus_rx_tlast,                  // [28]
+//         user_bus_rx_tready,                 // [27]
+//         user_bus_rx_tvalid,                 // [26]
+//         rx_uoe_tlast,                       // [25]
+//         rx_uoe_tready,                      // [24]
+//         rx_uoe_tvalid,                      // [23]
+//         rx_framer_cpack_ready,              // [22]
+//         rx_cpack_bus_ready,                 // [21]
+//         rx_cpack_bus_valid,                 // [20]
+//         stream_start,                       // [19]
+//         stream_start_dd1,                   // [18]
+//         stream_start_dd0,                   // [17]
+//         stream_start_b,                     // [16]
+//         stream_start_ub,                    // [15]
+//         stream_start_ub_dd1,                // [14]
+//         stream_start_ub_dd0,                // [13]
+//         rx_mode_strobe,                     // [12]
+//         rx_mode_strobe_dd1,                 // [11]
+//         rx_mode_strobe_dd0,                 // [10]
+//         rx_mode_strobe_b,                   // [9]
+//         rx_mode_strobe_ub,                  // [8]
+//         rx_mode_strobe_ub_dd1,              // [7]
+//         rx_mode_strobe_ub_dd0,              // [6]
+//         mode_exit_ub,                       // [5]
+//         mode_exit_b,                        // [4]
+//         clear,                              // [3]
+//         radio_rst,                          // [2]
+//         user_bus_rst,                       // [1]
+//         iq_fifo_rst                         // [0]
+//     };
 
-    ila_0 u_ila_iq_wrapper_ctrl (
-        .clk(user_bus_clk),
-        .probe0(probe0)
-    );
-`endif
+//     ila_0 u_ila_iq_wrapper_ctrl (
+//         .clk(user_bus_clk),
+//         .probe0(probe0)
+//     );
+// `endif
     
 endmodule
 

@@ -139,7 +139,24 @@
 #define SET_VCXO_DAC_USER_SET_VALUE AXI_SDR_CTRL_S00_AXI_SLV_REG54_OFFSET
 #define SET_VCXO_DAC_REF_SEL AXI_SDR_CTRL_S00_AXI_SLV_REG55_OFFSET
 #define SET_CLKIN_10MHZ_EN AXI_SDR_CTRL_S00_AXI_SLV_REG56_OFFSET
-/* Registers 57-59 are unused on E200/E206. EEPROM is handled by Linux. */
+#define GET_VCXO_DAC_STATUS AXI_SDR_CTRL_S00_AXI_SLV_REG57_OFFSET
+/* Registers 58-59 are unused on E200/E206. EEPROM is handled by Linux. */
+
+#define VCXO_DAC_MODE_EXTERNAL_REF 0u
+#define VCXO_DAC_MODE_MANUAL       1u
+#define VCXO_DAC_REF_PPS           0u
+#define VCXO_DAC_REF_10MHZ         1u
+#define VCXO_DAC_SOURCE_PPS        0u
+#define VCXO_DAC_SOURCE_10MHZ      1u
+#define VCXO_DAC_SOURCE_MANUAL     2u
+#define VCXO_DAC_STATUS_LOCKED      (1u << 0)
+#define VCXO_DAC_STATUS_REF_VALID   (1u << 1)
+#define VCXO_DAC_STATUS_REF_10MHZ   (1u << 2)
+#define VCXO_DAC_STATUS_REF_PPS     (1u << 3)
+#define VCXO_DAC_STATUS_SOURCE_SHIFT 4u
+#define VCXO_DAC_STATUS_SOURCE_MASK  (0x3u << VCXO_DAC_STATUS_SOURCE_SHIFT)
+#define VCXO_DAC_STATUS_VALUE_SHIFT 16u
+#define VCXO_DAC_STATUS_VALUE_MASK  (0xFFFFu << VCXO_DAC_STATUS_VALUE_SHIFT)
 #define SET_DMA_MODE AXI_SDR_CTRL_S00_AXI_SLV_REG60_OFFSET
 #define SET_DMA_RESET AXI_SDR_CTRL_S00_AXI_SLV_REG61_OFFSET
 #define SET_DMA_RX_BYTES_LEN AXI_SDR_CTRL_S00_AXI_SLV_REG62_OFFSET
@@ -235,6 +252,7 @@ int axi_sdr_ctrl_set_vcxo_dac_mode(axi_sdr_ctrl *device, uint32_t mode);
 int axi_sdr_ctrl_set_vcxo_dac_user_value(axi_sdr_ctrl *device, uint32_t val);
 int axi_sdr_ctrl_set_vcxo_dac_ref_sel(axi_sdr_ctrl *device, uint32_t ref_sel);
 int axi_sdr_ctrl_set_clkin_10mhz_en(axi_sdr_ctrl *device, uint32_t en);
+uint32_t axi_sdr_ctrl_get_vcxo_dac_status(axi_sdr_ctrl *device);
 int axi_sdr_ctrl_eeprom_write(axi_sdr_ctrl *device,
                               uint16_t addr,
                               uint8_t w_num,

@@ -2,46 +2,139 @@
 
 DAEMON="/usr/sbin/e206_v25_server"
 PIDFILE="/var/run/e206_v25_server.pid"
-READYFILE="/var/run/e100-v25-server.ready"
+READYFILE="/var/run/e206-v25-server.ready"
 LOGFILE="${E206_INIT_GC080X_LOG:-/var/log/e206_v25_server.log}"
 ARGS="${E206_INIT_GC080X_ARGS:-}"
+START_DELAY="${E206_INIT_GC080X_START_DELAY:-5}"
+READY_TIMEOUT="${E206_INIT_GC080X_READY_TIMEOUT:-60}"
+START_ATTEMPTS="${E206_INIT_GC080X_START_ATTEMPTS:-3}"
+RETRY_DELAY="${E206_INIT_GC080X_RETRY_DELAY:-2}"
+
+sanitize_uint() {
+	value="$1"
+	fallback="$2"
+	case "$value" in
+		''|*[!0-9]*) echo "$fallback" ;;
+		*) echo "$value" ;;
+	esac
+}
+
+START_DELAY="$(sanitize_uint "$START_DELAY" 5)"
+READY_TIMEOUT="$(sanitize_uint "$READY_TIMEOUT" 60)"
+START_ATTEMPTS="$(sanitize_uint "$START_ATTEMPTS" 3)"
+RETRY_DELAY="$(sanitize_uint "$RETRY_DELAY" 2)"
+
+is_running() {
+	[ -f "$PIDFILE" ] &&
+		kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null
+}
+
+log_marker() {
+	message="$1"
+	uptime_s="$(cut -d' ' -f1 /proc/uptime 2>/dev/null || echo unknown)"
+	printf '\n=== %s uptime=%ss: %s ===\n' \
+		"$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo unknown)" \
+		"$uptime_s" "$message" >>"$LOGFILE"
+}
+
+stop_process() {
+	pid=""
+	if [ -f "$PIDFILE" ]; then
+		pid="$(cat "$PIDFILE" 2>/dev/null)"
+	fi
+	if is_running; then
+		start-stop-daemon -K -q -p "$PIDFILE" -x "$DAEMON" 2>/dev/null || true
+		stop_wait=0
+		while [ "$stop_wait" -lt 5 ] && kill -0 "$pid" 2>/dev/null; do
+			sleep 1
+			stop_wait=$((stop_wait + 1))
+		done
+		if kill -0 "$pid" 2>/dev/null; then
+			kill -KILL "$pid" 2>/dev/null || true
+		fi
+	fi
+	rm -f "$PIDFILE" "$READYFILE"
+}
+
+launch_process() {
+	# BusyBox start-stop-daemon -b redirects all standard descriptors to
+	# /dev/null after the shell has opened LOGFILE.  Background the non--b
+	# form in a new session instead so the daemon keeps the log descriptors
+	# without retaining the boot console as its controlling terminal.
+	setsid start-stop-daemon -S -q -m -p "$PIDFILE" -x "$DAEMON" -- \
+		$ARGS </dev/null >>"$LOGFILE" 2>&1 &
+}
+
+wait_until_ready() {
+	elapsed=0
+	while [ "$elapsed" -lt "$READY_TIMEOUT" ]; do
+		if [ -f "$READYFILE" ] && is_running; then
+			return 0
+		fi
+		if [ -f "$PIDFILE" ] && ! is_running; then
+			return 1
+		fi
+		sleep 1
+		elapsed=$((elapsed + 1))
+	done
+	return 2
+}
 
 start() {
 	if [ ! -x "$DAEMON" ]; then
 		echo "missing $DAEMON"
 		return 1
 	fi
-	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+	if is_running; then
 		echo "e206_v25_server already running"
 		return 0
 	fi
 
 	printf "Starting e206_v25_server: "
 	mkdir -p "$(dirname "$PIDFILE")" "$(dirname "$LOGFILE")"
-	rm -f "$READYFILE"
-	if ! start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$DAEMON" -- \
-		$ARGS >>"$LOGFILE" 2>&1; then
-		echo "FAIL"
-		tail -n 40 "$LOGFILE" 2>/dev/null || true
-		return 1
+	rm -f "$PIDFILE" "$READYFILE"
+
+	if [ "$START_DELAY" -gt 0 ]; then
+		log_marker "cold-start stabilization delay ${START_DELAY}s"
+		sleep "$START_DELAY"
 	fi
 
-	sleep 1
-	if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
-		echo "OK"
-		return 0
-	fi
+	attempt=1
+	while [ "$attempt" -le "$START_ATTEMPTS" ]; do
+		log_marker "start attempt ${attempt}/${START_ATTEMPTS}"
+		rm -f "$PIDFILE" "$READYFILE"
+		launch_process
+
+		wait_until_ready
+		wait_status=$?
+		if [ "$wait_status" -eq 0 ]; then
+			log_marker "server ready"
+			echo "OK"
+			return 0
+		fi
+
+		if [ "$wait_status" -eq 2 ]; then
+			log_marker "ready timeout after ${READY_TIMEOUT}s"
+		else
+			log_marker "server exited before ready"
+		fi
+		stop_process
+
+		if [ "$attempt" -lt "$START_ATTEMPTS" ]; then
+			log_marker "retrying after ${RETRY_DELAY}s"
+			sleep "$RETRY_DELAY"
+		fi
+		attempt=$((attempt + 1))
+	done
 
 	echo "FAIL"
 	tail -n 80 "$LOGFILE" 2>/dev/null || true
-	rm -f "$PIDFILE"
 	return 1
 }
 
 stop() {
 	printf "Stopping e206_v25_server: "
-	start-stop-daemon -K -q -p "$PIDFILE" -x "$DAEMON" 2>/dev/null || true
-	rm -f "$PIDFILE" "$READYFILE"
+	stop_process
 	echo "OK"
 }
 
@@ -57,8 +150,12 @@ case "$1" in
 		start
 		;;
 	status)
-		if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
-			echo "e206_v25_server running"
+		if is_running; then
+			if [ -f "$READYFILE" ]; then
+				echo "e206_v25_server running and ready"
+			else
+				echo "e206_v25_server running but not ready"
+			fi
 			exit 0
 		fi
 		echo "e206_v25_server stopped"

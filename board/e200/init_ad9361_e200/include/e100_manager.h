@@ -78,6 +78,8 @@
 #define CUSTOM_SET_REPLAY_START                 0x003a
 #define CUSTOM_SET_REPLAY_STOP                  0x003b
 #define CUSTOM_SET_REPLAY_DMA_WRITE_NEXT        0x003c
+#define CUSTOM_SET_VCXO_REF_SOURCE              0x003d
+#define CUSTOM_SET_VCXO_DAC_VALUE               0x003e
 
 
 
@@ -123,6 +125,7 @@
 #define CUSTOM_RB_GET_REPLAY_LENGTH_BYTES       0x001b
 #define CUSTOM_RB_GET_REPLAY_DMA_OFFSET         0x001c
 #define CUSTOM_RB_GET_REPLAY_DMA_LAST_BYTES     0x001d
+#define CUSTOM_RB_GET_VCXO_STATUS               0x0020
 
 #define MAX_TX_BULK_SIZE (8192*4)
 #define MIN(x, y)  ((x < y)?x:y)

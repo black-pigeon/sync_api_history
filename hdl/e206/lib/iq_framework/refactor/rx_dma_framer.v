@@ -308,51 +308,51 @@ module rx_dma_framer #(
     wire unused_silence = unused_channel_enable | unused_max_packet | unused_burst | unused_current_mode |
                           unused_packet_count | unused_mode_fsm_state;
 
-`ifndef SIMULATION
-    wire [255:0] probe0;
-    assign probe0 = {
-        cpack_data,                         // [255:192]
-        rx_tdata,                           // [191:128]
-        rx_sample_bytes,                    // [127:96]
-        max_sample_bytes_per_packet,        // [95:64]
-        sample_left_in_bytes[15:0],         // [63:48]
-        packet_count_in_bytes[15:0],        // [47:32]
-        mode_fsm_state,                     // [31:29]
-        current_mode,                       // [28:27]
-        rst,                                // [26]
-        config_valid,                       // [25]
-        rx_mode_strobe,                     // [24]
-        mode_exit,                          // [23]
-        stream_start,                       // [22]
-        request_active,                     // [21]
-        request_start,                      // [20]
-        counter_request_start,              // [19]
-        request_done,                       // [18]
-        request_abort,                      // [17]
-        request_has_bytes,                  // [16]
-        payload_candidate,                  // [15]
-        payload_accept,                     // [14]
-        payload_starts_packet,              // [13]
-        payload_ends_packet,                // [12]
-        packet_open,                        // [11]
-        packet_start_pressure,              // [10]
-        packet_gap_active,                  // [9]
-        timestamp_gap,                      // [8]
-        packet_pause,                       // [7]
-        soft_fifo_pressure,                 // [6]
-        hard_fifo_full,                     // [5]
-        cpack_valid,                        // [4]
-        cpack_ready,                        // [3]
-        rx_tvalid,                          // [2]
-        rx_tready,                          // [1]
-        rx_tlast                            // [0]
-    };
+// `ifndef SIMULATION
+//     wire [255:0] probe0;
+//     assign probe0 = {
+//         cpack_data,                         // [255:192]
+//         rx_tdata,                           // [191:128]
+//         rx_sample_bytes,                    // [127:96]
+//         max_sample_bytes_per_packet,        // [95:64]
+//         sample_left_in_bytes[15:0],         // [63:48]
+//         packet_count_in_bytes[15:0],        // [47:32]
+//         mode_fsm_state,                     // [31:29]
+//         current_mode,                       // [28:27]
+//         rst,                                // [26]
+//         config_valid,                       // [25]
+//         rx_mode_strobe,                     // [24]
+//         mode_exit,                          // [23]
+//         stream_start,                       // [22]
+//         request_active,                     // [21]
+//         request_start,                      // [20]
+//         counter_request_start,              // [19]
+//         request_done,                       // [18]
+//         request_abort,                      // [17]
+//         request_has_bytes,                  // [16]
+//         payload_candidate,                  // [15]
+//         payload_accept,                     // [14]
+//         payload_starts_packet,              // [13]
+//         payload_ends_packet,                // [12]
+//         packet_open,                        // [11]
+//         packet_start_pressure,              // [10]
+//         packet_gap_active,                  // [9]
+//         timestamp_gap,                      // [8]
+//         packet_pause,                       // [7]
+//         soft_fifo_pressure,                 // [6]
+//         hard_fifo_full,                     // [5]
+//         cpack_valid,                        // [4]
+//         cpack_ready,                        // [3]
+//         rx_tvalid,                          // [2]
+//         rx_tready,                          // [1]
+//         rx_tlast                            // [0]
+//     };
 
-    ila_0 u_ila_rx_dma_framer (
-        .clk(clk),
-        .probe0(probe0)
-    );
-`endif
+//     ila_0 u_ila_rx_dma_framer (
+//         .clk(clk),
+//         .probe0(probe0)
+//     );
+// `endif
 endmodule
 
 `default_nettype wire

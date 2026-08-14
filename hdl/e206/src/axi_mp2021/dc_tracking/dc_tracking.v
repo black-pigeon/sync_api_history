@@ -88,10 +88,18 @@ assign pls_read_dc_result = {cfg_read_dc_result_d2,cfg_read_dc_result_d3} == 2'b
 
 // ============================ accumulator ============================== //
 reg  [11:0] real_acc_num   ;
-reg  [21:0] acc_val_i      ;
-reg  [21:0] acc_val_q      ;
-wire [22:0] adder_val_i_tmp; // 17bit + 24bit = 25bit
-wire [22:0] adder_val_q_tmp; // 17bit + 24bit = 25bit
+// A signed 12-bit input accumulated over 4096 samples needs 24 bits:
+//   -2048 * 4096 = -8388608, 2047 * 4096 = 8384512.
+// The old 22-bit accumulator clipped any DC offset larger than about
+// +/-511 LSB, leaving a large residual at the centre of the RX spectrum.
+reg  signed [23:0] acc_val_i      ;
+reg  signed [23:0] acc_val_q      ;
+wire signed [24:0] adder_val_i_tmp;
+wire signed [24:0] adder_val_q_tmp;
+wire signed [24:0] acc_val_i_ext = {{1{acc_val_i[23]}}, acc_val_i};
+wire signed [24:0] acc_val_q_ext = {{1{acc_val_q[23]}}, acc_val_q};
+wire signed [24:0] din_i_ext = {{13{din_i[11]}}, din_i};
+wire signed [24:0] din_q_ext = {{13{din_q[11]}}, din_q};
 reg  [11:0] acc_cnt        ;
 reg   [7:0] seg_cnt        ;
 
@@ -169,29 +177,29 @@ end
 
 // ------------------------ pipeline 1 ---------------------------------------- //
 
-assign adder_val_i_tmp = $signed(acc_val_i) + $signed(din_i);// 17bit +  12bit
-assign adder_val_q_tmp = $signed(acc_val_q) + $signed(din_q);// 17bit +  12bit
+assign adder_val_i_tmp = acc_val_i_ext + din_i_ext;
+assign adder_val_q_tmp = acc_val_q_ext + din_q_ext;
 
 always@(posedge clk or negedge rst_n) begin
 	if(rst_n==1'b0) begin
-		acc_val_i <= 22'b0;
+		acc_val_i <= 24'd0;
 	end
 	else if( cfg_dc_tracking_ena_d1==1'b0)begin
-		acc_val_i <= 22'b0;
+		acc_val_i <= 24'd0;
 	end
 	else begin
 		if(pls_dc_tracking_start == 1'b1 || acc_cnt == real_acc_num) begin
-			acc_val_i <= $signed(din_i);
+			acc_val_i <= {{12{din_i[11]}}, din_i};
 		end
 		else if(agc_ena == 1'b1) begin
-			if (adder_val_i_tmp[22:21]==2'b10) begin
-				acc_val_i <= 22'h200001;
+			if (adder_val_i_tmp[24:23]==2'b10) begin
+				acc_val_i <= 24'sh800000;
 			end
-			else if(adder_val_i_tmp[22:21]==2'b01) begin
-				acc_val_i <= 22'h1FFFFF;
+			else if(adder_val_i_tmp[24:23]==2'b01) begin
+				acc_val_i <= 24'sh7fffff;
 			end
 			else begin
-				acc_val_i <= {adder_val_i_tmp[22],adder_val_i_tmp[20:0]};
+				acc_val_i <= adder_val_i_tmp[23:0];
 			end
 		end
 		else begin
@@ -203,24 +211,24 @@ end
 
 always@(posedge clk or negedge rst_n) begin
 	if(rst_n==1'b0) begin
-		acc_val_q <= 22'b0;
+		acc_val_q <= 24'd0;
 	end
 	else if( cfg_dc_tracking_ena_d1==1'b0 )begin
-		acc_val_q <= 22'b0;
+		acc_val_q <= 24'd0;
 	end
 	else begin
 		if( pls_dc_tracking_start == 1'b1 || acc_cnt == real_acc_num) begin
-			acc_val_q <= $signed(din_q);
+			acc_val_q <= {{12{din_q[11]}}, din_q};
 		end
 		else if(agc_ena == 1'b1) begin
-			if(adder_val_q_tmp[22:21]==2'b10) begin
-				acc_val_q <= 22'h200001;
+			if(adder_val_q_tmp[24:23]==2'b10) begin
+				acc_val_q <= 24'sh800000;
 			end
-			else if(adder_val_q_tmp[22:21]==2'b01) begin
-				acc_val_q <= 22'h1FFFFF;
+			else if(adder_val_q_tmp[24:23]==2'b01) begin
+				acc_val_q <= 24'sh7fffff;
 			end
 			else begin
-				acc_val_q <= {adder_val_q_tmp[22],adder_val_q_tmp[20:0]};
+				acc_val_q <= adder_val_q_tmp[23:0];
 			end
 		end
 		else begin
@@ -232,6 +240,7 @@ end
 //modified by staffzh
 reg signed [11:0] dc_est_q_abs; 
 reg signed [11:0] dc_est_i_abs; 
+wire dc_fast_slow_restart_en_2d;
 
 sync_gen_level #( .dw(1), .rv(0) ) u2(
 .clk(clk),
@@ -277,28 +286,28 @@ always@(posedge clk or negedge rst_n) begin
     else if ( acc_cnt == real_acc_num ) begin
         case ( cfg_acc_num )
         2'd0: begin
-                  dc_est_i_1d <= $signed(acc_val_i[16:8]);
+                  dc_est_i_1d <= $signed(acc_val_i) >>> 8;
                   //dc_est_i_2d <= dc_est_i_1d;
-                  dc_est_q_1d <= $signed(acc_val_q[16:8]);
+                  dc_est_q_1d <= $signed(acc_val_q) >>> 8;
                   //dc_est_q_2d <= dc_est_q_1d;
               end
         2'd1: begin
-                  dc_est_i_1d <= $signed(acc_val_i[16:10]);
+                  dc_est_i_1d <= $signed(acc_val_i) >>> 10;
                   //dc_est_i_2d <= dc_est_i_1d;
-                  dc_est_q_1d <= $signed(acc_val_q[16:10]);
+                  dc_est_q_1d <= $signed(acc_val_q) >>> 10;
                   //dc_est_q_2d <= dc_est_q_1d;
               end
         2'd2: begin
-                  dc_est_i_1d <= $signed(acc_val_i[16:12]);
+                  dc_est_i_1d <= $signed(acc_val_i) >>> 12;
                   //dc_est_i_2d <= dc_est_i_1d;
-                  dc_est_q_1d <= $signed(acc_val_q[16:12]);
+                  dc_est_q_1d <= $signed(acc_val_q) >>> 12;
                   //dc_est_q_2d <= dc_est_q_1d;
               end
         default:
               begin
-                  dc_est_i_1d <= $signed(acc_val_i[16:12]);
+                  dc_est_i_1d <= $signed(acc_val_i) >>> 12;
                   //dc_est_i_2d <= dc_est_i_1d;
-                  dc_est_q_1d <= $signed(acc_val_q[16:12]);
+                  dc_est_q_1d <= $signed(acc_val_q) >>> 12;
                   //dc_est_q_2d <= dc_est_q_1d;
               end
         endcase
@@ -444,17 +453,17 @@ always@ ( * ) begin
 end
 
 // 17bit0
-reg [21:0] acc_val_q_1d;
+reg signed [23:0] acc_val_q_1d;
 always@(posedge clk or negedge rst_n) begin
     if(rst_n==1'b0) begin
-        acc_val_q_1d <= 22'd0;
+        acc_val_q_1d <= 24'd0;
     end
     else begin
         acc_val_q_1d <= acc_val_q;
     end
 end
 
-reg [21:0] acc_val_t;
+reg signed [23:0] acc_val_t;
 reg [21:0] filter_acc_t;
 reg [21:0] filter_acc_i;
 reg [21:0] filter_acc_q;
@@ -474,23 +483,23 @@ end
 reg [21:0] filter_in_t;
 always@(*) begin
 	case(shift_val)
-		-5'd2 : filter_in_t = {{ 1{acc_val_t[21]}} ,acc_val_t[18: 0],2'b0 };
-		-5'd1 : filter_in_t = {{ 1{acc_val_t[21]}} ,acc_val_t[19: 0],1'b0 };
-		 5'd0 : filter_in_t = {{ 1{acc_val_t[21]}} ,acc_val_t[20: 0] };
-		 5'd1 : filter_in_t = {{ 2{acc_val_t[21]}} ,acc_val_t[20: 1] };
-		 5'd2 : filter_in_t = {{ 3{acc_val_t[21]}} ,acc_val_t[20: 2] };
-		 5'd3 : filter_in_t = {{ 4{acc_val_t[21]}} ,acc_val_t[20: 3] };
-		 5'd4 : filter_in_t = {{ 5{acc_val_t[21]}} ,acc_val_t[20: 4] };
-		 5'd5 : filter_in_t = {{ 6{acc_val_t[21]}} ,acc_val_t[20: 5] };
-		 5'd6 : filter_in_t = {{ 7{acc_val_t[21]}} ,acc_val_t[20: 6] };
-		 5'd7 : filter_in_t = {{ 8{acc_val_t[21]}} ,acc_val_t[20: 7] };
-		 5'd8 : filter_in_t = {{ 9{acc_val_t[21]}} ,acc_val_t[20: 8] };
-		 5'd9 : filter_in_t = {{10{acc_val_t[21]}} ,acc_val_t[20: 9] };
-		 5'd10: filter_in_t = {{11{acc_val_t[21]}} ,acc_val_t[20:10] };
-		 5'd11: filter_in_t = {{12{acc_val_t[21]}} ,acc_val_t[20:11] };
-		 5'd12: filter_in_t = {{13{acc_val_t[21]}} ,acc_val_t[20:12] };
-		 5'd13: filter_in_t = {{14{acc_val_t[21]}} ,acc_val_t[20:13] };
-		 5'd14: filter_in_t = {{15{acc_val_t[21]}} ,acc_val_t[20:14] };
+		-5'd2 : filter_in_t = $signed(acc_val_t) <<< 2;
+		-5'd1 : filter_in_t = $signed(acc_val_t) <<< 1;
+		 5'd0 : filter_in_t = $signed(acc_val_t);
+		 5'd1 : filter_in_t = $signed(acc_val_t) >>> 1;
+		 5'd2 : filter_in_t = $signed(acc_val_t) >>> 2;
+		 5'd3 : filter_in_t = $signed(acc_val_t) >>> 3;
+		 5'd4 : filter_in_t = $signed(acc_val_t) >>> 4;
+		 5'd5 : filter_in_t = $signed(acc_val_t) >>> 5;
+		 5'd6 : filter_in_t = $signed(acc_val_t) >>> 6;
+		 5'd7 : filter_in_t = $signed(acc_val_t) >>> 7;
+		 5'd8 : filter_in_t = $signed(acc_val_t) >>> 8;
+		 5'd9 : filter_in_t = $signed(acc_val_t) >>> 9;
+		 5'd10: filter_in_t = $signed(acc_val_t) >>> 10;
+		 5'd11: filter_in_t = $signed(acc_val_t) >>> 11;
+		 5'd12: filter_in_t = $signed(acc_val_t) >>> 12;
+		 5'd13: filter_in_t = $signed(acc_val_t) >>> 13;
+		 5'd14: filter_in_t = $signed(acc_val_t) >>> 14;
 		 default: filter_in_t = 0;
 	endcase		
 end

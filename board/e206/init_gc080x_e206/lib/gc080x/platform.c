@@ -887,6 +887,7 @@ void lvds_delay_cal(rf_chip_phy_t *phy)
 	unsigned int ra8_val;
 	unsigned int r6a_val;
 	unsigned int r6b_val;
+	unsigned int tx_rst_readback;
 	short pass = -1;
 
 	lvds_cal_print("LVDS calibration entry: enabled=%d cached=%d mode=%d "
@@ -915,11 +916,30 @@ void lvds_delay_cal(rf_chip_phy_t *phy)
 					 phy->config->bb_sample_rate);
             r6a_val = hal_spi_read_reg(phy, 0x6a);
             r6b_val = hal_spi_read_reg(phy, 0x6b);            
-            ra8_val = hal_fpga_read_reg(phy, 0xa8);
-            hal_fpga_write_reg(phy, REG_IDELAY_VALUE, 10);
-            CHIP_DELAY(1);
-            pass = rx_lvds_delay_cal(phy);
-            pass |= tx_lvds_delay_cal(phy);
+				ra8_val = hal_fpga_read_reg(phy, 0xa8);
+				hal_fpga_write_reg(phy, REG_IDELAY_VALUE, 10);
+				CHIP_DELAY(1);
+
+				/* Keep the FPGA TX pipeline in reset while calibrating the RX
+				 * direction.  Release it only after RX has selected its eye so
+				 * the TX valid generator, async FIFO and serializer all start
+				 * from a known state before the TX PRBS scan.  This matches the
+				 * established new-API calibration sequence. */
+				hal_fpga_write_reg(phy, REG_TX_RST, 1u);
+				tx_rst_readback = hal_fpga_read_reg(phy, REG_TX_RST);
+				lvds_cal_print("LVDS FPGA TX reset asserted: reg=0x%02x "
+							 "write=1 readback=0x%08x phase=before_rx_cal\n",
+							 REG_TX_RST, tx_rst_readback);
+				usleep(100u);
+				pass = rx_lvds_delay_cal(phy);
+				usleep(100u);
+				hal_fpga_write_reg(phy, REG_TX_RST, 0u);
+				tx_rst_readback = hal_fpga_read_reg(phy, REG_TX_RST);
+				lvds_cal_print("LVDS FPGA TX reset released: reg=0x%02x "
+							 "write=0 readback=0x%08x phase=before_tx_cal\n",
+							 REG_TX_RST, tx_rst_readback);
+				usleep(100u);
+				pass |= tx_lvds_delay_cal(phy);
 
             if (0 == pass)
             {

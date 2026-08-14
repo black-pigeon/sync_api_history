@@ -483,19 +483,21 @@ int axi_sdr_ctrl_set_lmx2594_vco_enb(axi_sdr_ctrl *device, uint32_t en)
 
 int axi_sdr_ctrl_set_vcxo_dac_mode(axi_sdr_ctrl *device, uint32_t mode)
 {
-    axi_sdr_ctrl_poke(device, SET_VCXO_DAC_MODE, mode);
+    axi_sdr_ctrl_poke(device, SET_VCXO_DAC_MODE,
+                      mode == VCXO_DAC_MODE_MANUAL ? 1u : 0u);
     return 0;
 }
 
 int axi_sdr_ctrl_set_vcxo_dac_user_value(axi_sdr_ctrl *device, uint32_t val)
 {
-    axi_sdr_ctrl_poke(device, SET_VCXO_DAC_USER_SET_VALUE, val);
+    axi_sdr_ctrl_poke(device, SET_VCXO_DAC_USER_SET_VALUE, val & 0xFFFFu);
     return 0;
 }
 
 int axi_sdr_ctrl_set_vcxo_dac_ref_sel(axi_sdr_ctrl *device, uint32_t ref_sel)
 {
-    axi_sdr_ctrl_poke(device, SET_VCXO_DAC_REF_SEL, ref_sel);
+    axi_sdr_ctrl_poke(device, SET_VCXO_DAC_REF_SEL,
+                      ref_sel == VCXO_DAC_REF_10MHZ ? 1u : 0u);
     return 0;
 }
 
@@ -503,6 +505,11 @@ int axi_sdr_ctrl_set_clkin_10mhz_en(axi_sdr_ctrl *device, uint32_t en)
 {
     axi_sdr_ctrl_poke(device, SET_CLKIN_10MHZ_EN, en ? 1u : 0u);
     return 0;
+}
+
+uint32_t axi_sdr_ctrl_get_vcxo_dac_status(axi_sdr_ctrl *device)
+{
+    return axi_sdr_ctrl_peek(device, GET_VCXO_DAC_STATUS);
 }
 
 int axi_sdr_ctrl_set_dma_rx_bytes_len(axi_sdr_ctrl *device, uint32_t bytes_len)

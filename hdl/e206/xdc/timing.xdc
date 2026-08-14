@@ -19,6 +19,13 @@ set_clock_groups -quiet -asynchronous \
     -group [get_clocks -quiet rx_clk] \
     -group [get_clocks -quiet radio_clk]
 
+# The 30.72 MHz VCTCXO drives the reference-disciplining PLLE2_ADV, which
+# generates a 153.6 MHz loop clock. That domain is not phase-related to the
+# PS-generated clocks; PS control and status cross through synchronizers.
+set_clock_groups -quiet -asynchronous \
+    -group [get_clocks -quiet -include_generated_clocks gc080x_refclk] \
+    -group [get_clocks -quiet {clk_fpga_0 clk_fpga_1 clk_fpga_2}]
+
 # The custom async_fifo instances implement Gray-pointer CDC.  Cut the pointer
 # synchronizer crossings only; FIFO-local read/write pointer and memory timing
 # remains visible.

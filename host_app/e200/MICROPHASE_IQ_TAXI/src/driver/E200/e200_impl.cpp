@@ -42,6 +42,13 @@ void throw_if_record_command_failed(uint64_t ack_value, const char* command)
     throw std::runtime_error(std::string("E200 IQ record/replay command failed: ") + command);
 }
 
+void throw_if_vcxo_command_failed(uint64_t ack_value, const char* operation)
+{
+    if (ack_value != 0u) {
+        throw std::runtime_error(std::string("E200 VCXO command failed: ") + operation);
+    }
+}
+
 void validate_record_length(uint32_t length_bytes)
 {
     if (length_bytes < kE200RecordLengthMinBytes ||
@@ -96,6 +103,37 @@ E200Impl::E200Impl(const std::string port)
         port, BOOST_STRINGIZE(MICROPHASE_E200_UDP_RECORD_PORT), record_buff_args);
     _record_data_bus = std::make_shared<local_ctrl>(_record_udp, 0x73, 8192);
     send_record_data_hello(_record_data_bus);
+}
+
+void E200Impl::set_vcxo_reference_source(VcxoReferenceSource source)
+{
+    throw_if_vcxo_command_failed(
+        get_local_bus()->poke32_ack_value(
+            CUSTOM_SET_VCXO_REF_SOURCE, static_cast<uint32_t>(source), 1.0),
+        "set reference source");
+}
+
+void E200Impl::set_vcxo_manual_dac(uint16_t value)
+{
+    throw_if_vcxo_command_failed(
+        get_local_bus()->poke32_ack_value(CUSTOM_SET_VCXO_DAC_VALUE, value, 1.0),
+        "set manual DAC");
+}
+
+E200Impl::VcxoStatus E200Impl::get_vcxo_status()
+{
+    VcxoStatus status;
+    status.raw = get_local_bus()->peek32(CUSTOM_RB_GET_VCXO_STATUS, 1.0);
+    status.locked = (status.raw & (1u << 0)) != 0u;
+    status.reference_valid = (status.raw & (1u << 1)) != 0u;
+    status.reference_is_10mhz = (status.raw & (1u << 2)) != 0u;
+    status.reference_is_pps = (status.raw & (1u << 3)) != 0u;
+    const uint32_t source = (status.raw >> 4) & 0x3u;
+    status.selected_source = source <= static_cast<uint32_t>(VcxoReferenceSource::manual_dac)
+                                 ? static_cast<VcxoReferenceSource>(source)
+                                 : VcxoReferenceSource::pps;
+    status.dac_value = static_cast<uint16_t>(status.raw >> 16);
+    return status;
 }
 
 void E200Impl::configure_iq_record(uint32_t length_bytes, uint32_t dma_block_size)

@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #define LEGACY_FPGA_TX_RESET_PULSE_US 10u
+#define LEGACY_FPGA_TX_RESET_SETTLE_US 100u
 #define LEGACY_FIR_TAP_COUNT 128
 #define LEGACY_FIR_UNIQUE_COEFF_COUNT (LEGACY_FIR_TAP_COUNT / 2)
 
@@ -93,10 +94,73 @@ static void legacy_rf_lvds_if_reset(legacy_rf_adapter_t *adapter)
     /* Match the V25 E100 pulse on AXI offset 0x20.  In the current FPGA RTL
      * this resets the TX valid generator/FIFO/serializer only; the RX LVDS
      * deserializer is reset exclusively by the global radio reset. */
+    printf("legacy FPGA TX reset pulse: reg=0x%02x sequence=0->1->0 "
+           "pulse_us=%u\n",
+           REG_TX_RST, LEGACY_FPGA_TX_RESET_PULSE_US);
     hal_fpga_write_reg(&adapter->phy, REG_TX_RST, 0u);
     hal_fpga_write_reg(&adapter->phy, REG_TX_RST, 1u);
     usleep(LEGACY_FPGA_TX_RESET_PULSE_US);
     hal_fpga_write_reg(&adapter->phy, REG_TX_RST, 0u);
+    usleep(LEGACY_FPGA_TX_RESET_SETTLE_US);
+    printf("legacy FPGA TX reset complete: reg=0x%02x readback=0x%08x\n",
+           REG_TX_RST,
+           hal_fpga_read_reg(&adapter->phy, REG_TX_RST));
+    fflush(stdout);
+}
+
+static void legacy_rf_log_tx_qec_state(legacy_rf_adapter_t *adapter,
+                                       const char *reason)
+{
+    rf_chip_phy_t *phy;
+    int dc_i;
+    int dc_q;
+    int active_dc_i;
+    int active_dc_q;
+    unsigned int reg_200;
+    unsigned int reg_240;
+    unsigned int reg_241;
+    unsigned int reg_244;
+    unsigned int reg_245;
+    unsigned int reg_0c1;
+    unsigned int reg_0cb;
+
+    if (adapter == NULL) {
+        return;
+    }
+    phy = &adapter->phy;
+    dc_i = phy->tx_qec[TRX_CHN1][0].dc_i;
+    dc_q = phy->tx_qec[TRX_CHN1][0].dc_q;
+    reg_200 = hal_spi_read_reg(phy, 0x200);
+    reg_240 = hal_spi_read_reg(phy, 0x240);
+    reg_241 = hal_spi_read_reg(phy, 0x241);
+    reg_244 = hal_spi_read_reg(phy, 0x244);
+    reg_245 = hal_spi_read_reg(phy, 0x245);
+    reg_0c1 = hal_spi_read_reg(phy, 0x0c1);
+    reg_0cb = hal_spi_read_reg(phy, 0x0cb);
+    active_dc_i = (int16_t)((reg_241 << 8) | reg_240);
+    active_dc_q = (int16_t)((reg_245 << 8) | reg_244);
+    printf("legacy TX QEC/LOL state: reason=%s flag=%d lut_dc_i=%d "
+           "lut_dc_q=%d reg200=0x%02x reg0c1=0x%02x reg0cb=0x%02x "
+           "active_dc_i=%d active_dc_q=%d\n",
+           reason != NULL ? reason : "unknown",
+           phy->tx_qec_flag[TRX_CHN1], dc_i, dc_q, reg_200,
+           reg_0c1, reg_0cb,
+           active_dc_i, active_dc_q);
+    fflush(stdout);
+}
+
+/* The bandwidth FSM may leave the live TX DC/QEC words out of sync with the
+ * calibrated LUT cache.  Restore the calibrated channel-1 DC/QEC words
+ * without starting a disruptive, online QEC measurement. */
+static void legacy_rf_restore_tx_qec_dc(legacy_rf_adapter_t *adapter,
+                                        const char *reason)
+{
+    if (adapter == NULL || adapter->phy.tx_qec_flag[TRX_CHN1] == 0) {
+        return;
+    }
+    real_time_update_tx_qec(&adapter->phy, TRX_CHN1,
+                            &adapter->phy.tx_qec[TRX_CHN1][0]);
+    legacy_rf_log_tx_qec_state(adapter, reason);
 }
 
 static int legacy_rf_lock_status_unlocked(legacy_rf_adapter_t *adapter,
@@ -432,6 +496,7 @@ int legacy_rf_init(legacy_rf_adapter_t *adapter, const chip_config_t *config)
     adapter->initialized = 1u;
 
     legacy_rf_log_rate_registers(adapter, initial_profile);
+    legacy_rf_log_tx_qec_state(adapter, "startup");
 
     ret = legacy_rf_lock_status_unlocked(adapter, NULL, NULL);
     if (ret != 0) {
@@ -615,6 +680,9 @@ int legacy_rf_set_sample_rate(legacy_rf_adapter_t *adapter, uint32_t sample_rate
         ret = rf_bandwith_change(&adapter->phy, target->bandwidth);
     }
     if (ret == 0) {
+        legacy_rf_restore_tx_qec_dc(adapter, "sample-rate");
+    }
+    if (ret == 0) {
         ret = legacy_rf_verify_profile_fir(adapter, target);
     }
     if (ret == 0) {
@@ -622,6 +690,10 @@ int legacy_rf_set_sample_rate(legacy_rf_adapter_t *adapter, uint32_t sample_rate
     }
     if (ret == 0) {
         legacy_rf_lvds_apply_fixed(adapter, target);
+        /* The bandwidth change also changes the TX LVDS/data-clock ratio.
+         * Restart the FPGA-side valid generator, async FIFO and serializer
+         * only after the calibrated fixed delays have been restored. */
+        legacy_rf_lvds_if_reset(adapter);
     }
     if (ret == 0) {
         after_rx_lock = sxtrx_lock_status(&adapter->phy, RX_DIR, &after_rx_mv);
@@ -674,6 +746,10 @@ int legacy_rf_set_sample_rate(legacy_rf_adapter_t *adapter, uint32_t sample_rate
             (void)legacy_rf_verify_profile_fir(adapter, previous);
             (void)legacy_rf_log_precalibrated_analog(adapter, previous);
             legacy_rf_lvds_apply_fixed(adapter, previous);
+            /* Rollback is another bandwidth/data-clock transition, so do
+             * not leave the FPGA TX pipeline carrying state from the failed
+             * target profile. */
+            legacy_rf_lvds_if_reset(adapter);
         }
         pthread_mutex_unlock(&adapter->mutex);
         return ret;
@@ -763,6 +839,9 @@ static int legacy_rf_set_lo(legacy_rf_adapter_t *adapter, uint64_t freq_hz, int 
         ret = fdd_alert_to_fsm(&adapter->phy);
         if (ret == 0)
             ret = fsm_status_get(&adapter->phy, AT_FSM_FDD);
+    }
+    if (ret == 0 && tx) {
+        legacy_rf_restore_tx_qec_dc(adapter, "tx-lo");
     }
     if (ret == 0) {
         lock_checked = 1;
@@ -856,6 +935,9 @@ int legacy_rf_set_tx_attenuation(legacy_rf_adapter_t *adapter, uint8_t attenuati
         return -ENODEV;
     }
     ret = tx_atten_change(&adapter->phy, TRX_CHN1, attenuation_db, 1);
+    if (ret == 0) {
+        legacy_rf_restore_tx_qec_dc(adapter, "tx-attenuation");
+    }
     pthread_mutex_unlock(&adapter->mutex);
     return ret;
 }

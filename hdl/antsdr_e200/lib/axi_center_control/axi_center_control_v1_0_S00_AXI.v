@@ -63,6 +63,16 @@
     output wire                         capture_start,
     input  wire                         dma_is_ready,
     input  wire          [  31: 0]      transfered_len_samp,
+
+    // E200 40 MHz VCTCXO control/status. Registers 53..55 select automatic
+    // PPS/10 MHz disciplining or manual LTC2630 control; register 57 is status.
+    output wire          [   1:0]      pll_ref_select,
+    output wire          [  15:0]      pll_manual_dac,
+    input  wire                         pll_locked,
+    input  wire                         pll_ref_valid,
+    input  wire                         pll_ref_is_10mhz,
+    input  wire                         pll_ref_is_pps,
+    input  wire          [  15:0]      pll_dac_value,
     
     // output wire                         enable_xfft                ,
     // output wire                         enable_overlap             ,
@@ -157,6 +167,9 @@
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg43;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg44;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg45;
+	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg53;
+	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg54;
+	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg55;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg59;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg60;
 	reg [C_S_AXI_DATA_WIDTH-1:0]	slv_reg61;
@@ -324,6 +337,9 @@
 	      slv_reg43 <= 0;
 	      slv_reg44 <= 0;
 	      slv_reg45 <= 0;
+	      slv_reg53 <= 0;
+	      slv_reg54 <= 32'd42580;
+	      slv_reg55 <= 0;
 	      slv_reg59 <= 0;
 	      slv_reg60 <= 0;
 	      slv_reg61 <= 0;
@@ -621,6 +637,24 @@
 	                // Slave register 45
 	                slv_reg45[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
 	              end  
+	          7'h35:
+	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
+	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
+	                // VCXO DAC mode: 0=external reference loop, 1=manual DAC.
+	                slv_reg53[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
+	              end
+	          7'h36:
+	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
+	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
+	                // Manual LTC2630 DAC code.
+	                slv_reg54[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
+	              end
+	          7'h37:
+	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
+	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
+	                // External reference: 0=PPS, 1=10 MHz.
+	                slv_reg55[(byte_index*8) +: 8] <= S_AXI_WDATA[(byte_index*8) +: 8];
+	              end
 	          7'h3B:
 	            for ( byte_index = 0; byte_index <= (C_S_AXI_DATA_WIDTH/8)-1; byte_index = byte_index+1 )
 	              if ( S_AXI_WSTRB[byte_index] == 1 ) begin
@@ -746,6 +780,9 @@
 	                      slv_reg43 <= slv_reg43;
 	                      slv_reg44 <= slv_reg44;
 	                      slv_reg45 <= slv_reg45;
+	                      slv_reg53 <= slv_reg53;
+	                      slv_reg54 <= slv_reg54;
+	                      slv_reg55 <= slv_reg55;
 	                      slv_reg59 <= slv_reg59;
 	                      slv_reg60 <= slv_reg60;
 	                      slv_reg61 <= slv_reg61;
@@ -906,6 +943,12 @@
 	        7'h2B   : reg_data_out <= slv_reg43;
 	        7'h2C   : reg_data_out <= slv_reg44;
 	        7'h2D   : reg_data_out <= slv_reg45;
+	        7'h35   : reg_data_out <= slv_reg53;
+	        7'h36   : reg_data_out <= slv_reg54;
+	        7'h37   : reg_data_out <= slv_reg55;
+	        7'h39   : reg_data_out <= {pll_dac_value, 10'd0, pll_ref_select,
+	                                    pll_ref_is_pps, pll_ref_is_10mhz,
+	                                    pll_ref_valid, pll_locked};
 	        7'h3B   : reg_data_out <= slv_reg59;
 	        7'h3C   : reg_data_out <= slv_reg60;
 	        7'h3D   : reg_data_out <= slv_reg61;
@@ -1171,6 +1214,9 @@
 	assign max_sample_bytes_per_packet = slv_reg27;
 	assign fc_window = slv_reg28;
 	assign {sync_in, pps_select} = slv_reg29[2:0];
+	assign pll_ref_select = slv_reg53[0] ? 2'd2 :
+	                        (slv_reg55[0] ? 2'd1 : 2'd0);
+	assign pll_manual_dac = slv_reg54[15:0];
 
 
 

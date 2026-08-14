@@ -45,6 +45,27 @@ scripts/vivado/create_e200_fmql_gc080x_sources.tcl
 hdl/antsdr_e200/scripts/recreate_vivado_project.sh
 ```
 
+## E200 Reference PLL Control
+
+E200 uses `src/top/ppsloop.v` to discipline its 40 MHz VCTCXO from either the
+external PPS input or the external 10 MHz input. The module derives its own
+200 MHz measurement clock from that VCTCXO and drives the board LTC2630 DAC.
+The default DAC code is `42580`.
+
+The AXI SDR control block at `0x43c20000` exposes:
+
+| Register | Offset | Direction | Description |
+|---|---:|---|---|
+| 53 | `0xD4` | R/W | `0`: external-reference loop, `1`: manual DAC |
+| 54 | `0xD8` | R/W | Manual LTC2630 value in bits `[15:0]` |
+| 55 | `0xDC` | R/W | External reference: `0`: PPS, `1`: 10 MHz |
+| 57 | `0xE4` | R/O | PLL status and active DAC value |
+
+Register 57 contains `locked` at bit 0, `reference valid` at bit 1,
+`10 MHz detected` at bit 2, `PPS detected` at bit 3, selected source at bits
+`[5:4]` (`0=PPS`, `1=10 MHz`, `2=manual`), and the active LTC2630 value at
+bits `[31:16]`.
+
 The recreated project is written to:
 
 ```text

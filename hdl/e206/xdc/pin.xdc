@@ -1,10 +1,10 @@
-set_property -dict {PACKAGE_PIN V6  IOSTANDARD LVCMOS33} [get_ports CLK_40M_DAC_nSYNC]
-set_property -dict {PACKAGE_PIN W6  IOSTANDARD LVCMOS33} [get_ports CLK_40M_DAC_SCLK]
-set_property -dict {PACKAGE_PIN V10 IOSTANDARD LVCMOS33} [get_ports CLK_40M_DAC_DIN]
+set_property -dict {PACKAGE_PIN V6  IOSTANDARD LVCMOS33} [get_ports GC080X_REFCLK_DAC_nSYNC]
+set_property -dict {PACKAGE_PIN W6  IOSTANDARD LVCMOS33} [get_ports GC080X_REFCLK_DAC_SCLK]
+set_property -dict {PACKAGE_PIN V10 IOSTANDARD LVCMOS33} [get_ports GC080X_REFCLK_DAC_DIN]
 
 
 set_property -dict {PACKAGE_PIN V11 IOSTANDARD LVCMOS33} [get_ports PPS_IN_EXT]
-set_property -dict {PACKAGE_PIN K17 IOSTANDARD LVCMOS25} [get_ports CLK_40MHz_FPGA]
+set_property -dict {PACKAGE_PIN K17 IOSTANDARD LVCMOS25} [get_ports GC080X_REFCLK_FPGA]
 
 
 set_property -dict {PACKAGE_PIN H17 IOSTANDARD LVCMOS25} [get_ports {rgmii_txd[3]}]
@@ -28,8 +28,7 @@ set_property -dict {PACKAGE_PIN F16 IOSTANDARD LVCMOS25} [get_ports mdc]
 
 
 # set_property -dict {PACKAGE_PIN G15 IOSTANDARD LVCMOS25} [get_ports tx_amp_en1]
-set_property -dict {PACKAGE_PIN J18 IOSTANDARD LVCMOS25} [get_ports CLKIN_10MHz]
-set_property -dict {PACKAGE_PIN M20 IOSTANDARD LVCMOS25} [get_ports CLKIN_10MHz_REQ]
+set_property -dict {PACKAGE_PIN F19 IOSTANDARD LVCMOS25} [get_ports CLKIN_10MHz]
 
 
 
@@ -61,7 +60,7 @@ set_property  -dict {PACKAGE_PIN    T19   IOSTANDARD LVCMOS25} [get_ports spi_mi
 
 
 # constraints (pzsdr2.e)
-# ad9361
+# GC080x source-synchronous LVDS interface
 
 set_property  -dict {PACKAGE_PIN  N20  IOSTANDARD LVDS_25      DIFF_TERM TRUE} [get_ports rx_clk_in_p]       ; 
 set_property  -dict {PACKAGE_PIN  P20  IOSTANDARD LVDS_25      DIFF_TERM TRUE} [get_ports rx_clk_in_n]       ; 
@@ -99,5 +98,5 @@ set_property  -dict {PACKAGE_PIN  U17  IOSTANDARD LVDS_25}     [get_ports tx_dat
 
 set_property BITSTREAM.GENERAL.COMPRESS TRUE [current_design]
 
-create_clock -period 25.000 -name CLK_40MHz_FPGA -waveform {0.000 12.500} [get_ports CLK_40MHz_FPGA]
+create_clock -period 32.552083 -name gc080x_refclk -waveform {0.000 16.276042} [get_ports GC080X_REFCLK_FPGA]
 create_clock -period 8.000 -name rgmii_rxc -waveform {0.000 4.000} [get_ports rgmii_rxc]

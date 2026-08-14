@@ -170,7 +170,11 @@ chip_config_t g_phy_config[RF_PHY_NUMBER] =
         .imb_rx_cfg[0][1] = 0x1a,
         .imb_rx_cfg[1][0] = 0xbc,
         .imb_rx_cfg[1][1] = 0x1a,
-        .lo_leakage_cal_flag = 1,
+        /* GC080x FAQ: this is RX LOL calibration.  It can reduce RX LOL,
+         * but it also worsens the RX DC result.  E206 already runs the
+         * normal RX DC calibration and the FPGA DC tracker, so keep this
+         * optional RX-LOL pass disabled for the low-centre-DC profile. */
+        .lo_leakage_cal_flag = 0,
         .qec_try_num = 1,
         .qec_dc_remove_mode = 1,
         .qec_debug_level = 1,
@@ -598,4 +602,3 @@ uint8_t g_tx_dig_gain[51][4] =
     {0x0, 0x20, 0x0, 0x20},
     {0x0, 0x28, 0x0, 0x28},
 };
-

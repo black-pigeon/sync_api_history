@@ -47,6 +47,7 @@
 #define E200_DMA_MAX_SAMPLE_BYTES_PER_PACKET ((4u * 1024u * 1024u) - E100_PACKET_HEADER_BYTES)
 #define DEFAULT_MAX_SAMPLE_BYTES_PER_PACKET E200_UDP_MAX_SAMPLE_BYTES_PER_PACKET
 #define DEFAULT_RECORD_DMA_BLOCK_SIZE (4u * 1024u * 1024u)
+#define E200_DEFAULT_VCXO_DAC_VALUE 42580u
 #define E200_RECORD_STATUS_DONE 0x1u
 #define E200_RECORD_STATUS_ACTIVE 0x2u
 #define E200_RECORD_STATUS_ERROR 0x4u
@@ -808,8 +809,38 @@ static void apply_fpga_static_defaults(axi_sdr_ctrl *sdr_ctrl)
 	axi_sdr_ctrl_set_fc_window(sdr_ctrl, 32u);
 	axi_sdr_ctrl_set_rx_mode_exit(sdr_ctrl, 1u);
 	axi_sdr_ctrl_poke(sdr_ctrl, SET_RX_MODE_STROBE, 1u);
+	axi_sdr_ctrl_set_vcxo_dac_user_value(sdr_ctrl, E200_DEFAULT_VCXO_DAC_VALUE);
+	axi_sdr_ctrl_set_vcxo_dac_ref_sel(sdr_ctrl, VCXO_DAC_REF_PPS);
+	axi_sdr_ctrl_set_vcxo_dac_mode(sdr_ctrl, VCXO_DAC_MODE_EXTERNAL_REF);
 
 	printf("FPGA DNA = 0x%016llX\n", (unsigned long long)dna);
+}
+
+static int set_vcxo_reference_source(axi_sdr_ctrl *sdr_ctrl, uint32_t source)
+{
+	switch (source) {
+	case VCXO_DAC_SOURCE_PPS:
+		axi_sdr_ctrl_set_vcxo_dac_ref_sel(sdr_ctrl, VCXO_DAC_REF_PPS);
+		axi_sdr_ctrl_set_vcxo_dac_mode(sdr_ctrl, VCXO_DAC_MODE_EXTERNAL_REF);
+		return 0;
+	case VCXO_DAC_SOURCE_10MHZ:
+		axi_sdr_ctrl_set_vcxo_dac_ref_sel(sdr_ctrl, VCXO_DAC_REF_10MHZ);
+		axi_sdr_ctrl_set_vcxo_dac_mode(sdr_ctrl, VCXO_DAC_MODE_EXTERNAL_REF);
+		return 0;
+	case VCXO_DAC_SOURCE_MANUAL:
+		axi_sdr_ctrl_set_vcxo_dac_mode(sdr_ctrl, VCXO_DAC_MODE_MANUAL);
+		return 0;
+	default:
+		return -EINVAL;
+	}
+}
+
+static int set_vcxo_manual_dac(axi_sdr_ctrl *sdr_ctrl, uint32_t value)
+{
+	if (value > 0xFFFFu)
+		return -ERANGE;
+
+	return axi_sdr_ctrl_set_vcxo_dac_user_value(sdr_ctrl, value);
 }
 
 static void server_state_init(server_state_t *state, e100_manager *e100_dev,
@@ -1173,6 +1204,11 @@ static int handle_control(void *args)
 		case CUSTOM_RB_GET_REPLAY_DMA_LAST_BYTES:
 			e100_cmd_send_response(state->e100_dev, state->replay_dma_last_bytes);
 			break;
+		case CUSTOM_RB_GET_VCXO_STATUS:
+			e100_cmd_send_response(
+				state->e100_dev,
+				axi_sdr_ctrl_get_vcxo_dac_status(state->sdr_ctrl));
+			break;
 		default:
 			printf("Warning: unsupported readback addr 0x%08x\n", command.data);
 			e100_cmd_send_response(state->e100_dev, 0u);
@@ -1218,6 +1254,16 @@ static int handle_control(void *args)
 	case CUSTOM_SET_TIMING_MODE_ADDR:
 		state->time_mode = command.data;
 		e100_cmd_send_response(state->e100_dev, 0u);
+		break;
+
+	case CUSTOM_SET_VCXO_REF_SOURCE:
+		ret = set_vcxo_reference_source(state->sdr_ctrl, command.data);
+		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
+		break;
+
+	case CUSTOM_SET_VCXO_DAC_VALUE:
+		ret = set_vcxo_manual_dac(state->sdr_ctrl, command.data);
+		e100_cmd_send_response(state->e100_dev, command_status_to_response(ret));
 		break;
 
 	case CUSTOM_SET_RX_CH1_LO_FREQ_LOW_ADDR:

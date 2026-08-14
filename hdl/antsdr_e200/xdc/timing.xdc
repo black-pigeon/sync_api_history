@@ -16,6 +16,13 @@ set_clock_groups -quiet -asynchronous \
     -group [get_clocks -quiet rx_clk] \
     -group [get_clocks -quiet gen_div4_radio_clk.sdr_clk]
 
+# The reference disciplining loop is entirely derived from the E200 40 MHz
+# VCTCXO. Its generated 200/40 MHz clocks are unrelated to PS FCLK/RGMII and
+# exchange only synchronized control/status signals with the AXI domain.
+set_clock_groups -quiet -asynchronous \
+    -group [get_clocks -quiet CLK_40MHz_FPGA] \
+    -group [get_clocks -quiet {clk_fpga_0 clk_fpga_1 clk_fpga_2 rgmii_rxc rx_clk gen_div4_radio_clk.sdr_clk}]
+
 # Reset distribution is asynchronous control, not ordinary data. The routed
 # timing report showed the worst paths dominated by eth_rx_rst_n fanout into
 # reset pins, so cut those named reset nets instead of masking all data logic.
