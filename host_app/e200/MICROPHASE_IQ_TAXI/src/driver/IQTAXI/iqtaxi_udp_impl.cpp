@@ -1,5 +1,6 @@
 #include "./iqtaxi_udp_impl.hpp"
 #include "../E100/local_e100_regs.hpp"
+#include <algorithm>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
@@ -262,6 +263,9 @@ void IqtaxiUdpImpl::set_rx_gain(uint32_t rx_gain, size_t channel){
 }
 
 void IqtaxiUdpImpl::set_tx_atten(uint32_t tx_atten, size_t channel){
+    const uint32_t min_atten = static_cast<uint32_t>(get_profile().tx_attenuation_db.minimum);
+    const uint32_t max_atten = static_cast<uint32_t>(get_profile().tx_attenuation_db.maximum);
+    tx_atten = std::clamp(tx_atten, min_atten, max_atten);
     std::lock_guard<std::mutex> lock(_settings_mutex);
     if (_tx_atten_valid && _tx_atten == tx_atten) {
         return;

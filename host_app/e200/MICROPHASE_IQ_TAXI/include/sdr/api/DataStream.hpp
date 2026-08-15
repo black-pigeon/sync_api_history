@@ -102,6 +102,15 @@ namespace sdr{namespace api{
                             long long &timeNs,
                             const long timeoutUs) = 0;
 
+        // Native sample-clock timestamp path.  Timed-radio consumers must not
+        // round FPGA ticks through nanoseconds because the result is also used
+        // to schedule future TX bursts in the same hardware time domain.
+        virtual size_t recv_from_fifo_ticks(void * const *buffs,
+                            const size_t numElems,
+                            int &flags,
+                            uint64_t &timeTicks,
+                            const long timeoutUs) = 0;
+
 
         virtual size_t recv_fifo(const buffs_type& buffs,
                                 const size_t nsamps_per_buff) = 0;
@@ -116,6 +125,26 @@ namespace sdr{namespace api{
         virtual void set_sampleRate(size_t sampleRate) = 0;
 
     };
+
+   struct tx_packet_metadata {
+       bool flags_valid = false;
+       bool has_time = false;
+       bool start_of_burst = false;
+       bool end_of_burst = false;
+   };
+
+   enum class tx_async_event_code : uint32_t {
+       burst_ack = 0x1,
+       underflow = 0x2,
+       sequence_error = 0x4,
+       time_error = 0x8
+   };
+
+   struct tx_async_event {
+       tx_async_event_code code = tx_async_event_code::burst_ack;
+       bool has_time = false;
+       uint64_t timestamp = 0;
+   };
 
    class API_EXPORT tx_streamer {
    public:
@@ -138,12 +167,30 @@ namespace sdr{namespace api{
                            uint64_t &time_stamp,
                             uint32_t sample_format) = 0;
 
-        virtual size_t send_nonblocking(const buffs_type &buffs,
+       // Burst-aware extension used by UHD.  Native/legacy callers keep using
+       // send(), while E-series transports can preserve UHD SOB/EOB/has-time
+       // metadata in the existing 16-byte wire header.
+       virtual size_t send_with_metadata(const buffs_type &buffs,
+                           const size_t nsamps_per_buff,
+                           uint64_t &time_stamp,
+                           uint32_t sample_format,
+                           const tx_packet_metadata &metadata)
+       {
+           (void)metadata;
+           return send(buffs, nsamps_per_buff, time_stamp, sample_format);
+       }
+
+       virtual size_t send_nonblocking(const buffs_type &buffs,
                            const size_t nsamps_per_buff,
                            uint64_t &time_stamp,
                            uint32_t sample_format)
         {
             return send(buffs, nsamps_per_buff, time_stamp, sample_format);
+        }
+
+        virtual bool recv_async_event(tx_async_event&, double)
+        {
+            return false;
         }
 
         virtual void dds_ctrl(uint32_t phase_ctrl) = 0;

@@ -36,6 +36,32 @@ typedef struct
     
 } sdr_header_t;
 
+// TX IQ packet flags share the sequence field without changing the legacy
+// 16-byte header.  This mirrors CHDR's 12-bit packet count and leaves the
+// packet length, magic and SID fields untouched for the existing UOE route.
+constexpr uint16_t SDR_TX_SEQ_MASK          = 0x0FFFu;
+constexpr uint16_t SDR_TX_FLAG_HAS_TIME     = 0x1000u;
+constexpr uint16_t SDR_TX_FLAG_EOB          = 0x2000u;
+constexpr uint16_t SDR_TX_FLAG_SOB          = 0x4000u;
+constexpr uint16_t SDR_TX_FLAG_PROTOCOL_V1  = 0x8000u;
+
+inline uint16_t encode_tx_seq_flags(uint16_t sequence,
+                                    bool flags_valid,
+                                    bool has_time,
+                                    bool start_of_burst,
+                                    bool end_of_burst)
+{
+    uint16_t value = sequence & SDR_TX_SEQ_MASK;
+    if (!flags_valid) {
+        return sequence;
+    }
+    value |= SDR_TX_FLAG_PROTOCOL_V1;
+    if (has_time) value |= SDR_TX_FLAG_HAS_TIME;
+    if (start_of_burst) value |= SDR_TX_FLAG_SOB;
+    if (end_of_burst) value |= SDR_TX_FLAG_EOB;
+    return value;
+}
+
 
 
 

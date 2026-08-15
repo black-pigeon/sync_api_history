@@ -17,6 +17,7 @@
 #include <cmath>
 #include "./local_ctrl.hpp"
 #include <condition_variable>
+#include <deque>
 #include <thread>
 #include "local_regs.hpp"
 using namespace sdr::api;
@@ -191,6 +192,7 @@ public:
     void stop_flow_control_thread() {
         _flow_control_running = false;
         _flow_control_cv.notify_all();
+        _async_event_cv.notify_all();
         
         if (_flow_control_thread.joinable()) {
             _flow_control_thread.join();
@@ -219,8 +221,39 @@ public:
                 update_flow_control_state(false, recv_info);
             } else if (recv_info == 0xAAAA) {
                 update_flow_control_state(true, recv_info);
+            } else if (recv_info == static_cast<uint32_t>(tx_async_event_code::burst_ack) ||
+                       recv_info == static_cast<uint32_t>(tx_async_event_code::underflow) ||
+                       recv_info == static_cast<uint32_t>(tx_async_event_code::sequence_error) ||
+                       recv_info == static_cast<uint32_t>(tx_async_event_code::time_error)) {
+                tx_async_event event;
+                event.code = static_cast<tx_async_event_code>(recv_info);
+                event.has_time = true;
+                event.timestamp = (static_cast<uint64_t>(packet_buff[3]) << 32) |
+                                  static_cast<uint64_t>(packet_buff[2]);
+                {
+                    std::lock_guard<std::mutex> lock(_async_event_mutex);
+                    _async_events.push_back(event);
+                }
+                _async_event_cv.notify_one();
             }
         }
+    }
+
+    bool recv_async_event(tx_async_event& event, double timeout) override
+    {
+        std::unique_lock<std::mutex> lock(_async_event_mutex);
+        const auto wait_time = std::chrono::duration<double>(std::max(0.0, timeout));
+        if (!_async_event_cv.wait_for(lock, wait_time, [this]() {
+                return !_async_events.empty() || !_flow_control_running.load();
+            })) {
+            return false;
+        }
+        if (_async_events.empty()) {
+            return false;
+        }
+        event = _async_events.front();
+        _async_events.pop_front();
+        return true;
     }
 
     void set_tx_source(uint32_t sel){
@@ -244,21 +277,32 @@ public:
         const size_t nsamps_per_buff,
         uint64_t& time_stamp,
         uint32_t sample_format) override {
-        return send_impl(buffs, nsamps_per_buff, time_stamp, sample_format, true);
+        const tx_packet_metadata metadata{};
+        return send_impl(buffs, nsamps_per_buff, time_stamp, sample_format, true, metadata);
+    }
+
+    size_t send_with_metadata(const buffs_type& buffs,
+        const size_t nsamps_per_buff,
+        uint64_t& time_stamp,
+        uint32_t sample_format,
+        const tx_packet_metadata& metadata) override {
+        return send_impl(buffs, nsamps_per_buff, time_stamp, sample_format, true, metadata);
     }
 
     size_t send_nonblocking(const buffs_type& buffs,
         const size_t nsamps_per_buff,
         uint64_t& time_stamp,
         uint32_t sample_format) override {
-        return send_impl(buffs, nsamps_per_buff, time_stamp, sample_format, false);
+        const tx_packet_metadata metadata{};
+        return send_impl(buffs, nsamps_per_buff, time_stamp, sample_format, false, metadata);
     }
 
     size_t send_impl(const buffs_type& buffs,
         const size_t nsamps_per_buff,
         uint64_t& time_stamp,
         uint32_t sample_format,
-        bool wait_for_ready) {
+        bool wait_for_ready,
+        const tx_packet_metadata& metadata) {
         size_t total_sent_samples = 0;
         uint64_t current_timestamp = time_stamp;
         
@@ -294,7 +338,15 @@ public:
                 // 准备VRT包头
                 uint32_t* vrt_hdr = buff->cast<uint32_t*>();
                 _hdr.timestamp = current_timestamp;
-                _hdr.seq = _last_seq_out & 0xFFFF;
+                const bool first_packet = total_sent_samples == 0;
+                const bool final_packet =
+                    (to_send_samples == samples_left_to_send) && (i + 1 == buffs.size());
+                _hdr.seq = encode_tx_seq_flags(
+                    static_cast<uint16_t>(_last_seq_out),
+                    metadata.flags_valid,
+                    metadata.has_time,
+                    metadata.start_of_burst && first_packet,
+                    metadata.end_of_burst && final_packet);
                 _hdr.sid = 0x50;
                 _hdr.packet_len = 16 + to_send_samples * 2 * sizeof(int16_t);
                 _hdr.magic_type = PACKET_TYPE_TX_IQ;
@@ -409,6 +461,9 @@ private:
 
     mutable std::mutex _flow_control_mutex;
     std::condition_variable _flow_control_cv;
+    std::mutex _async_event_mutex;
+    std::condition_variable _async_event_cv;
+    std::deque<tx_async_event> _async_events;
     uint32_t _last_seq_out;
     bool _ready_to_send{true};
     std::thread _flow_control_thread;

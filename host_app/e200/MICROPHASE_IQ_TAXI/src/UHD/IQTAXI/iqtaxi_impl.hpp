@@ -118,6 +118,8 @@ private:
     sdr::api::Device::sptr iqtaxi_device;
     const DeviceProfile* _profile = &e100_udp_profile();
     bool _is_m300 = false;
+    bool _ignore_tx_timestamps = true;
+    std::string _clock_source = "internal";
     // controllers
     std::weak_ptr<uhd::rx_streamer> _rx_streamer;
     std::weak_ptr<uhd::tx_streamer> _tx_streamer;
@@ -135,6 +137,7 @@ private:
     }
 
     double set_tick_rate(const double rate);
+    double set_sample_clock_preserving_time(const double rate);
 
     // void set_auto_tick_rate(const double rate = 0,
     //     const uhd::fs_path& tree_dsp_path     = "",

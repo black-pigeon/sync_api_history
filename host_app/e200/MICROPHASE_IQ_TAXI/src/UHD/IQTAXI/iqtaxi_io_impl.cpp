@@ -45,7 +45,8 @@ uhd::rx_streamer::sptr iqtaxi_impl::get_rx_stream(const uhd::stream_args_t& args
 
     // make the new streamer given the samples per packet
     if (not my_streamer)
-        my_streamer = std::make_shared<iqtaxi_rx_streamer>(iqtaxi_device->get_rx_stream(), stream_spp, false);
+        my_streamer = std::make_shared<iqtaxi_rx_streamer>(
+            iqtaxi_device->get_rx_stream(), stream_spp, false);
     my_streamer->resize(args.channels.size());
 
     UHD_LOGGER_INFO("IQTAXI RX streamer") << (boost::format("get rx streamer."));
@@ -105,7 +106,7 @@ uhd::tx_streamer::sptr iqtaxi_impl::get_tx_stream(const uhd::stream_args_t& args
     static const size_t hdr_size = 16;
     const auto native_tx = iqtaxi_device->get_tx_stream();
     const size_t bpp = _is_m300 ? (16384u - hdr_size) :
-        (_rx_stream_bus->get_xport()->get_send_frame_size() - hdr_size);
+        (_tx_stream_bus->get_xport()->get_send_frame_size() - hdr_size);
     const size_t wire_spp = bpp / convert::get_bytes_per_item(args.otw_format);
     const size_t spp = _is_m300 ? native_tx->get_max_num_samps() : wire_spp;
 
@@ -116,6 +117,17 @@ uhd::tx_streamer::sptr iqtaxi_impl::get_tx_stream(const uhd::stream_args_t& args
             if (auto m300_tx = std::dynamic_pointer_cast<m300_tx_streamer>(native_tx)) {
                 m300_tx->configure(wire_spp, false, 0x01u);
             }
+        } else {
+            // The E-series FPGA does not default to the host IQ stream.  UHD
+            // callers (including srsRAN) only create a streamer and therefore
+            // never perform the board-specific setup done by the native
+            // examples.  Select host IQ, describe the UDP payload size and
+            // keep timestamp scheduling enabled before the first packet.
+            native_tx->set_tx_source(1u);
+            _local_bus->poke32(
+                CUSTOM_SET_TX_SAMPLES_PER_PACKET, static_cast<uint32_t>(wire_spp));
+            _local_bus->poke32(
+                CUSTOM_SET_TX_IGNORE_TIMESTAMPS, _ignore_tx_timestamps ? 1u : 0u);
         }
         my_streamer = std::make_shared<iqtaxi_tx_streamer>(
             native_tx, _local_bus, spp, false, iqtaxi_device, _is_m300);
@@ -132,8 +144,10 @@ uhd::tx_streamer::sptr iqtaxi_impl::get_tx_stream(const uhd::stream_args_t& args
     id.num_outputs   = 1;
     my_streamer->set_converter(id);
     my_streamer->get_input_format(id.input_format);
+    my_streamer->set_tick_rate(_tick_rate);
     
     perif.tx_streamer = my_streamer; // store weak pointer
+    _tx_streamer = my_streamer;
  
     this->update_tick_rate(this->get_tick_rate());
     _tree->access<double>(
@@ -143,6 +157,9 @@ uhd::tx_streamer::sptr iqtaxi_impl::get_tx_stream(const uhd::stream_args_t& args
     return my_streamer;
 }   
 
-bool iqtaxi_impl::recv_async_msg(uhd::async_metadata_t&, double){
+bool iqtaxi_impl::recv_async_msg(uhd::async_metadata_t& metadata, double timeout){
+    if (auto streamer = _tx_streamer.lock()) {
+        return streamer->recv_async_msg(metadata, timeout);
+    }
     return false;
 }

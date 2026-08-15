@@ -59,6 +59,12 @@ public:
                           long long& timeNs,
                           const long timeoutUs) override;
 
+    size_t recv_from_fifo_ticks(void* const* buffs,
+                                const size_t numElems,
+                                int& flags,
+                                uint64_t& timeTicks,
+                                const long timeoutUs) override;
+
     size_t recv_fifo(const buffs_type& buffs,
                      const size_t nsamps_per_buff) override;
 

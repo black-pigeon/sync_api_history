@@ -393,6 +393,18 @@ size_t m300_rx_streamer::recv_from_fifo(void* const* buffs,
     return got;
 }
 
+size_t m300_rx_streamer::recv_from_fifo_ticks(void* const* buffs,
+                                              const size_t numElems,
+                                              int& flags,
+                                              uint64_t& timeTicks,
+                                              const long timeoutUs)
+{
+    (void)timeoutUs;
+    flags = 0;
+    return recv(sdr::api::ref_vector<void*>(buffs, 1),
+                numElems, timeTicks, _sample_format);
+}
+
 size_t m300_rx_streamer::recv_fifo(const buffs_type& buffs,
                                    const size_t nsamps_per_buff)
 {

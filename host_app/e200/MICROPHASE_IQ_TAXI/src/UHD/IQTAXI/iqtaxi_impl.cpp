@@ -1,10 +1,15 @@
 #include "iqtaxi_impl.hpp"
+#include "iqtaxi_rx_streamer.hpp"
+#include "iqtaxi_tx_streamer.hpp"
 #include "uhd/transport/if_addrs.hpp"
 #include "uhd/transport/udp_simple.hpp"
 #include "uhd/utils/byteswap.hpp"
 #include "../../driver/M300/m300_xdma_discovery.hpp"
+#include <algorithm>
 #include <boost/asio/ip/address_v4.hpp>
 #include <boost/foreach.hpp>
+#include <cctype>
+#include <cmath>
 
 using namespace uhd;
 using namespace uhd::usrp;
@@ -448,6 +453,22 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
     _tick_rate = defaultClockRate;
 
     _time_source = UNKNOWN;
+    const std::string initial_clock_source = device_addr.has_key("clock_source")
+        ? device_addr["clock_source"]
+        : "internal";
+    if (device_addr.has_key("ignore_tx_timestamps")) {
+        std::string value = device_addr["ignore_tx_timestamps"];
+        std::transform(value.begin(), value.end(), value.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (value == "0" || value == "false" || value == "no" || value == "off") {
+            _ignore_tx_timestamps = false;
+        } else if (value == "1" || value == "true" || value == "yes" || value == "on") {
+            _ignore_tx_timestamps = true;
+        } else {
+            throw uhd::value_error(
+                "ignore_tx_timestamps must be true/false, yes/no, on/off, or 1/0");
+        }
+    }
     const fs_path mb_path = "/mboards/0";
 
     if (device_addr.has_key("type") &&
@@ -489,6 +510,8 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
              (use_e206_backend ? MICROPHASE_NAME_E206 : MICROPHASE_NAME_E100));
 
         UHD_LOGGER_INFO("ANT") << "Detected Device: ANTSDR-" << product_name;
+        UHD_LOGGER_INFO("ANT") << "TX timestamp scheduling: "
+                                << (_ignore_tx_timestamps ? "ignored (ASAP)" : "strict");
 
         mboard_eeprom_t mb_eeprom;
         mb_eeprom["magic"] = "45568";
@@ -718,7 +741,7 @@ iqtaxi_impl::iqtaxi_impl(const uhd::device_addr_t &device_addr){
         _tree->access<double>(mb_path / "tick_rate").set(_tick_rate);
 
         //init to internal clock and time source
-        _tree->access<std::string>(mb_path / "clock_source/value").set("internal");
+        _tree->access<std::string>(mb_path / "clock_source/value").set(initial_clock_source);
         _tree->access<std::string>(mb_path / "time_source/value").set("internal");
        
     }
@@ -943,15 +966,32 @@ double iqtaxi_impl::getSampleRate(const uhd::direction_t dir, const size_t chann
 void iqtaxi_impl::setSampleRate(const uhd::direction_t dir, const size_t channel, const double rate){
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
 
-    iqtaxi_device->setSampleRate(uint32_t(rate));
-    _tick_rate = rate;
+    // E200 RX and TX share the AD9361/FPGA sample clock. UHD sets the two
+    // direction properties separately and also refreshes them when a streamer
+    // is created. Reprogramming an already-selected rate takes long enough to
+    // create a large LTE TTI jump and can disturb an active RX stream.
+    if (std::abs(_tick_rate - rate) < 1.0) {
+        update_tick_rate(_tick_rate);
+        return;
+    }
+
+    set_sample_clock_preserving_time(rate);
+    // UHD clients can create their streamers before selecting the final LTE
+    // sample rate.  Keep their conversion between time_spec and FPGA sample
+    // ticks synchronized with the rate that was actually programmed.
+    update_tick_rate(_tick_rate);
 }
 
 double iqtaxi_impl::getGain(const uhd::direction_t dir, const size_t channel){
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
     if (dir== TX_DIRECTION){
-		return (double)iqtaxi_device->get_tx_atten(channel);
-	} else
+			// IQTAXI and the E200 firmware expose AD9361 attenuation, while
+			// UHD exposes TX gain.  Keep the low-level API in attenuation dB
+			// and invert only at the UHD boundary so a larger UHD/srsRAN value
+			// always means a stronger transmitted signal.
+			const double attenuation = static_cast<double>(iqtaxi_device->get_tx_atten(channel));
+			return _profile ? _profile->tx_attenuation_db.maximum - attenuation : attenuation;
+		} else
 	{
 		return (double)iqtaxi_device->get_rx_gain(channel);
 	}
@@ -959,11 +999,20 @@ double iqtaxi_impl::getGain(const uhd::direction_t dir, const size_t channel){
 
 void iqtaxi_impl::setGain(const uhd::direction_t dir, const size_t channel, const double gain){
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
-    uint32_t gain_value = 0;
-    gain_value = uint32_t(gain);
     if (dir== TX_DIRECTION){
-		iqtaxi_device->set_tx_atten((uint32_t)gain,channel);
-	} else
+			if (!_profile) {
+				iqtaxi_device->set_tx_atten(static_cast<uint32_t>(std::llround(gain)), channel);
+				return;
+			}
+
+			const auto& range = _profile->tx_attenuation_db;
+			const double max_gain = range.maximum - range.minimum;
+			const double step = range.step > 0.0 ? range.step : 1.0;
+			const double clipped_gain = std::clamp(gain, 0.0, max_gain);
+			const double quantized_gain = std::round(clipped_gain / step) * step;
+			const double attenuation = range.maximum - quantized_gain;
+			iqtaxi_device->set_tx_atten(static_cast<uint32_t>(std::llround(attenuation)), channel);
+		} else
 	{
 		iqtaxi_device->set_rx_gain((uint32_t)gain,channel);
 	}
@@ -972,9 +1021,10 @@ uhd::meta_range_t iqtaxi_impl::getGainRange(const uhd::direction_t dir, const si
     std::lock_guard<std::mutex> lock(_ctrl_mutex);
     if (_profile) {
         if (dir == TX_DIRECTION) {
-            return uhd::meta_range_t(_profile->tx_attenuation_db.minimum,
-                                     _profile->tx_attenuation_db.maximum,
-                                     _profile->tx_attenuation_db.step);
+			return uhd::meta_range_t(0.0,
+									 _profile->tx_attenuation_db.maximum -
+									     _profile->tx_attenuation_db.minimum,
+									 _profile->tx_attenuation_db.step);
         }
         return uhd::meta_range_t(_profile->rx_gain_db.minimum,
                                  _profile->rx_gain_db.maximum,
@@ -1094,10 +1144,20 @@ void iqtaxi_impl::setAutoTickRate(const bool enable){
 
 sensor_value_t iqtaxi_impl::get_ref_locked(void)
 {
-    if (_is_m300 || !_local_bus) {
+    if (_clock_source == "internal") {
         return sensor_value_t("Ref", true, "locked", "unlocked");
     }
-    const bool lock = (_local_bus->peek32(CUSTOM_RB32_CORE_MISC) & 0x1) == 0x1;
+    if (_is_m300 || !_local_bus) {
+        return sensor_value_t("Ref", false, "locked", "unlocked");
+    }
+
+    // E200 packs the VCXO loop status as:
+    // [0] locked, [1] reference valid, [2] 10 MHz detected,
+    // [3] PPS detected, [5:4] selected source, [31:16] DAC value.
+    // An external UHD reference is usable only when the 10 MHz input is
+    // present, selected, and the VCXO disciplining loop has acquired lock.
+    const uint32_t status = _local_bus->peek32(CUSTOM_RB_GET_VCXO_STATUS, 1.0);
+    const bool lock = (status & 0x7u) == 0x7u && ((status >> 4) & 0x3u) == 1u;
     return sensor_value_t("Ref", lock, "locked", "unlocked");
 }
 
@@ -1187,12 +1247,53 @@ void iqtaxi_impl::update_time_source(const std::string& source)
 }
 
 
-void iqtaxi_impl::update_clock_source(const std::string& source){
+void iqtaxi_impl::update_clock_source(const std::string& source)
+{
+    if (_is_m300 || !_local_bus) {
+        if (source != "internal") {
+            throw uhd::value_error("external clock source is not supported by this backend");
+        }
+        _clock_source = source;
+        return;
+    }
 
+    if (source == "external") {
+        const uint64_t response = _local_bus->poke32_ack_value(
+            CUSTOM_SET_VCXO_REF_SOURCE,
+            static_cast<uint32_t>(E200Impl::VcxoReferenceSource::external_10mhz),
+            1.0);
+        if (response != 0u) {
+            throw uhd::runtime_error("failed to select the external 10 MHz VCXO reference");
+        }
+    } else if (source == "internal") {
+        // Freeze the last loop DAC value before switching to free-running
+        // operation. This avoids a frequency step when returning from an
+        // external reference and gives UHD's "internal" source its expected
+        // local-oscillator semantics.
+        const uint32_t status = _local_bus->peek32(CUSTOM_RB_GET_VCXO_STATUS, 1.0);
+        const uint32_t dac_value = status >> 16;
+        uint64_t response = _local_bus->poke32_ack_value(
+            CUSTOM_SET_VCXO_DAC_VALUE, dac_value, 1.0);
+        if (response == 0u) {
+            response = _local_bus->poke32_ack_value(
+                CUSTOM_SET_VCXO_REF_SOURCE,
+                static_cast<uint32_t>(E200Impl::VcxoReferenceSource::manual_dac),
+                1.0);
+        }
+        if (response != 0u) {
+            throw uhd::runtime_error("failed to select the internal VCXO reference");
+        }
+    } else {
+        throw uhd::key_error("update_clock_source: unknown source: " + source);
+    }
+
+    _clock_source = source;
 }
 
 double iqtaxi_impl::set_tick_rate(const double new_tick_rate)
 {
+    std::lock_guard<std::mutex> lock(_ctrl_mutex);
+
     UHD_LOGGER_INFO("ANT") << (boost::format("Asking for clock rate %.6f MHz... ")
                                 % (new_tick_rate / 1e6))
                             << std::flush;
@@ -1204,13 +1305,47 @@ double iqtaxi_impl::set_tick_rate(const double new_tick_rate)
     //     UHD_LOGGER_INFO("ANT") << "OK";
     //     return _tick_rate;
     // }
-    _tick_rate = new_tick_rate;
-
-    iqtaxi_device->setSampleRate((uint32_t)_tick_rate);
-    _tick_rate = iqtaxi_device->getSampleRate();
+    set_sample_clock_preserving_time(new_tick_rate);
     UHD_LOGGER_INFO("ANT") << (boost::format("Actually got clock rate %.6f MHz.")
                                 % (_tick_rate / 1e6));
 
+    return _tick_rate;
+}
+
+double iqtaxi_impl::set_sample_clock_preserving_time(const double requested_rate)
+{
+    const uint32_t target_rate = static_cast<uint32_t>(requested_rate);
+    if (target_rate == 0u) {
+        throw uhd::value_error("sample clock rate must be non-zero");
+    }
+
+    if (std::abs(_tick_rate - static_cast<double>(target_rate)) < 1.0) {
+        return _tick_rate;
+    }
+
+    // The E-series FPGA timekeeper advances once per AD9361 sample.  Its raw
+    // counter therefore changes units when the sample clock changes.  UHD
+    // time_spec, however, is absolute time and must remain monotonic across a
+    // rate change (as it does on a USRP).  Capture the old time in seconds and
+    // rebase the counter after the lengthy AD9361 clock/FIR reconfiguration.
+    // The stream is stopped while this happens, so SDR sample time must remain
+    // frozen rather than including wall-clock reconfiguration latency.  This
+    // avoids both a backwards jump and an artificial multi-thousand-TTI gap.
+    if (_is_m300) {
+        iqtaxi_device->setSampleRate(target_rate);
+        _tick_rate = iqtaxi_device->getSampleRate();
+        return _tick_rate;
+    }
+
+    const double old_rate = _tick_rate;
+    const uint64_t old_ticks = iqtaxi_device->getTimeTicks();
+    const uhd::time_spec_t old_time =
+        uhd::time_spec_t::from_ticks(old_ticks, old_rate);
+    iqtaxi_device->setSampleRate(target_rate);
+    const double actual_rate = iqtaxi_device->getSampleRate();
+    iqtaxi_device->setTimestamp(
+        old_time.to_ticks(actual_rate), E100_CTRL_LATCH_TIME_NOW);
+    _tick_rate = actual_rate;
     return _tick_rate;
 }
      
@@ -1242,8 +1377,16 @@ uhd::usrp::subdev_spec_t iqtaxi_impl::coerce_subdev_spec(
 
 void iqtaxi_impl::update_tick_rate(const double new_tick_rate)
 {
-    std::cout << "update tick rate" << std::endl;
-    set_tick_rate(new_tick_rate);
+    for (radio_perifs_t& perif : _radio_perifs) {
+        if (auto stream = std::dynamic_pointer_cast<iqtaxi_rx_streamer>(
+                perif.rx_streamer.lock())) {
+            stream->set_tick_rate(new_tick_rate);
+        }
+        if (auto stream = std::dynamic_pointer_cast<iqtaxi_tx_streamer>(
+                perif.tx_streamer.lock())) {
+            stream->set_tick_rate(new_tick_rate);
+        }
+    }
 }
 
 void iqtaxi_impl::update_bandsel(const std::string& which, double freq)

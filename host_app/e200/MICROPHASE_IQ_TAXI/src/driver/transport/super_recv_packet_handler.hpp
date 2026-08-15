@@ -14,6 +14,7 @@
 #include "cstring"
 #include <mutex>
 #include <algorithm>
+#include <cstdlib>
 #include "./local_ctrl.hpp"
 #include "local_regs.hpp"
 #include "FIFO.hpp"
@@ -169,6 +170,12 @@ public:
     void reset_rx_continuity_stats()
     {
         drain_rx_fifo();
+        const size_t drained_transport_packets = drain_rx_transport();
+        if (std::getenv("IQTAXI_RX_TRACE") != nullptr && drained_transport_packets != 0) {
+            std::cerr << "[IQTAXI_RX_TRACE] native=" << this
+                      << " event=transport_drain packets="
+                      << drained_transport_packets << std::endl;
+        }
         stop_pending_packet();
         std::lock_guard<std::mutex> lock(_continuity_mutex);
         _continuity = rx_stream_continuity_snapshot{};
@@ -224,7 +231,7 @@ public:
         const size_t numElems,
         int &flags,
         uint64_t &timeTicks,
-        const long timeoutUs){
+        const long timeoutUs) override {
             flags = IQTAXI_RX_FIFO_FLAG_NONE;
             const unsigned int timeout_us = (timeoutUs > 0)
                                                 ? static_cast<unsigned int>(timeoutUs)
@@ -275,6 +282,10 @@ public:
 
     void _start(void){
         if (!rx_thread.joinable()) {
+            if (std::getenv("IQTAXI_RX_TRACE") != nullptr) {
+                std::cerr << "[IQTAXI_RX_TRACE] native=" << this
+                          << " event=worker_start" << std::endl;
+            }
             _rx_thread_stop = false;
             rx_thread = std::thread(&recv_packet_streamer::rx_thread_func, this, buff_size_samples);
 #ifndef _WIN32
@@ -290,8 +301,16 @@ public:
 
     void _stop(){
         if(rx_thread.joinable()){
+            if (std::getenv("IQTAXI_RX_TRACE") != nullptr) {
+                std::cerr << "[IQTAXI_RX_TRACE] native=" << this
+                          << " event=worker_stop_begin" << std::endl;
+            }
             _rx_thread_stop = true;
             rx_thread.join();
+            if (std::getenv("IQTAXI_RX_TRACE") != nullptr) {
+                std::cerr << "[IQTAXI_RX_TRACE] native=" << this
+                          << " event=worker_stop_done" << std::endl;
+            }
         }
         drain_rx_fifo();
         stop_pending_packet();
@@ -423,6 +442,26 @@ private:
         while (_rx_fifo.pop(packet, false, 0)) {
         }
         update_host_queue_depth(0);
+    }
+
+    size_t drain_rx_transport()
+    {
+        // A prior process can leave the FPGA streaming into this socket for
+        // several seconds before UHD issues START.  Those datagrams live in
+        // the kernel socket queue, not in _rx_fifo, and otherwise become the
+        // first packets of the new epoch.  STOP is issued before this method,
+        // so draining until the socket is momentarily empty is bounded.
+        static constexpr size_t kMaxDrainPackets = 65536u;
+        size_t drained = 0;
+        while (drained != kMaxDrainPackets) {
+            managed_recv_buffer::sptr packet =
+                _stream_port->get_xport()->get_recv_buff(0.0);
+            if (!packet) {
+                break;
+            }
+            ++drained;
+        }
+        return drained;
     }
 
     void stop_pending_packet()
