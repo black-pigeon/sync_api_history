@@ -38,6 +38,9 @@
 #define DEFAULT_TX_LO_HZ 2400000000ULL
 #define DEFAULT_SAMPLE_RATE_HZ 30720000u
 #define E200_FIR_SWITCH_BRIDGE_SAMPLE_RATE_HZ DEFAULT_SAMPLE_RATE_HZ
+#define E200_FIR4_MAX_SAMPLE_RATE_HZ 7680000u
+#define E200_RUNTIME_FIR_TAPS 96u
+#define E200_RUNTIME_FIR_COEF_OFFSET 16u
 #define DEFAULT_BANDWIDTH_HZ 18000000u
 #define DEFAULT_RX_GAIN_DB 20u
 #define DEFAULT_TX_ATTEN_DB 10u
@@ -396,10 +399,15 @@ static uint32_t e200_fir_intdec_for_sample_rate(uint32_t sample_rate)
 	const uint32_t min_fir4 = div_round_up_u32(
 		MIN_ADC_CLK, E200_RF_CLK_MAX_LOW_RATE_DIV * 4u);
 
+	/* Keep the AD9361 ADC/DAC clocks and oversampling high for LTE's low-rate
+	 * modes.  Bypassing the FIR at 3.84/5.76/7.68 MSps is legal according to
+	 * the bare clock limits, but the resulting low-OSR chain produces strong
+	 * spectral ripple and poor OFDM/PSS correlation on E200. */
+	if (sample_rate >= min_fir4 &&
+	    sample_rate <= E200_FIR4_MAX_SAMPLE_RATE_HZ)
+		return 4u;
 	if (sample_rate >= min_no_fir)
 		return 1u;
-	if (sample_rate >= min_fir4)
-		return 4u;
 
 	return 0u;
 }
@@ -409,31 +417,51 @@ static int e200_rf_enable_fir_intdec(e200_rf_t *rf, uint32_t intdec,
 {
 	AD9361_RXFIRConfig rx_fir = e200_rx_fir_config;
 	AD9361_TXFIRConfig tx_fir = e200_tx_fir_config;
+	const uint32_t min_no_fir = div_round_up_u32(
+		MIN_ADC_CLK, E200_RF_CLK_MAX_LOW_RATE_DIV);
+	const bool enable_tx_fir = sample_rate < min_no_fir;
 	int ret;
 
 	if (intdec != 2u && intdec != 4u)
 		return -EINVAL;
 	if (rf->fir_intdec == intdec && !rf->phy->bypass_rx_fir &&
-	    !rf->phy->bypass_tx_fir)
+	    rf->phy->bypass_tx_fir == !enable_tx_fir)
 		return 0;
 
 	rx_fir.rx_dec = intdec;
 	rx_fir.rx_gain = -12;
-	rx_fir.rx_coef_size = 128;
+	rx_fir.rx_coef_size = E200_RUNTIME_FIR_TAPS;
 	rx_fir.rx_bandwidth = bandwidth_for_sample_rate(sample_rate);
-	memcpy(rx_fir.rx_coef, e200_lpf_2msps_rx_coef, sizeof(rx_fir.rx_coef));
+	memcpy(rx_fir.rx_coef,
+	       &e200_lpf_2msps_rx_coef[E200_RUNTIME_FIR_COEF_OFFSET],
+	       E200_RUNTIME_FIR_TAPS * sizeof(rx_fir.rx_coef[0]));
 
-	tx_fir.tx_int = intdec;
-	tx_fir.tx_gain = 0;
-	tx_fir.tx_coef_size = 128;
-	tx_fir.tx_bandwidth = bandwidth_for_sample_rate(sample_rate);
-	memcpy(tx_fir.tx_coef, e200_lpf_2msps_tx_coef, sizeof(tx_fir.tx_coef));
-
-	ret = ad9361_trx_load_enable_fir(rf->phy, rx_fir, tx_fir);
+	if (enable_tx_fir) {
+		/* RX x4 / TX x1 has no legal AD9361 divider combination at 1.92
+		 * MSps, so retain the proven symmetric low-rate configuration for
+		 * LTE cell search. */
+		tx_fir.tx_int = intdec;
+		tx_fir.tx_gain = 0;
+		tx_fir.tx_coef_size = E200_RUNTIME_FIR_TAPS;
+		tx_fir.tx_bandwidth = bandwidth_for_sample_rate(sample_rate);
+		memcpy(tx_fir.tx_coef,
+		       &e200_lpf_2msps_tx_coef[E200_RUNTIME_FIR_COEF_OFFSET],
+		       E200_RUNTIME_FIR_TAPS * sizeof(tx_fir.tx_coef[0]));
+		ret = ad9361_trx_load_enable_fir(rf->phy, rx_fir, tx_fir);
+	} else {
+		/* RX needs the higher-OSR FIR chain for clean OFDM at 5.76 MSps.
+		 * Keep TX bypassed there: the existing TX FIR coefficients attenuate
+		 * E200 output by roughly 15 dB and remove the LTE PSS. */
+		ret = ad9361_set_rx_fir_config(rf->phy, rx_fir);
+		if (ret == 0)
+			ret = ad9361_set_tx_fir_en_dis(rf->phy, 0);
+		if (ret == 0)
+			ret = ad9361_set_rx_fir_en_dis(rf->phy, 1);
+	}
 	if (ret == 0) {
 		rf->fir_intdec = intdec;
-		printf("AD9361 FIR enabled: RX decimation=%u TX interpolation=%u\n",
-		       intdec, intdec);
+		printf("AD9361 RX FIR enabled: decimation=%u; TX FIR %s\n",
+		       intdec, enable_tx_fir ? "enabled" : "bypassed");
 	}
 
 	return ret;
@@ -460,6 +488,10 @@ static int e200_rf_set_sample_rate(e200_rf_t *rf, uint32_t sample_rate)
 {
 	int ret;
 	uint32_t fir_intdec = e200_fir_intdec_for_sample_rate(sample_rate);
+	const uint32_t min_no_fir = div_round_up_u32(
+		MIN_ADC_CLK, E200_RF_CLK_MAX_LOW_RATE_DIV);
+	const bool target_rx_only_fir =
+		fir_intdec > 1u && sample_rate >= min_no_fir;
 
 	if (fir_intdec == 0u) {
 		fprintf(stderr,
@@ -473,6 +505,17 @@ static int e200_rf_set_sample_rate(e200_rf_t *rf, uint32_t sample_rate)
 		    rf->sample_rate > E200_FIR_SWITCH_BRIDGE_SAMPLE_RATE_HZ) {
 			ret = e200_rf_apply_sample_rate(
 				rf, E200_FIR_SWITCH_BRIDGE_SAMPLE_RATE_HZ);
+			if (ret != 0)
+				return ret;
+		}
+
+		/* A 1.92 -> 5.76 transition starts with symmetric FIR x4.  First
+		 * move the valid symmetric clock chain to 5.76, then bypass TX FIR;
+		 * trying RX x4 / TX x1 while still at 1.92 is not representable by
+		 * the AD9361 divider table. */
+		if (target_rx_only_fir && !rf->phy->bypass_tx_fir &&
+		    rf->sample_rate != sample_rate) {
+			ret = e200_rf_apply_sample_rate(rf, sample_rate);
 			if (ret != 0)
 				return ret;
 		}
