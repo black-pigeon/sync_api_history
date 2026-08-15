@@ -160,7 +160,7 @@ def update(args):
     preflight_update(args)
 
     size = package.stat().st_size
-    reboot_flag = 0
+    reboot_flag = 1 if args.reboot else 0
     final_output = ""
 
     with socket.create_connection((args.host, args.port), timeout=args.timeout) as sock:
@@ -240,7 +240,7 @@ def main():
     update_parser.add_argument(
         "--reboot",
         action="store_true",
-        help="deprecated compatibility option; E206 updates now require manual reboot",
+        help="reboot the board after a successful update",
     )
     update_parser.add_argument("--no-progress", dest="progress", action="store_false")
     update_parser.add_argument("--quiet-log", dest="log", action="store_false")

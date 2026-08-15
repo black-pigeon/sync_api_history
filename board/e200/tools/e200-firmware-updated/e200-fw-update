@@ -159,4 +159,6 @@ if [ "$mounted_here" -eq 1 ]; then
 fi
 
 echo "E200 firmware update complete."
-[ "$reboot_after" -eq 1 ] && reboot -f
+if [ "$reboot_after" -eq 1 ]; then
+	reboot -f
+fi
