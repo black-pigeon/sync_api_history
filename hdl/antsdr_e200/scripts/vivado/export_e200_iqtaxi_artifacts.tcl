@@ -27,8 +27,17 @@ set bit_candidates [glob -nocomplain -directory $impl_dir *.bit]
 
 if {$rebuild || [llength $bit_candidates] < 1} {
   if {$rebuild} {
-    puts "Rebuilding impl_1 before export..."
-    reset_run impl_1
+    puts "Re-synthesizing sources and rebuilding impl_1 before export..."
+    # Resetting only impl_1 silently reuses an old synth_1 checkpoint and can
+    # produce a fresh-looking bitstream that does not contain recent RTL edits.
+    reset_run synth_1
+    set_property strategy Performance_ExplorePostRoutePhysOpt [get_runs impl_1]
+    launch_runs synth_1 -jobs 16
+    wait_on_run synth_1
+    if {[get_property PROGRESS [get_runs synth_1]] ne "100%"} {
+      puts stderr "synth_1 did not complete successfully"
+      exit 1
+    }
   } else {
     puts "No existing bitstream found; launching impl_1..."
   }
@@ -47,8 +56,34 @@ if {[llength $bit_candidates] < 1} {
 }
 set bit_file [lindex $bit_candidates 0]
 set out_bit [file join $artifact_dir "e200_iqtaxi.bit"]
+set out_bin [file join $artifact_dir "e200_iqtaxi.bin"]
 set out_xsa [file join $artifact_dir "e200_iqtaxi.xsa"]
 file copy -force $bit_file $out_bit
+
+# Linux' Zynq FPGA Manager consumes a byte-swapped raw .bin file rather than
+# the Xilinx-headered .bit file used by U-Boot.  Export both from the same
+# implementation so runtime tests cannot accidentally load stale logic.
+set bitstream_bif [file join $artifact_dir ".e200_iqtaxi_bitstream.bif"]
+set bif_fp [open $bitstream_bif w]
+puts $bif_fp "all:"
+puts $bif_fp "{"
+puts $bif_fp "  $out_bit"
+puts $bif_fp "}"
+close $bif_fp
+if {[catch {
+  exec bootgen -arch zynq -image $bitstream_bif -process_bitstream bin -w on
+} bootgen_error]} {
+  file delete -force $bitstream_bif
+  puts stderr "failed to create FPGA Manager .bin: $bootgen_error"
+  exit 1
+}
+file delete -force $bitstream_bif
+set bootgen_bin "${out_bit}.bin"
+if {![file exists $bootgen_bin]} {
+  puts stderr "bootgen did not create expected FPGA Manager image: $bootgen_bin"
+  exit 1
+}
+file rename -force $bootgen_bin $out_bin
 write_hw_platform -fixed -include_bit -force -file $out_xsa
 
 set ltx_candidates [glob -nocomplain -directory [get_property DIRECTORY [get_runs impl_1]] *.ltx]
@@ -62,11 +97,13 @@ puts $fp "format=e200-iqtaxi-fpga-artifacts-v1"
 puts $fp "project_file=$project_file"
 puts $fp "vivado_version=[version -short]"
 puts $fp "bitstream=$out_bit"
+puts $fp "fpga_manager_bitstream=$out_bin"
 puts $fp "xsa=$out_xsa"
 puts $fp "generated_at=[clock format [clock seconds] -format {%Y-%m-%dT%H:%M:%S%z}]"
 close $fp
 
 puts "E200 IQTaxi artifacts:"
 puts "  $out_bit"
+puts "  $out_bin"
 puts "  $out_xsa"
 puts "  $manifest"

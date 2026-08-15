@@ -11,7 +11,7 @@ module custom_tx_frame_unpacke(
 
     output  wire            o_tvalid                   ,
     output  wire    [63:0]  o_tdata                    ,
-    output  reg     [63:0]  o_tuser                    ,
+    output  reg     [79:0]  o_tuser                    ,
     output  wire            o_tlast                    ,
     input   wire            o_tready                         
     );
@@ -24,15 +24,21 @@ module custom_tx_frame_unpacke(
     localparam  BODY      = 3'b100;
 
     reg     [2:0]   state;
+    reg     [15:0]  packet_seq_flags;
 
 
     always @(posedge clk ) begin
         if (rst==1'b1) begin
             state <= HEAD;
+            packet_seq_flags <= 16'd0;
         end else begin
             case (state)
                 HEAD : begin
                     if (i_tvalid & i_tready) begin
+                        // Existing 16-byte IQTAXI header, first 64-bit beat:
+                        //   [63:48] magic, [47:32] sequence/flags,
+                        //   [31:24] SID,   [23:0]  packet length.
+                        packet_seq_flags <= i_tdata[47:32];
                         state <= TIME;
                     end
                 end
@@ -61,7 +67,9 @@ module custom_tx_frame_unpacke(
         if (rst==1'b1) begin
             o_tuser <= 'd0;
         end else if ((state == TIME) && i_tvalid & i_tready) begin
-            o_tuser <= i_tdata;
+            // Keep packet identity/burst flags together with the timestamp.
+            // This sideband remains stable for every payload word in a packet.
+            o_tuser <= {packet_seq_flags, i_tdata};
 
         end
     end

@@ -52,6 +52,15 @@ module iq_framework_wrapper(
     input   wire    [31:0]  fc_window_b                     ,
     input   wire            sync_in_b                       , // sync for vitatime
 
+    output  wire            tx_late_event_b                 ,
+    output  wire            tx_seq_error_event_b            ,
+    output  wire            tx_underrun_event_b             ,
+    output  wire            tx_eob_ack_event_b              ,
+    output  wire    [63:0]  tx_late_event_time_b            ,
+    output  wire    [63:0]  tx_seq_error_event_time_b       ,
+    output  wire    [63:0]  tx_underrun_event_time_b        ,
+    output  wire    [63:0]  tx_eob_ack_event_time_b         ,
+
 
     input   wire            user_bus_clk            ,
     input   wire            user_bus_rst            ,
@@ -107,8 +116,106 @@ module iq_framework_wrapper(
     wire    [31:0]  tx_dds_freq_ctrl_word           ;
     wire    [31:0]  fc_window                       ;
     wire            sync_in                         ;
+    wire            tx_late_event_radio             ;
+    wire            tx_seq_error_event_radio        ;
+    wire            tx_underrun_event_radio         ;
+    wire            tx_eob_ack_event_radio          ;
+    wire    [63:0]  tx_event_time_radio             ;
+
+    reg             tx_late_event_toggle            ;
+    reg             tx_seq_error_event_toggle       ;
+    reg             tx_underrun_event_toggle        ;
+    reg             tx_eob_ack_event_toggle         ;
+    reg     [2:0]   tx_late_event_sync              ;
+    reg     [2:0]   tx_seq_error_event_sync         ;
+    reg     [2:0]   tx_underrun_event_sync          ;
+    reg     [2:0]   tx_eob_ack_event_sync           ;
+    reg     [63:0]  tx_late_event_time_radio        ;
+    reg     [63:0]  tx_seq_error_event_time_radio   ;
+    reg     [63:0]  tx_underrun_event_time_radio    ;
+    reg     [63:0]  tx_eob_ack_event_time_radio     ;
+    reg     [63:0]  tx_late_event_time_sync0        ;
+    reg     [63:0]  tx_late_event_time_sync1        ;
+    reg     [63:0]  tx_seq_error_event_time_sync0   ;
+    reg     [63:0]  tx_seq_error_event_time_sync1   ;
+    reg     [63:0]  tx_underrun_event_time_sync0    ;
+    reg     [63:0]  tx_underrun_event_time_sync1    ;
+    reg     [63:0]  tx_eob_ack_event_time_sync0     ;
+    reg     [63:0]  tx_eob_ack_event_time_sync1     ;
 
     reg     [1:0]   pps_del                         ;
+
+    // Event toggles preserve one-cycle radio-domain pulses across the CDC.
+    // TX errors are sparse (the control FSM drops the rest of a bad burst),
+    // so a toggle synchronizer is sufficient and avoids a second async FIFO.
+    always @(posedge radio_clk) begin
+        if (radio_rst) begin
+            tx_late_event_toggle <= 1'b0;
+            tx_seq_error_event_toggle <= 1'b0;
+            tx_underrun_event_toggle <= 1'b0;
+            tx_eob_ack_event_toggle <= 1'b0;
+            tx_late_event_time_radio <= 64'd0;
+            tx_seq_error_event_time_radio <= 64'd0;
+            tx_underrun_event_time_radio <= 64'd0;
+            tx_eob_ack_event_time_radio <= 64'd0;
+        end else begin
+            if (tx_late_event_radio) begin
+                tx_late_event_toggle <= ~tx_late_event_toggle;
+                tx_late_event_time_radio <= tx_event_time_radio;
+            end
+            if (tx_seq_error_event_radio) begin
+                tx_seq_error_event_toggle <= ~tx_seq_error_event_toggle;
+                tx_seq_error_event_time_radio <= tx_event_time_radio;
+            end
+            if (tx_underrun_event_radio) begin
+                tx_underrun_event_toggle <= ~tx_underrun_event_toggle;
+                tx_underrun_event_time_radio <= tx_event_time_radio;
+            end
+            if (tx_eob_ack_event_radio) begin
+                tx_eob_ack_event_toggle <= ~tx_eob_ack_event_toggle;
+                tx_eob_ack_event_time_radio <= tx_event_time_radio;
+            end
+        end
+    end
+
+    always @(posedge bus_clk) begin
+        if (user_bus_rst) begin
+            tx_late_event_sync <= 3'd0;
+            tx_seq_error_event_sync <= 3'd0;
+            tx_underrun_event_sync <= 3'd0;
+            tx_eob_ack_event_sync <= 3'd0;
+            tx_late_event_time_sync0 <= 64'd0;
+            tx_late_event_time_sync1 <= 64'd0;
+            tx_seq_error_event_time_sync0 <= 64'd0;
+            tx_seq_error_event_time_sync1 <= 64'd0;
+            tx_underrun_event_time_sync0 <= 64'd0;
+            tx_underrun_event_time_sync1 <= 64'd0;
+            tx_eob_ack_event_time_sync0 <= 64'd0;
+            tx_eob_ack_event_time_sync1 <= 64'd0;
+        end else begin
+            tx_late_event_sync <= {tx_late_event_sync[1:0], tx_late_event_toggle};
+            tx_seq_error_event_sync <= {tx_seq_error_event_sync[1:0], tx_seq_error_event_toggle};
+            tx_underrun_event_sync <= {tx_underrun_event_sync[1:0], tx_underrun_event_toggle};
+            tx_eob_ack_event_sync <= {tx_eob_ack_event_sync[1:0], tx_eob_ack_event_toggle};
+            tx_late_event_time_sync0 <= tx_late_event_time_radio;
+            tx_late_event_time_sync1 <= tx_late_event_time_sync0;
+            tx_seq_error_event_time_sync0 <= tx_seq_error_event_time_radio;
+            tx_seq_error_event_time_sync1 <= tx_seq_error_event_time_sync0;
+            tx_underrun_event_time_sync0 <= tx_underrun_event_time_radio;
+            tx_underrun_event_time_sync1 <= tx_underrun_event_time_sync0;
+            tx_eob_ack_event_time_sync0 <= tx_eob_ack_event_time_radio;
+            tx_eob_ack_event_time_sync1 <= tx_eob_ack_event_time_sync0;
+        end
+    end
+
+    assign tx_late_event_b = tx_late_event_sync[2] ^ tx_late_event_sync[1];
+    assign tx_seq_error_event_b = tx_seq_error_event_sync[2] ^ tx_seq_error_event_sync[1];
+    assign tx_underrun_event_b = tx_underrun_event_sync[2] ^ tx_underrun_event_sync[1];
+    assign tx_eob_ack_event_b = tx_eob_ack_event_sync[2] ^ tx_eob_ack_event_sync[1];
+    assign tx_late_event_time_b = tx_late_event_time_sync1;
+    assign tx_seq_error_event_time_b = tx_seq_error_event_time_sync1;
+    assign tx_underrun_event_time_b = tx_underrun_event_time_sync1;
+    assign tx_eob_ack_event_time_b = tx_eob_ack_event_time_sync1;
 
     wire            rx_tvalid                       ;
     wire    [63:0]  rx_tdata                        ;
@@ -563,7 +670,12 @@ module iq_framework_wrapper(
         .tx_tvalid              ( tx_tvalid              ),
         .tx_tdata               ( tx_tdata               ),
         .tx_tlast               ( tx_tlast               ),
-        .tx_tready              ( tx_tready              )
+        .tx_tready              ( tx_tready              ),
+        .late_event             ( tx_late_event_radio    ),
+        .seq_error_event        ( tx_seq_error_event_radio),
+        .underrun_event         ( tx_underrun_event_radio),
+        .eob_ack_event          ( tx_eob_ack_event_radio ),
+        .event_time             ( tx_event_time_radio    )
     );
 
 

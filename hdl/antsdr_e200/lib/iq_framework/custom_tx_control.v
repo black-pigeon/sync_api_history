@@ -28,7 +28,15 @@ module custom_tx_control(
     input   wire            tx_tvalid               ,
     input   wire    [63:0]  tx_tdata                ,
     input   wire            tx_tlast                ,
-    output  wire            tx_tready               
+    output  wire            tx_tready               ,
+
+    // One-cycle event pulses.  They are intentionally exposed here so the
+    // existing TX return channel can later transport UHD async metadata.
+    output  reg             late_event              ,
+    output  reg             seq_error_event         ,
+    output  reg             underrun_event          ,
+    output  reg             eob_ack_event           ,
+    output  reg     [63:0]  event_time
     );
 
     //====================================================
@@ -41,6 +49,12 @@ module custom_tx_control(
     //====================================================
     //internal signal and register
     //====================================================
+    wire    [63:0]  deframe_tdata   ;
+    wire            deframe_tvalid  ;
+    wire            deframe_tready  ;
+    wire    [79:0]  deframe_tuser   ;
+    wire            deframe_tlast   ;
+
     wire    [63:0]  upack_tdata     ;
     wire            upack_tvalid    ;
     wire            upack_tready    ;
@@ -58,11 +72,173 @@ module custom_tx_control(
 
     wire            tx_unpack_tvalid               ;
     wire    [63:0]  tx_unpack_tdata                ;
-    wire    [63:0]  tx_unpack_tuser                ;
+    wire    [79:0]  tx_unpack_tuser                ;
     wire            tx_unpack_tlast                ;
     wire            tx_unpack_tready               ;
 
     wire source_dac_valid;
+
+    localparam TX_IDLE        = 2'd0;
+    localparam TX_ACTIVE      = 2'd1;
+    localparam TX_DROP_BURST  = 2'd2;
+
+    reg [1:0] tx_state;
+    reg       at_packet_start;
+    reg       burst_first_packet;
+    reg       sequence_initialized;
+    reg [11:0] expected_sequence;
+
+    wire [15:0] packet_seq_flags = deframe_tuser[79:64];
+    wire [11:0] packet_sequence  = packet_seq_flags[11:0];
+    wire        packet_has_time  = packet_seq_flags[12];
+    wire        packet_eob       = packet_seq_flags[13];
+    wire        packet_sob       = packet_seq_flags[14];
+    wire        protocol_v1      = packet_seq_flags[15];
+    wire [63:0] packet_timestamp = deframe_tuser[63:0];
+
+    // Legacy packets always carried a timestamp.  Protocol-v1 packets use the
+    // explicit has_time flag and only the first packet of a burst is timed.
+    wire first_packet_is_timed = (~ignore_tx_timestamps) &
+                                 ((~protocol_v1) | packet_has_time);
+    wire now;
+    wire early;
+    wire late;
+    wire too_early;
+
+    iq_time_compare u_tx_time_compare(
+        .clk          (radio_clk),
+        .reset        (radio_rst),
+        .time_now     (vita_time),
+        .enable       ((tx_state == TX_IDLE) & deframe_tvalid & first_packet_is_timed),
+        .trigger_time (packet_timestamp),
+        .now          (now),
+        .early        (early),
+        .late         (late),
+        .too_early    (too_early)
+    );
+
+    wire packet_sequence_bad =
+        (tx_state == TX_ACTIVE) & deframe_tvalid & at_packet_start &
+        protocol_v1 & sequence_initialized &
+        (packet_sequence != expected_sequence);
+    wire unexpected_sob =
+        (tx_state == TX_ACTIVE) & deframe_tvalid & at_packet_start &
+        protocol_v1 & packet_sob & (~burst_first_packet);
+
+    // Timing is applied before this gate.  Once TX_ACTIVE is entered, all
+    // packets in the burst flow continuously and their per-packet timestamps
+    // are deliberately ignored.
+    assign upack_tdata  = deframe_tdata;
+    assign upack_tvalid = deframe_tvalid & (tx_state == TX_ACTIVE) &
+                          (~packet_sequence_bad) & (~unexpected_sob);
+    assign deframe_tready =
+        (tx_state == TX_DROP_BURST) ? 1'b1 :
+        ((tx_state == TX_ACTIVE) & (~packet_sequence_bad) & (~unexpected_sob)) ? upack_tready :
+        1'b0;
+
+    always @(posedge radio_clk) begin
+        if (radio_rst) begin
+            tx_state <= TX_IDLE;
+            at_packet_start <= 1'b1;
+            burst_first_packet <= 1'b0;
+            sequence_initialized <= 1'b0;
+            expected_sequence <= 12'd0;
+            late_event <= 1'b0;
+            seq_error_event <= 1'b0;
+            underrun_event <= 1'b0;
+            eob_ack_event <= 1'b0;
+            event_time <= 64'd0;
+        end else begin
+            late_event <= 1'b0;
+            seq_error_event <= 1'b0;
+            underrun_event <= 1'b0;
+            eob_ack_event <= 1'b0;
+
+            case (tx_state)
+                TX_IDLE: begin
+                    at_packet_start <= 1'b1;
+                    if (deframe_tvalid) begin
+                        if (first_packet_is_timed && late) begin
+                            // Never convert a late timed burst into ASAP TX.
+                            late_event <= 1'b1;
+                            event_time <= vita_time;
+                            tx_state <= TX_DROP_BURST;
+                        end else if ((!first_packet_is_timed) || now) begin
+                            tx_state <= TX_ACTIVE;
+                            burst_first_packet <= 1'b1;
+                            if (protocol_v1) begin
+                                if (!packet_sob)
+                                    seq_error_event <= 1'b1;
+                                if (!packet_sob)
+                                    event_time <= vita_time;
+                                // Packet sequence numbers belong to a host TX
+                                // streamer session.  A newly-created streamer
+                                // may restart at zero without resetting the
+                                // FPGA, so every valid SOB is the resync point.
+                                // Continuity is checked only after this first
+                                // packet, within the same burst.
+                                sequence_initialized <= 1'b1;
+                                expected_sequence <= packet_sequence;
+                            end
+                        end
+                    end
+                end
+
+                TX_ACTIVE: begin
+                    if (packet_sequence_bad || unexpected_sob) begin
+                        seq_error_event <= 1'b1;
+                        event_time <= vita_time;
+                        tx_state <= TX_DROP_BURST;
+                    end else if (hb_filter_des_valid && !deframe_tvalid) begin
+                        // The RF sample clock requested another sample before
+                        // EOB but no packet data was available.
+                        underrun_event <= 1'b1;
+                        event_time <= vita_time;
+                        tx_state <= TX_DROP_BURST;
+                    end else if (deframe_tvalid && deframe_tready) begin
+                        burst_first_packet <= 1'b0;
+                        if (deframe_tlast) begin
+                            at_packet_start <= 1'b1;
+                            if (protocol_v1)
+                                expected_sequence <= packet_sequence + 12'd1;
+
+                            if (!protocol_v1 || packet_eob) begin
+                                tx_state <= TX_IDLE;
+                                if (protocol_v1 && packet_eob) begin
+                                    eob_ack_event <= 1'b1;
+                                    event_time <= vita_time;
+                                end
+                            end
+                        end else begin
+                            at_packet_start <= 1'b0;
+                        end
+                    end
+                end
+
+                TX_DROP_BURST: begin
+                    // Legacy recovery is at the next packet.  Protocol-v1
+                    // recovery is at EOB, preserving the burst boundary.
+                    if (deframe_tvalid && deframe_tready && deframe_tlast &&
+                        ((!protocol_v1) || packet_eob)) begin
+                        tx_state <= TX_IDLE;
+                        at_packet_start <= 1'b1;
+                        if (protocol_v1) begin
+                            expected_sequence <= packet_sequence + 12'd1;
+                            if (packet_eob) begin
+                                // The samples were discarded, but the EOB was
+                                // consumed.  Acknowledge that boundary so UHD
+                                // can start a clean replacement burst.
+                                eob_ack_event <= 1'b1;
+                                event_time <= vita_time;
+                            end
+                        end
+                    end
+                end
+
+                default: tx_state <= TX_IDLE;
+            endcase
+        end
+    end
 
     assign source_dac_valid =
         (tx_source_sel == TX_SOURCE_IQ)  ? iq_tx_valid  :
@@ -112,9 +288,11 @@ module custom_tx_control(
         .tx_tlast               ( tx_unpack_tlast        ),
         .tx_tready              ( tx_unpack_tready       ),
 
-        .upack_tdata            ( upack_tdata            ),
-        .upack_tvalid           ( upack_tvalid           ),
-        .upack_tready           ( upack_tready           )
+        .upack_tdata            ( deframe_tdata          ),
+        .upack_tvalid           ( deframe_tvalid         ),
+        .upack_tready           ( deframe_tready         ),
+        .upack_tuser            ( deframe_tuser          ),
+        .upack_tlast            ( deframe_tlast          )
 
 
     );

@@ -449,6 +449,14 @@ module e200_iqtaxi(
     wire                                fc_tlast                    ;
     wire                                fc_tready                   ;
     wire                                fc_tvalid                   ;
+    wire                                tx_late_event               ;
+    wire                                tx_seq_error_event          ;
+    wire                                tx_underrun_event           ;
+    wire                                tx_eob_ack_event            ;
+    wire               [  63: 0]        tx_late_event_time         ;
+    wire               [  63: 0]        tx_seq_error_event_time    ;
+    wire               [  63: 0]        tx_underrun_event_time     ;
+    wire               [  63: 0]        tx_eob_ack_event_time      ;
 
     wire               [  63: 0]        rx_v2x_tdata                ;
     wire               [   7: 0]        rx_v2x_tkeep                ;
@@ -1215,6 +1223,14 @@ module e200_iqtaxi(
         .tx_dds_freq_ctrl_word_b            (tx_dds_freq_ctrl_word     ),
         .fc_window_b                        (fc_window                 ),
         .sync_in_b                          (sync_in                   ),
+        .tx_late_event_b                    (tx_late_event             ),
+        .tx_seq_error_event_b               (tx_seq_error_event        ),
+        .tx_underrun_event_b                (tx_underrun_event         ),
+        .tx_eob_ack_event_b                 (tx_eob_ack_event          ),
+        .tx_late_event_time_b               (tx_late_event_time       ),
+        .tx_seq_error_event_time_b          (tx_seq_error_event_time  ),
+        .tx_underrun_event_time_b           (tx_underrun_event_time   ),
+        .tx_eob_ack_event_time_b            (tx_eob_ack_event_time    ),
 
         .user_bus_clk                       (bus_clk                   ),
         .user_bus_rst                       (bus_rst                   ),
@@ -1276,6 +1292,14 @@ module e200_iqtaxi(
         .clk                                (bus_clk                   ),
         .rst                                (bus_rst                   ),
         .buffer_used                        (buffer_used               ),
+        .tx_late_event                      (tx_late_event             ),
+        .tx_seq_error_event                 (tx_seq_error_event        ),
+        .tx_underrun_event                  (tx_underrun_event         ),
+        .tx_eob_ack_event                   (tx_eob_ack_event          ),
+        .tx_late_event_time                 (tx_late_event_time        ),
+        .tx_seq_error_event_time            (tx_seq_error_event_time   ),
+        .tx_underrun_event_time             (tx_underrun_event_time    ),
+        .tx_eob_ack_event_time              (tx_eob_ack_event_time     ),
         .fc_tdata                           (fc_tdata                  ),
         .fc_tvalid                          (fc_tvalid                 ),
         .fc_tlast                           (fc_tlast                  ),
